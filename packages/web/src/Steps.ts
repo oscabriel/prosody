@@ -19,7 +19,7 @@ import { Show } from "./Text.ts";
 import {
 	chapterAt,
 	firstOn,
-	heardOf,
+	alignedOf,
 	indexOf,
 	sectionOf,
 	sentenceAt,
@@ -39,7 +39,7 @@ export type Step = readonly [Room, Commands];
 
 export type Spot = Pick<PlaceAt, "sentence" | "time" | "page">;
 
-export const roomOf = (work: string, isKeptHere: boolean): Room =>
+export const roomOf = (work: string, isKeptHere: boolean, rate: number): Room =>
 	Room.make({
 		work,
 		book: Book.Opening(),
@@ -51,7 +51,7 @@ export const roomOf = (work: string, isKeptHere: boolean): Room =>
 		hasOpened: false,
 		time: 0,
 		isPlaying: false,
-		rate: 1,
+		rate,
 		kept: Option.none(),
 		isKeptHere,
 		elsewhere: Option.none(),
@@ -173,7 +173,7 @@ export const goToPlace = (room: Room, place: PlaceAt): Step =>
 				place.sentence ??
 				(place.time === null
 					? undefined
-					: sentenceAt(heardOf(timeline), place.time));
+					: sentenceAt(alignedOf(timeline), place.time));
 
 			return sentence === undefined ? [room, []] : goTo(room, sentence);
 		},

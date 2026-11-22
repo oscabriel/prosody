@@ -22,7 +22,13 @@ export type Heading = typeof Heading.Type;
 export const Contents = Schema.Struct({
 	audio: Schema.NullOr(Schema.String),
 	sections: Schema.Array(
-		Schema.Struct({ path: Schema.String, title: Schema.String })
+		Schema.Struct({
+			path: Schema.String,
+			title: Schema.String,
+			sentences: Schema.Int.pipe(
+				Schema.withDecodingDefaultKey(Effect.succeed(0))
+			),
+		})
 	),
 	chapters: Schema.Array(Chapter).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed([]))

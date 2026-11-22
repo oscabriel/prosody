@@ -1,5 +1,5 @@
 import { Effect, Match, Option, Schema } from "effect";
-import { Command } from "foldkit";
+import { Command, Dom } from "foldkit";
 import { load, replaceUrl } from "foldkit/navigation";
 import { modifyFields } from "foldkit/struct";
 
@@ -23,6 +23,7 @@ import {
 import type { AuthFailure } from "./AuthApi.ts";
 import { lostConnection } from "./Connection.ts";
 import {
+	AuthField,
 	AuthState,
 	AuthUser,
 	EMPTY_AUTH_FORM,
@@ -46,6 +47,12 @@ import type { Return } from "./Steps.ts";
 import { showToast } from "./Ui.ts";
 
 export const MIN_PASSWORD = 8;
+
+export const AUTH_FIELD_ID: Readonly<Record<AuthField, string>> = {
+	displayName: "auth-display-name",
+	username: "auth-username",
+	password: "auth-password",
+};
 
 const failedMe = (error: AuthFailure) =>
 	Effect.succeed(Message.FailedMe({ reason: reasonOf(error) }));
@@ -145,6 +152,19 @@ const SignOut = Command.define("SignOut", {
 		Effect.andThen(leaveSignedOut),
 		Effect.catch(failedSignOut)
 	),
+});
+
+export const FocusAuthField = Command.define("FocusAuthField", {
+	args: { field: AuthField },
+	messages: [Message.FocusedAuthField],
+	execute: ({ field }) =>
+		Dom.focus(`#${AUTH_FIELD_ID[field]}`).pipe(
+			Effect.catch(() =>
+				Dom.focus(".auth-main", { preventScroll: true, makeFocusable: true })
+			),
+			Effect.ignore,
+			Effect.as(Message.FocusedAuthField())
+		),
 });
 
 const CheckInvite = Command.define("CheckInvite", {
@@ -371,7 +391,21 @@ const refuse = (model: Model, problem: string): Return => ({
 	model: changeForm(model, (form) => ({
 		...form,
 		problem: Option.some(problem),
+		invalid: Option.none(),
 	})),
+});
+
+const refuseField = (
+	model: Model,
+	field: AuthField,
+	problem: string
+): Return => ({
+	model: changeForm(model, (form) => ({
+		...form,
+		problem: Option.some(problem),
+		invalid: Option.some(field),
+	})),
+	commands: [FocusAuthField({ field })],
 });
 
 const submitting = (model: Model): Model =>
@@ -379,6 +413,7 @@ const submitting = (model: Model): Model =>
 		...form,
 		isSubmitting: true,
 		problem: Option.none(),
+		invalid: Option.none(),
 	}));
 
 const OFFLINE = "Can't reach Prosody. Check your connection and try again.";
@@ -389,19 +424,25 @@ const credentialsOf = (form: AuthForm) => ({
 	password: form.password,
 });
 
-const newAccountProblem = (model: Model): Option.Option<string> => {
+const newAccountRefusal = (model: Model): Option.Option<Return> => {
 	const { username, password } = credentialsOf(model.authForm);
 
 	if (!model.isOnline) {
-		return Option.some(OFFLINE);
+		return Option.some(refuse(model, OFFLINE));
 	}
 
 	if (username === "") {
-		return Option.some("Choose a username.");
+		return Option.some(refuseField(model, "username", "Choose a username."));
 	}
 
 	return password.length < MIN_PASSWORD
-		? Option.some(`A password is at least ${MIN_PASSWORD} characters.`)
+		? Option.some(
+				refuseField(
+					model,
+					"password",
+					`A password is at least ${MIN_PASSWORD} characters.`
+				)
+			)
 		: Option.none();
 };
 
@@ -412,8 +453,12 @@ const submitLoginForm = (model: Model): Return => {
 		return refuse(model, OFFLINE);
 	}
 
-	if (username === "" || password === "") {
-		return refuse(model, "Give your username and password.");
+	if (username === "") {
+		return refuseField(model, "username", "Enter your username.");
+	}
+
+	if (password === "") {
+		return refuseField(model, "password", "Enter your password.");
 	}
 
 	return {
@@ -423,8 +468,8 @@ const submitLoginForm = (model: Model): Return => {
 };
 
 const submitSetupForm = (model: Model): Return =>
-	Option.match(newAccountProblem(model), {
-		onSome: (problem) => refuse(model, problem),
+	Option.match(newAccountRefusal(model), {
+		onSome: (refusal) => refusal,
 		onNone: () => ({
 			model: submitting(model),
 			commands: [SetUp(credentialsOf(model.authForm))],
@@ -438,8 +483,8 @@ const submitRegisterForm = (model: Model): Return => {
 
 	const { token } = model.invite;
 
-	return Option.match(newAccountProblem(model), {
-		onSome: (problem) => refuse(model, problem),
+	return Option.match(newAccountRefusal(model), {
+		onSome: (refusal) => refusal,
 		onNone: () => ({
 			model: submitting(model),
 			commands: [Register({ token, ...credentialsOf(model.authForm) })],
@@ -475,19 +520,36 @@ export const updateAuth = (model: Model, message: AuthMessage): Return =>
 					...form,
 					[field]: value,
 					problem: Option.none(),
+					invalid: Option.none(),
 				})),
 			}),
+			ClickedShowPassword: (): Return => ({
+				model: changeForm(model, (form) => ({
+					...form,
+					isPasswordShown: !form.isPasswordShown,
+				})),
+				commands: [FocusAuthField({ field: "password" })],
+			}),
+			FocusedAuthField: (): Return => ({ model }),
 			SubmittedLogin: (): Return => submitLoginForm(model),
 			SubmittedSetup: (): Return => submitSetupForm(model),
 			SubmittedRegister: (): Return => submitRegisterForm(model),
-			FailedAuthForm: ({ reason }): Return => ({
-				model: changeForm(model, (form) => ({
-					...form,
-					password: "",
-					isSubmitting: false,
-					problem: Option.some(reason),
-				})),
-			}),
+			FailedAuthForm: ({ reason }): Return => {
+				const isLogin = AppRoute.guards.Login(model.route);
+
+				return {
+					model: changeForm(model, (form) => ({
+						...form,
+						password: isLogin ? "" : form.password,
+						isSubmitting: false,
+						problem: Option.some(reason),
+						invalid: Option.none(),
+					})),
+					commands: [
+						FocusAuthField({ field: isLogin ? "password" : "username" }),
+					],
+				};
+			},
 			CheckedInvite: ({ token, role, expiresAt, localAuth }): Return =>
 				isCurrentInvite(model, token)
 					? {
@@ -495,6 +557,7 @@ export const updateAuth = (model: Model, message: AuthMessage): Return =>
 								invite: () =>
 									InviteCheck.Valid({ token, role, expiresAt, localAuth }),
 							}),
+							commands: [FocusAuthField({ field: "displayName" })],
 						}
 					: { model },
 			FailedInvite: ({ token, reason }): Return =>

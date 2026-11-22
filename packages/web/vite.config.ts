@@ -87,8 +87,8 @@ export default defineConfig(({ mode }) => {
 		strictPort: true,
 		proxy: {
 			"/api": { target: api, ws: true },
-			"/auth": api,
-			"/copies": api,
+			"/auth": { target: api },
+			"/copies": { target: api },
 		},
 	};
 

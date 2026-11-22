@@ -6,29 +6,31 @@ import type {
 } from "@prosody/domain/Reading/Copy";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
 
-export interface Heard {
+export interface Aligned {
 	readonly sentence: Sentence;
 	readonly start: number;
 	readonly end: number;
 }
 
-const isHeard = (entry: Entry): entry is Entry & Heard =>
+const isAligned = (entry: Entry): entry is Entry & Aligned =>
 	entry.start !== undefined && entry.end !== undefined;
 
-const heardCache = new WeakMap<Timeline, ReadonlyArray<Heard>>();
+const alignedCache = new WeakMap<Timeline, ReadonlyArray<Aligned>>();
 
-export const heardOf = (timeline: Timeline): ReadonlyArray<Heard> => {
-	const cached = heardCache.get(timeline);
+export const alignedOf = (timeline: Timeline): ReadonlyArray<Aligned> => {
+	const cached = alignedCache.get(timeline);
 
 	if (cached !== undefined) {
 		return cached;
 	}
 
-	const heard = timeline.filter(isHeard).toSorted((a, b) => a.start - b.start);
+	const aligned = timeline
+		.filter(isAligned)
+		.toSorted((a, b) => a.start - b.start);
 
-	heardCache.set(timeline, heard);
+	alignedCache.set(timeline, aligned);
 
-	return heard;
+	return aligned;
 };
 
 export const sectionOf = (sentence: string): string =>
@@ -41,16 +43,16 @@ export const indexOf = (contents: Contents, path: string): number =>
 	contents.sections.findIndex((section) => section.path === path);
 
 export const sentenceAt = (
-	heard: ReadonlyArray<Heard>,
+	aligned: ReadonlyArray<Aligned>,
 	time: number
 ): Sentence | undefined => {
 	let low = 0;
-	let high = heard.length - 1;
-	let found: Heard | undefined;
+	let high = aligned.length - 1;
+	let found: Aligned | undefined;
 
 	while (low <= high) {
 		const middle = Math.floor((low + high) / 2);
-		const entry = heard[middle];
+		const entry = aligned[middle];
 
 		if (entry !== undefined && entry.start <= time) {
 			found = entry;
@@ -73,7 +75,7 @@ export const startOf = (
 		return undefined;
 	}
 
-	return timeline.slice(at).find(isHeard)?.start;
+	return timeline.slice(at).find(isAligned)?.start;
 };
 
 export const firstOn = (
@@ -100,14 +102,14 @@ export interface Stretch {
 }
 
 const stretchCache = new WeakMap<
-	ReadonlyArray<Heard>,
+	ReadonlyArray<Aligned>,
 	ReadonlyMap<string, Stretch>
 >();
 
 const stretchesOf = (
-	heard: ReadonlyArray<Heard>
+	aligned: ReadonlyArray<Aligned>
 ): ReadonlyMap<string, Stretch> => {
-	const cached = stretchCache.get(heard);
+	const cached = stretchCache.get(aligned);
 
 	if (cached !== undefined) {
 		return cached;
@@ -115,7 +117,7 @@ const stretchesOf = (
 
 	const stretches = new Map<string, Stretch>();
 
-	for (const { sentence, start, end } of heard) {
+	for (const { sentence, start, end } of aligned) {
 		const path = sectionOf(sentence);
 		const known = stretches.get(path);
 
@@ -130,29 +132,29 @@ const stretchesOf = (
 		);
 	}
 
-	stretchCache.set(heard, stretches);
+	stretchCache.set(aligned, stretches);
 
 	return stretches;
 };
 
 export const sectionBounds = (
-	heard: ReadonlyArray<Heard>,
+	aligned: ReadonlyArray<Aligned>,
 	path: string
-): Stretch | undefined => stretchesOf(heard).get(path);
+): Stretch | undefined => stretchesOf(aligned).get(path);
 
 export const sectionDuration = (
-	heard: ReadonlyArray<Heard>,
+	aligned: ReadonlyArray<Aligned>,
 	path: string
 ): number => {
-	const bounds = sectionBounds(heard, path);
+	const bounds = sectionBounds(aligned, path);
 
 	return bounds === undefined ? 0 : bounds.end - bounds.start;
 };
 
-export const bookDuration = (heard: ReadonlyArray<Heard>): number => {
+export const bookDuration = (aligned: ReadonlyArray<Aligned>): number => {
 	let latest = 0;
 
-	for (const stretch of stretchesOf(heard).values()) {
+	for (const stretch of stretchesOf(aligned).values()) {
 		latest = Math.max(latest, stretch.end);
 	}
 

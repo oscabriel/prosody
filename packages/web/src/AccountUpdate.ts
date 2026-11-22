@@ -145,6 +145,18 @@ const CopyInvite = Command.define("CopyInvite", {
 		),
 });
 
+const ShareInvite = Command.define("ShareInvite", {
+	args: { url: Schema.String },
+	messages: [Message.SharedInvite],
+	execute: ({ url }) =>
+		Effect.tryPromise({
+			try: async () => {
+				await navigator.share({ title: "An invite to Prosody", url });
+			},
+			catch: () => "not shared",
+		}).pipe(Effect.ignore, Effect.as(Message.SharedInvite())),
+});
+
 const changeAccount = (
 	model: Model,
 	change: (account: Account) => Account
@@ -318,6 +330,11 @@ export const updateAccount = (model: Model, message: AccountMessage): Return =>
 				model,
 				commands: [CopyInvite({ url })],
 			}),
+			ClickedShareInvite: ({ url }): Return => ({
+				model,
+				commands: [ShareInvite({ url })],
+			}),
+			SharedInvite: (): Return => ({ model }),
 			CopiedInvite: ({ isCopied }): Return => ({
 				model: showToast(
 					model,

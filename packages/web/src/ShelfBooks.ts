@@ -43,6 +43,7 @@ export interface ShelfBook {
 	readonly stage: Stage;
 	readonly at: number;
 	readonly device: string;
+	readonly progress: Option.Option<number>;
 	readonly keptBytes: number;
 	readonly keeping: Option.Option<Keeping>;
 }
@@ -112,7 +113,12 @@ const keepingOf = (
 		({ done, of }) => ({ done, of })
 	);
 
-const UNOPENED: Standing = { stage: "unopened", at: 0, device: "" };
+const UNOPENED: Standing = {
+	stage: "unopened",
+	at: 0,
+	device: "",
+	progress: null,
+};
 
 export const booksOf = (model: Model): ReadonlyArray<ShelfBook> => {
 	const standings = Option.match(model.nightstand, {
@@ -135,6 +141,7 @@ export const booksOf = (model: Model): ReadonlyArray<ShelfBook> => {
 					stage: standing.stage,
 					at: standing.at,
 					device: standing.device,
+					progress: Option.fromNullOr(standing.progress),
 					keptBytes: copy.bytes,
 					keeping: Option.none(),
 				};
@@ -151,6 +158,7 @@ export const booksOf = (model: Model): ReadonlyArray<ShelfBook> => {
 					stage: standing.stage,
 					at: standing.at,
 					device: standing.device,
+					progress: Option.fromNullOr(standing.progress),
 					keptBytes: model.copies[id]?.bytes ?? 0,
 					keeping: keepingOf(model.copying, id),
 				};
@@ -275,6 +283,12 @@ const STATE_STATUS: Readonly<Record<BookState, Option.Option<BookStatus>>> = {
 	none: muted("No editions"),
 };
 
+export const readOf = (book: ShelfBook): Option.Option<number> =>
+	Option.map(
+		Option.filter(book.progress, () => book.stage === "reading"),
+		(progress) => Math.min(100, Math.max(1, Math.round(progress * 100)))
+	);
+
 const standingStatusOf = (book: ShelfBook): Option.Option<BookStatus> => {
 	if (book.stage === "finished") {
 		return Option.some({
@@ -284,9 +298,22 @@ const standingStatusOf = (book: ShelfBook): Option.Option<BookStatus> => {
 		});
 	}
 
+	const read = Option.map(readOf(book), (percent) => `${percent}% read`);
+
 	return isKept(book)
-		? Option.some({ text: "Kept", tone: "ok", isKept: true })
-		: Option.none();
+		? Option.some({
+				text: Option.match(read, {
+					onNone: () => "Kept",
+					onSome: (text) => `${text} · Kept`,
+				}),
+				tone: "ok",
+				isKept: true,
+			})
+		: Option.map(read, (text) => ({
+				text,
+				tone: "muted" as const,
+				isKept: false,
+			}));
 };
 
 export const statusOf = (
@@ -341,9 +368,14 @@ export const rowStatusOf = (book: ShelfBook, isOnline: boolean): RowStatus => {
 				return { text, tone };
 			}
 
-			return book.stage === "finished"
-				? { text: "Finished", tone: "ok" }
-				: kind;
+			if (book.stage === "finished") {
+				return { text: "Finished", tone: "ok" };
+			}
+
+			return Option.match(readOf(book), {
+				onNone: () => kind,
+				onSome: (percent) => ({ text: `${percent}% read`, tone: "muted" }),
+			});
 		},
 	});
 };

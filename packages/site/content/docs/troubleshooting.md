@@ -40,6 +40,7 @@ Every library walk logs how many works it found and any folders it could not rea
 | A book appears twice, once as text and once as audio | The `<Author>` or `<Title>` folder name differs between `ebooks/` and `audiobooks/`. Rename one so they match character for character; the next walk pairs them. |
 | A network share dropped out | The press logs the unreadable folders and the shelf keeps its existing entries. Once the share returns, the next walk (every five minutes) catches up. |
 | A book shows a plain initial instead of a cover | Neither the EPUB nor the audiobook contained a cover image that `ffmpeg` could extract. |
+| A text-only book shows no progress on the shelf | Its reading copy was built before Prosody counted sentences per section. As an admin while online, open the book, open the book menu (**···**), expand **Reading copy**, click **Make it again…** and confirm. Once the book reopens and you read on or tap a sentence, the shelf shows your percentage read. |
 
 ## Syncing
 

@@ -14,6 +14,7 @@ import { fromString } from "foldkit/url";
 import { DEFAULT_APPEARANCE } from "../src/Appearance.ts";
 import { loginView } from "../src/Auth.ts";
 import { ANSWER_WITHIN, fetchMe, reasonOf } from "../src/AuthApi.ts";
+import { FocusAuthField } from "../src/AuthUpdate.ts";
 import { deskView } from "../src/Desk.ts";
 import { canWatchWanted, isWatching, update } from "../src/Main.ts";
 import {
@@ -22,6 +23,8 @@ import {
 	DEFAULT_DESK_UI,
 	DEFAULT_SHELF_UI,
 	EMPTY_ACCOUNT,
+	EMPTY_AUTH_FORM,
+	InviteCheck,
 	Message,
 	Model,
 } from "../src/Model.ts";
@@ -82,7 +85,7 @@ const targetsOf = (commands: Commands) =>
 	);
 
 const openCarl = {
-	...roomOf("w-carl", false),
+	...roomOf("w-carl", false, 1),
 	book: Book.Open({
 		contents: {
 			audio: "audio.m4b",
@@ -106,6 +109,7 @@ const waiting: Places = {
 		sentence: Sentence.make("OEBPS/ch1.xhtml#ps-2"),
 		time: null,
 		page: null,
+		progress: null,
 		at: 2000,
 		commandId: "s:1",
 	},
@@ -261,6 +265,7 @@ describe("each reader's own readings", () => {
 					sentence: Sentence.make("OEBPS/ch1.xhtml#ps-2"),
 					time: null,
 					page: null,
+					progress: null,
 					at: 2000,
 					commandId: "s:1",
 				},
@@ -284,6 +289,7 @@ describe("each reader's own readings", () => {
 					sentence: Sentence.make("OEBPS/ch1.xhtml#ps-2"),
 					time: null,
 					page: null,
+					progress: null,
 					at: 2000,
 					commandId: "s:1",
 				},
@@ -409,7 +415,7 @@ describe("opening a book before Prosody says who is signed in", () => {
 		const cold = Model.make({
 			...base,
 			route: AppRoute.Room({ work: "w-carl" }),
-			room: Option.some(roomOf("w-carl", false)),
+			room: Option.some(roomOf("w-carl", false, 1)),
 		});
 
 		const opened = update(
@@ -549,11 +555,9 @@ describe("signing in with single sign-on", () => {
 					oidc: Option.none(),
 				}),
 				authForm: {
-					displayName: "",
+					...EMPTY_AUTH_FORM,
 					username: "bea",
 					password: "a long password",
-					isSubmitting: false,
-					problem: Option.none(),
 				},
 			}),
 			Message.SubmittedLogin()
@@ -564,6 +568,129 @@ describe("signing in with single sign-on", () => {
 			password: "a long password",
 			redirect: "/read/w-carl",
 		});
+	});
+});
+
+describe("a sign-in form that cannot be sent", () => {
+	const signedOut = AuthState.SignedOut({
+		setupRequired: false,
+		localAuth: true,
+		oidc: Option.none(),
+	});
+
+	const filling = (
+		route: AppRoute,
+		form: Partial<typeof EMPTY_AUTH_FORM>
+	): Model =>
+		Model.make({
+			...base,
+			route,
+			auth: signedOut,
+			authForm: { ...EMPTY_AUTH_FORM, ...form },
+		});
+
+	it("name the field at fault and move to it", () => {
+		const { model, commands } = update(
+			filling(AppRoute.Login(), { username: "bea" }),
+			Message.SubmittedLogin()
+		);
+
+		expect(model.authForm.invalid).toStrictEqual(Option.some("password"));
+		expect(model.authForm.problem).toStrictEqual(
+			Option.some("Enter your password.")
+		);
+		expect(names(commands ?? [])).toStrictEqual(["FocusAuthField"]);
+		expect(commands?.[0]?.args).toStrictEqual({ field: "password" });
+	});
+
+	it("put the fault under its field instead of above the form", () => {
+		expect(() => {
+			Scene.scene(
+				{
+					update,
+					view: (model, h) =>
+						loginView(model, { localAuth: true, oidc: Option.none() }, "/", h),
+				},
+				Scene.given(filling(AppRoute.Login(), { username: "bea" })),
+				Scene.submit(Scene.role("form", { name: "Sign in with a password" })),
+				Scene.Command.resolve(FocusAuthField, Message.FocusedAuthField()),
+				Scene.expect(Scene.role("alert")).toHaveText("Enter your password."),
+				Scene.expect(Scene.label("Password")).toHaveAttr(
+					"aria-invalid",
+					"true"
+				),
+				Scene.expect(Scene.label("Username")).toHaveAttr(
+					"aria-invalid",
+					"false"
+				)
+			);
+		}).not.toThrow();
+	});
+
+	it("clear the fault once the reader types again", () => {
+		const { model: refused } = update(
+			filling(AppRoute.Setup(), { username: "bea", password: "short" }),
+			Message.SubmittedSetup()
+		);
+
+		const { model } = update(
+			refused,
+			Message.ChangedAuthField({ field: "password", value: "longer now" })
+		);
+
+		expect(refused.authForm.invalid).toStrictEqual(Option.some("password"));
+		expect(model.authForm.invalid).toStrictEqual(Option.none());
+		expect(model.authForm.problem).toStrictEqual(Option.none());
+	});
+
+	it("empty a wrong password but keep a new account's", () => {
+		const typed = { username: "bea", password: "a long password" };
+
+		const login = update(
+			filling(AppRoute.Login(), { ...typed, isSubmitting: true }),
+			Message.FailedAuthForm({ reason: "Wrong username or password" })
+		);
+
+		const setup = update(
+			filling(AppRoute.Setup(), { ...typed, isSubmitting: true }),
+			Message.FailedAuthForm({ reason: "That username is taken" })
+		);
+
+		expect(login.model.authForm.password).toBe("");
+		expect(login.commands?.[0]?.args).toStrictEqual({ field: "password" });
+		expect(setup.model.authForm.password).toBe("a long password");
+		expect(setup.commands?.[0]?.args).toStrictEqual({ field: "username" });
+	});
+
+	it("move to an invite's form once the invite has been checked", () => {
+		const checking = Model.make({
+			...filling(AppRoute.Invite({ token: "t-1" }), {}),
+			invite: InviteCheck.Checking({ token: "t-1" }),
+		});
+
+		const { model, commands } = update(
+			checking,
+			Message.CheckedInvite({
+				token: "t-1",
+				role: "reader",
+				expiresAt: 5000,
+				localAuth: true,
+			})
+		);
+
+		expect(InviteCheck.guards.Valid(model.invite)).toBeTruthy();
+		expect(names(commands ?? [])).toStrictEqual(["FocusAuthField"]);
+		expect(commands?.[0]?.args).toStrictEqual({ field: "displayName" });
+	});
+
+	it("show the password when asked and hide it again", () => {
+		const start = filling(AppRoute.Login(), { password: "a long password" });
+		const shown = update(start, Message.ClickedShowPassword());
+		const hidden = update(shown.model, Message.ClickedShowPassword());
+
+		expect(shown.model.authForm.isPasswordShown).toBeTruthy();
+		expect(shown.model.authForm.password).toBe("a long password");
+		expect(hidden.model.authForm.isPasswordShown).toBeFalsy();
 	});
 });
 

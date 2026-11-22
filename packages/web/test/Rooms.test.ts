@@ -37,7 +37,7 @@ const inCarl = Model.make({
 	error: Option.none(),
 	nightstand: Option.none(),
 	room: Option.some({
-		...roomOf("w-carl", false),
+		...roomOf("w-carl", false, 1),
 		book: Book.Open({
 			contents: {
 				audio: "audio.m4b",
@@ -100,9 +100,15 @@ const inAlice = Model.make({
 	route: AppRoute.Room({ work: "w-alice" }),
 	isOnline: true,
 	room: Option.some({
-		...roomOf("w-alice", false),
+		...roomOf("w-alice", false, 1),
 		time: 100,
-		kept: Option.some({ sentence: null, time: 100, page: null, at: 1000 }),
+		kept: Option.some({
+			sentence: null,
+			time: 100,
+			page: null,
+			progress: null,
+			at: 1000,
+		}),
 		book: Book.Open({
 			contents: {
 				audio: "alice.m4b",
@@ -143,6 +149,7 @@ describe("a room with its audio alone", () => {
 			sentence: null,
 			time: 640.6,
 			page: null,
+			progress: 0.4654,
 			at: 2000,
 			commandId: "s:0",
 		});
@@ -203,7 +210,7 @@ const waiting = (work: string, phase: "idle" | "asked") =>
 		route: AppRoute.Room({ work }),
 		isOnline: true,
 		room: Option.some({
-			...roomOf(work, false),
+			...roomOf(work, false, 1),
 			book: Book.Unmade({ phase }),
 		}),
 	});
@@ -344,12 +351,36 @@ describe("shared shell primitives", () => {
 
 		expect(Option.isNone(confirmed.model.confirm)).toBeTruthy();
 		expect(names(confirmed.commands ?? [])).toStrictEqual([
-			"CloseConfirmDialog",
+			"CloseConfirmThenFocus",
 			"RealignNarration",
 		]);
 		expect(
 			Option.map(confirmed.model.toast, (toast) => toast.message)
 		).toStrictEqual(Option.some("Asked the press to align it again"));
+	});
+
+	it("makes an edition alone's reading copy again once confirmed", () => {
+		const shelved = update(inAlice, shelfWith("made", "synced"));
+
+		const requested = update(
+			shelved.model,
+			Message.RequestedConfirm({
+				action: ConfirmAction.Remake({
+					work: "w-alice",
+					title: "Alice in Wonderland",
+				}),
+			})
+		);
+
+		const confirmed = update(requested.model, Message.ConfirmedAction());
+
+		expect(names(confirmed.commands ?? [])).toStrictEqual([
+			"CloseConfirmThenFocus",
+			"RemakeCopy",
+		]);
+		expect(
+			Option.map(confirmed.model.toast, (toast) => toast.message)
+		).toStrictEqual(Option.some("Asked the press to make it again"));
 	});
 
 	it("updates and resets appearance and toggles theme", () => {
@@ -413,9 +444,9 @@ const inSection = (path: string, span: string) =>
 const pairContents = {
 	audio: "carl.m4b",
 	sections: [
-		{ path: "ch1.xhtml", title: "Chapter 1" },
-		{ path: "ch2.xhtml", title: "Chapter 2" },
-		{ path: "notes.xhtml", title: "Notes" },
+		{ path: "ch1.xhtml", title: "Chapter 1", sentences: 0 },
+		{ path: "ch2.xhtml", title: "Chapter 2", sentences: 0 },
+		{ path: "notes.xhtml", title: "Notes", sentences: 0 },
 	],
 	chapters: [],
 	cover: null,
@@ -456,7 +487,7 @@ const inPair = (room: Partial<Room> = {}) =>
 		...inCarl,
 		isOnline: true,
 		room: Option.some({
-			...roomOf("w-carl", false),
+			...roomOf("w-carl", false, 1),
 			book: Book.Open({ contents: pairContents, timeline: pairTimeline }),
 			sentence: Option.some(inSection("ch1.xhtml", "ps-1")),
 			time: 10,
@@ -465,6 +496,7 @@ const inPair = (room: Partial<Room> = {}) =>
 				sentence: inSection("ch1.xhtml", "ps-1"),
 				time: null,
 				page: null,
+				progress: null,
 				at: 1000,
 			}),
 			...room,
@@ -543,6 +575,7 @@ describe("the scrubber", () => {
 			sentence: inSection("ch2.xhtml", "ps-2"),
 			time: null,
 			page: null,
+			progress: 0.8,
 			at: 5000,
 			commandId: "s:0",
 		});
@@ -580,11 +613,34 @@ describe("the speed", () => {
 		const fast = update(inPair(), Message.SetSpeed({ rate: 9 }));
 
 		expect(roomIn(fast.model).rate).toBe(2.5);
-		expect(names(fast.commands ?? [])).toStrictEqual(["SetRate"]);
+		expect(names(fast.commands ?? [])).toStrictEqual(["SetRate", "SaveRate"]);
 
 		const slow = update(inPair(), Message.SetSpeed({ rate: 0.2 }));
 
 		expect(roomIn(slow.model).rate).toBe(0.75);
+	});
+
+	it("is remembered for the next book opened", () => {
+		const { model: sped } = update(inPair(), Message.SetSpeed({ rate: 1.5 }));
+
+		const { model } = update(
+			sped,
+			Message.ChangedUrl({
+				url: Option.getOrThrow(fromString("https://p.test/read/w-alice")),
+			})
+		);
+
+		expect(sped.rate).toBe(1.5);
+		expect(roomIn(model).work).toBe("w-alice");
+		expect(roomIn(model).rate).toBe(1.5);
+	});
+
+	it("is given to the player whenever it starts", () => {
+		const { commands } = update(inPair({ rate: 1.25 }), Message.Played());
+		const [first] = commands ?? [];
+
+		expect(first?.name).toBe("SetRate");
+		expect(first?.args).toStrictEqual({ rate: 1.25 });
 	});
 });
 
@@ -720,6 +776,7 @@ const playing = () =>
 			sentence: inSection("ch1.xhtml", "ps-2"),
 			time: null,
 			page: null,
+			progress: null,
 			at: 1000,
 		}),
 	});
@@ -1126,6 +1183,7 @@ describe("a banner for a place further on elsewhere", () => {
 				sentence: inSection("ch2.xhtml", "ps-1"),
 				time: null,
 				page: null,
+				progress: null,
 				at: 9000,
 				device: "laptop",
 			}),
@@ -1144,7 +1202,7 @@ describe("a book that could not be opened", () => {
 		const failed = Model.make({
 			...inCarl,
 			room: Option.some({
-				...roomOf("w-carl", false),
+				...roomOf("w-carl", false, 1),
 				book: Book.Failed({ reason: "no answer" }),
 			}),
 		});

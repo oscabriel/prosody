@@ -9,6 +9,7 @@ import { modifyFields } from "foldkit/struct";
 
 import { Message, Places } from "./Model.ts";
 import type { DevicePlace, Model, Room } from "./Model.ts";
+import { progressOf } from "./Progress.ts";
 import { Prosody } from "./Prosody.ts";
 import { placesReaderIn } from "./Readers.ts";
 import type { Commands, Return, Spot } from "./Steps.ts";
@@ -60,10 +61,17 @@ export const LoadPlaces = Command.define("LoadPlaces", {
 		),
 });
 
-const placeAtOf = ({ sentence, time, page, at }: DevicePlace): PlaceAt => ({
+const placeAtOf = ({
 	sentence,
 	time,
 	page,
+	progress,
+	at,
+}: DevicePlace): PlaceAt => ({
+	sentence,
+	time,
+	page,
+	progress,
 	at,
 });
 
@@ -111,7 +119,7 @@ const keep = (
 	at: number
 ): readonly [Model, Room, Commands] => {
 	const allocation = DomainFoldkit.next(model.commandIds);
-	const place: PlaceAt = { ...spot, at };
+	const place: PlaceAt = { ...spot, progress: progressOf(room, spot), at };
 
 	const [saved, saves] = withPlaces(
 		modifyFields(model, { commandIds: () => allocation.commandIds }),
@@ -210,6 +218,7 @@ export const learnPlace = (
 			sentence: place.sentence,
 			time: place.time,
 			page: place.page,
+			progress: place.progress,
 			at: place.at,
 			commandId: null,
 		},

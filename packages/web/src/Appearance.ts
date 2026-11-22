@@ -140,6 +140,20 @@ export const saveAppearance = (appearance: Appearance): Effect.Effect<void> =>
 		onSome: (encoded) => store(APPEARANCE_STORE, encoded),
 	});
 
+const RATE_STORE = "prosody:speed";
+
+export const savedRate: Effect.Effect<number> = Effect.map(
+	stored(RATE_STORE),
+	(raw) =>
+		Option.getOrElse(
+			Option.filter(Option.map(raw, Number), (rate) => Number.isFinite(rate)),
+			() => 1
+		)
+);
+
+export const saveRate = (rate: number): Effect.Effect<void> =>
+	store(RATE_STORE, String(rate));
+
 export const savedShelfLayout: Effect.Effect<ShelfLayout> = Effect.map(
 	stored(SHELF_VIEW_STORE),
 	(raw) =>

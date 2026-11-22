@@ -10,7 +10,7 @@ import type { GrabMove, Model } from "./Model.ts";
 import { Prosody } from "./Prosody.ts";
 import type { Return } from "./Steps.ts";
 import { showToast } from "./Ui.ts";
-import { wantTitleOf } from "./Wants.ts";
+import { wantTitleOf, whileOnline } from "./Wants.ts";
 
 const toMessage = (result: typeof Prosody.Message.Type) =>
 	Message.ReceivedResult({ result });
@@ -33,33 +33,32 @@ const grabTitleOf = (model: Model, grab: string): string =>
 		onSome: ({ grabs }) => grabs[grab]?.title ?? "the grab",
 	});
 
-export const sendGrab = (
-	model: Model,
-	work: string,
-	release: string
-): Return => {
-	const { commandId, model: next } = allocate(model);
+export const sendGrab = (model: Model, work: string, release: string): Return =>
+	whileOnline(model, () => {
+		const { commandId, model: next } = allocate(model);
 
-	return {
-		model: showToast(next, `Grabbed ${wantTitleOf(model, work)}`),
-		commands: [
-			Command.mapMessage(
-				Prosody.GrabRelease({
-					target: WorkId.make(work),
-					input: { release },
-					commandId,
-				}),
-				toMessage
-			),
-		],
-	};
-};
+		return {
+			model: showToast(next, `Grabbed ${wantTitleOf(model, work)}`),
+			commands: [
+				Command.mapMessage(
+					Prosody.GrabRelease({
+						target: WorkId.make(work),
+						input: { release },
+						commandId,
+					}),
+					toMessage
+				),
+			],
+		};
+	});
 
 export const sendGrabMove = (
 	model: Model,
 	grab: string,
 	move: GrabMove
-): Return => {
+): Return => whileOnline(model, () => movingGrab(model, grab, move));
+
+const movingGrab = (model: Model, grab: string, move: GrabMove): Return => {
 	const { commandId, model: next } = allocate(model);
 	const args = { target: GrabId.make(grab), input: {}, commandId };
 

@@ -30,6 +30,10 @@
 	padding: clamp(var(--space-6), 8vh, 5rem) var(--space-6) var(--space-12);
 }
 
+.auth-main:focus {
+	outline: none;
+}
+
 .auth-card {
 	display: flex;
 	flex-direction: column;
@@ -91,6 +95,62 @@
 	font-size: var(--text-xs);
 	line-height: 1.45;
 	color: var(--ink-muted);
+}
+
+.field-error {
+	margin: 0;
+	font-size: var(--text-xs);
+	font-weight: 500;
+	line-height: 1.45;
+	color: var(--danger);
+}
+
+.input[aria-invalid="true"] {
+	border-color: var(--danger);
+}
+
+.input[aria-invalid="true"]:focus-visible {
+	border-color: var(--danger);
+	outline-color: var(--danger);
+}
+
+.input-wrap {
+	position: relative;
+	display: flex;
+}
+
+.input-revealable {
+	padding-right: 4.25rem;
+}
+
+.input-reveal {
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	min-width: 4rem;
+	padding: 0 0.85rem;
+	border-radius: var(--radius-sm);
+	color: var(--ink-soft);
+	font-size: var(--text-sm);
+	font-weight: 500;
+	transition: color var(--dur-fast) ease;
+}
+
+.input-reveal:focus-visible {
+	outline: 2px solid var(--ink);
+	outline-offset: -3px;
+}
+
+.input-reveal:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.input-reveal:hover:not(:disabled) {
+		color: var(--ink);
+	}
 }
 
 .auth-divider {
@@ -365,7 +425,7 @@
 		padding: var(--space-6) var(--space-5);
 	}
 	.account-link {
-		padding: 0 0.5rem;
+		display: none;
 	}
 }
 

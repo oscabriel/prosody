@@ -6,10 +6,10 @@ Visual preferences stay local to each browser rather than syncing through the do
 
 - Both values are read at startup in `packages/web/src/entry.ts` and passed to the app as `Flags`. Changes dispatch `ChangedAppearance`, which applies the CSS properties and writes storage via `ApplyAppearance` (`packages/web/src/Ui.ts`).
 - `packages/domain` has no command, event or view for appearance.
-- Storage read or write failures fall back silently to defaults (`DEFAULT_APPEARANCE`, `DEFAULT_SHELF_LAYOUT`).
+- Storage read or write failures fall back silently to defaults (`DEFAULT_APPEARANCE`, `DEFAULT_SHELF_LAYOUT`, and `1` for playback speed).
 - To avoid a flash of the wrong theme on load, the `themeBoot` plugin in `packages/web/vite.config.ts` bundles `packages/web/src/ThemeBoot.ts` and inlines it into `<head>` so a forced theme is applied before the main app script runs.
 
-Playback speed and the sleep timer have an even shorter lifetime: they live only in the active room's state for the current visit.
+Playback speed follows the same pattern: `SaveRate` (`packages/web/src/Player.ts`) persists it to `localStorage` under `prosody:speed` via `saveRate` (`packages/web/src/Appearance.ts`), `entry.ts` reads it at startup via `savedRate` (falling back to `1` on error and clamping through `rateOf` in `Main.ts`), and every room opens at that rate. The sleep timer has an even shorter lifetime: it lives only in the active room's state for the current visit.
 
 ## Why
 

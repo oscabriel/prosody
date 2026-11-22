@@ -30,6 +30,7 @@ import {
 	listedBooks,
 	nightstandBooks,
 	offlineNotice,
+	readOf,
 	rowStatusOf,
 	statusOf,
 } from "./ShelfBooks.ts";
@@ -217,6 +218,38 @@ const rowView = (
 	);
 };
 
+const readBarView = (
+	book: ShelfBook,
+	isMissing: boolean,
+	h: HtmlBuilder<Message>
+): ReadonlyArray<Html> =>
+	Option.match(
+		Option.filter(readOf(book), () => !isMissing),
+		{
+			onNone: () => [],
+			onSome: (percent) => [
+				h.div(
+					[h.Class("read-bar")],
+					[
+						h.span(
+							[h.Class("read-bar-track"), h.AriaHidden(true)],
+							[
+								h.span(
+									[
+										h.Class("read-bar-fill"),
+										h.Style({ "--read": `${percent}%` }),
+									],
+									[]
+								),
+							]
+						),
+						h.span([h.Class("read-bar-label tabular")], [`${percent}% read`]),
+					]
+				),
+			],
+		}
+	);
+
 const nightstandCardView = (
 	book: ShelfBook,
 	isOnline: boolean,
@@ -266,6 +299,7 @@ const nightstandCardView = (
 						...kept,
 					]
 				),
+				...readBarView(book, isMissing, h),
 			]
 		),
 	];

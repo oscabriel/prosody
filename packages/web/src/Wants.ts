@@ -109,7 +109,23 @@ export const wantTitleOf = (model: Model, work: string): string =>
 			catalogue[work]?.title ?? wants[work]?.title ?? "the book",
 	});
 
+export const whileOnline = (model: Model, send: () => Return): Return =>
+	model.isOnline
+		? send()
+		: {
+				model: changeDesk(model, (desk) => ({
+					...desk,
+					problem: Option.some("Can't reach the desk, so nothing was sent."),
+				})),
+			};
+
 export const sendAbout = (
+	model: Model,
+	work: string,
+	move: "searchAgain" | "withdraw"
+): Return => whileOnline(model, () => aboutWant(model, work, move));
+
+const aboutWant = (
 	model: Model,
 	work: string,
 	move: "searchAgain" | "withdraw"

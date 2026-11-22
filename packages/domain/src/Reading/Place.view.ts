@@ -19,6 +19,7 @@ export class Place extends Domain.View("Place", {
 				sentence: e.sentence,
 				time: e.time,
 				page: e.page,
+				progress: e.progress,
 				at: e.at,
 				device: e.device,
 			},

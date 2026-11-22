@@ -46,7 +46,7 @@ import { copyFailureOf, isAlone } from "./Rooms.ts";
 import { shelfRouter } from "./Route.ts";
 import { chapterOf, entryOf, titleOf } from "./Steps.ts";
 import { Read } from "./Text.ts";
-import { heardOf, sectionDuration, sectionOf, spanOf } from "./Timeline.ts";
+import { alignedOf, sectionDuration, sectionOf, spanOf } from "./Timeline.ts";
 import {
 	badgeView,
 	coverView,
@@ -277,12 +277,12 @@ const textView = (
 ): Html => {
 	const path = contents.sections[room.shown]?.path ?? "";
 	const section = room.sections[path] ?? Section.Fetching();
-	const isHeard = contents.audio !== null;
+	const isAligned = contents.audio !== null;
 
 	const classes = [
 		"text prose",
 		room.isPlaying ? "is-playing" : "",
-		room.isPlaying && isHeard && model.appearance.focusDim
+		room.isPlaying && isAligned && model.appearance.focusDim
 			? "is-focus-dimming"
 			: "",
 	]
@@ -494,7 +494,7 @@ const tocMetaOf = (
 	}
 
 	const length = sectionDuration(
-		heardOf(timeline),
+		alignedOf(timeline),
 		contents.sections[index]?.path ?? ""
 	);
 

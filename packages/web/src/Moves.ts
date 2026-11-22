@@ -10,7 +10,7 @@ import { isAdmin } from "./Readers.ts";
 import { panelId } from "./RoomPanels.ts";
 import { isAlone } from "./Rooms.ts";
 import { entryOf } from "./Steps.ts";
-import { badgeView, coverView } from "./Ui.ts";
+import { badgeView, coverView, KEEP_BUTTON } from "./Ui.ts";
 
 export interface Keeping {
 	readonly kept: DeviceCopy | undefined;
@@ -150,7 +150,7 @@ const keepButton = (h: HtmlBuilder<Message>): Html =>
 	h.button(
 		[
 			h.Type("button"),
-			h.Class("btn btn-secondary btn-sm keep-button"),
+			h.Class(`btn btn-secondary btn-sm ${KEEP_BUTTON}`),
 			h.OnClick(Message.ClickedKeepCopy()),
 		],
 		["Keep on this device"]
@@ -318,6 +318,51 @@ const realignView = (
 	),
 ];
 
+const copiedView = (
+	model: Model,
+	room: Room,
+	h: HtmlBuilder<Message>
+): ReadonlyArray<Html> =>
+	model.isOnline &&
+	isAdmin(model) &&
+	Book.guards.Open(room.book) &&
+	isAlone(model, room.work)
+		? [
+				h.div(
+					[h.Class("menu-section")],
+					[
+						h.details(
+							[h.Class("sync-details")],
+							[
+								h.summary([], ["Reading copy"]),
+								h.p(
+									[],
+									[
+										"Making it again replaces this reading copy with a new one. The book closes here until it is done.",
+									]
+								),
+								h.button(
+									[
+										h.Type("button"),
+										h.Class("btn btn-danger-ghost btn-sm"),
+										h.OnClick(
+											Message.RequestedConfirm({
+												action: ConfirmAction.Remake({
+													work: room.work,
+													title: titleIn(model, room),
+												}),
+											})
+										),
+									],
+									["Make it again…"]
+								),
+							]
+						),
+					]
+				),
+			]
+		: [];
+
 const syncedView = (
 	model: Model,
 	room: Room,
@@ -384,5 +429,6 @@ export const bookMenuView = (
 				]
 			),
 			...syncedView(model, room, h),
+			...copiedView(model, room, h),
 		]
 	);

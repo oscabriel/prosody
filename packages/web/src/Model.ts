@@ -76,7 +76,9 @@ export const AuthForm = Schema.Struct({
 	username: Schema.String,
 	password: Schema.String,
 	isSubmitting: Schema.Boolean,
+	isPasswordShown: Schema.Boolean,
 	problem: Schema.Option(Schema.String),
+	invalid: Schema.Option(AuthField),
 });
 
 export type AuthForm = typeof AuthForm.Type;
@@ -86,7 +88,9 @@ export const EMPTY_AUTH_FORM: AuthForm = AuthForm.make({
 	username: "",
 	password: "",
 	isSubmitting: false,
+	isPasswordShown: false,
 	problem: Option.none(),
+	invalid: Option.none(),
 });
 
 export const LoginQuery = Schema.Struct({
@@ -270,6 +274,7 @@ export type Toast = typeof Toast.Type;
 
 export const ConfirmAction = defineTaggedUnion({
 	Realign: { work: Schema.String, title: Schema.String },
+	Remake: { work: Schema.String, title: Schema.String },
 	RemoveCopy: { work: Schema.String, title: Schema.String, bytes: Schema.Int },
 	Withdraw: { work: Schema.String, title: Schema.String },
 	Abandon: { grab: Schema.String, title: Schema.String },
@@ -290,6 +295,8 @@ export const Flags = Schema.Struct({
 	appearance: Appearance,
 	shelfLayout: ShelfLayout,
 	systemDark: Schema.Boolean,
+	rate: Schema.Finite,
+	canShare: Schema.Boolean,
 });
 
 export type Flags = typeof Flags.Type;
@@ -407,6 +414,10 @@ export const Model = Schema.Struct({
 	desk: Desk,
 	appearance: Appearance,
 	systemDark: Schema.Boolean,
+	rate: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
+	canShare: Schema.Boolean.pipe(
+		Schema.withConstructorDefault(Effect.succeed(false))
+	),
 	toast: Schema.Option(Toast),
 	confirm: Schema.Option(ConfirmAction),
 	announcement: Schema.String,
@@ -586,6 +597,8 @@ export const Message = defineMessageUnion({
 	LoadedPlaces: { reader: ReaderId, places: Places },
 	SavedReader: {},
 	ChangedAuthField: { field: AuthField, value: Schema.String },
+	ClickedShowPassword: {},
+	FocusedAuthField: {},
 	SubmittedLogin: {},
 	SubmittedSetup: {},
 	SubmittedRegister: {},
@@ -612,6 +625,8 @@ export const Message = defineMessageUnion({
 	CreatedInvite: { invite: Invite, url: Schema.String },
 	ClickedCopyInvite: { url: Schema.String },
 	CopiedInvite: { isCopied: Schema.Boolean },
+	ClickedShareInvite: { url: Schema.String },
+	SharedInvite: {},
 	ClickedChangeRole: { id: Schema.String, role: Role },
 	ChangedRole: { user: AuthUser },
 	RevokedSession: { id: Schema.String },
@@ -661,6 +676,8 @@ export type AuthMessage =
 	| typeof Message.LoadedPlaces.Type
 	| typeof Message.SavedReader.Type
 	| typeof Message.ChangedAuthField.Type
+	| typeof Message.ClickedShowPassword.Type
+	| typeof Message.FocusedAuthField.Type
 	| typeof Message.SubmittedLogin.Type
 	| typeof Message.SubmittedSetup.Type
 	| typeof Message.SubmittedRegister.Type
@@ -684,6 +701,8 @@ export type AccountMessage =
 	| typeof Message.CreatedInvite.Type
 	| typeof Message.ClickedCopyInvite.Type
 	| typeof Message.CopiedInvite.Type
+	| typeof Message.ClickedShareInvite.Type
+	| typeof Message.SharedInvite.Type
 	| typeof Message.ClickedChangeRole.Type
 	| typeof Message.ChangedRole.Type
 	| typeof Message.RevokedSession.Type

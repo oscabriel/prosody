@@ -13,13 +13,14 @@ import { Prosody, ProsodyHandlers } from "../src/Prosody.model.ts";
 import type { Role } from "../src/Reader.id.ts";
 import { ReaderId } from "../src/Reader.id.ts";
 import { Copier } from "../src/Reading/Copier.external.ts";
+import { Contents } from "../src/Reading/Copy.ts";
 import { BookFinished, FinishBook } from "../src/Reading/FinishBook.command.ts";
 import {
 	KeepPlace,
 	PlaceKept,
 	StalePlace,
 } from "../src/Reading/KeepPlace.command.ts";
-import { Nightstand } from "../src/Reading/Nightstand.view.ts";
+import { Nightstand, Standing } from "../src/Reading/Nightstand.view.ts";
 import { BookOpened, OpenBook } from "../src/Reading/OpenBook.command.ts";
 import { Place } from "../src/Reading/Place.view.ts";
 import { Reading } from "../src/Reading/Reading.aggregate.ts";
@@ -57,6 +58,7 @@ const place = (id: string, at: number) => ({
 	sentence: sentence(id),
 	time: null,
 	page: null,
+	progress: null,
 	at,
 });
 
@@ -64,6 +66,7 @@ const heard = (time: number, at: number) => ({
 	sentence: null,
 	time,
 	page: null,
+	progress: null,
 	at,
 });
 
@@ -73,6 +76,7 @@ const turned = (page: number, at: number) => ({
 	sentence: null,
 	time: null,
 	page,
+	progress: null,
 	at,
 });
 
@@ -178,7 +182,14 @@ describe("the nightstand", () => {
 			when(carl, new OpenBook({ at: 1000 })),
 			then(carl, new BookOpened({ at: 1000, device: "iphone" })),
 			view(Nightstand, alice, {
-				works: { "w-carl": { stage: "reading", at: 1000, device: "iphone" } },
+				works: {
+					"w-carl": {
+						stage: "reading",
+						at: 1000,
+						device: "iphone",
+						progress: null,
+					},
+				},
 			})
 		)
 	);
@@ -201,8 +212,87 @@ describe("the nightstand", () => {
 			then(carl, new PlaceKept(kept("ps-12", 2000, "laptop"))),
 			view(Nightstand, alice, {
 				works: {
-					"w-carl": { stage: "reading", at: 2000, device: "laptop" },
-					"w-odyssey": { stage: "reading", at: 1500, device: "iphone" },
+					"w-carl": {
+						stage: "reading",
+						at: 2000,
+						device: "laptop",
+						progress: null,
+					},
+					"w-odyssey": {
+						stage: "reading",
+						at: 1500,
+						device: "iphone",
+						progress: null,
+					},
+				},
+			})
+		)
+	);
+
+	it.effect("shows how far through a work its last place was", () =>
+		story(
+			given(carl, new BookOpened({ at: 1000, device: "iphone" })),
+			fromLaptop,
+			when(carl, new KeepPlace({ ...place("ps-12", 2000), progress: 0.25 })),
+			then(
+				carl,
+				new PlaceKept({ ...kept("ps-12", 2000, "laptop"), progress: 0.25 })
+			),
+			view(Nightstand, alice, {
+				works: {
+					"w-carl": {
+						stage: "reading",
+						at: 2000,
+						device: "laptop",
+						progress: 0.25,
+					},
+				},
+			})
+		)
+	);
+
+	it.effect("keeps how far it was when a place comes without it", () =>
+		story(
+			given(carl, new BookOpened({ at: 1000, device: "iphone" })),
+			given(
+				carl,
+				new PlaceKept({ ...kept("ps-12", 2000, "laptop"), progress: 0.25 })
+			),
+			fromPhone,
+			when(carl, new KeepPlace(place("ps-14", 3000))),
+			then(carl, new PlaceKept(kept("ps-14", 3000, "iphone"))),
+			when(carl, new FinishBook({ at: 4000 })),
+			then(carl, new BookFinished({ at: 4000, device: "iphone" })),
+			view(Nightstand, alice, {
+				works: {
+					"w-carl": {
+						stage: "finished",
+						at: 4000,
+						device: "iphone",
+						progress: 0.25,
+					},
+				},
+			})
+		)
+	);
+
+	it.effect("holds how far to between none and all of the work", () =>
+		story(
+			given(carl, new BookOpened({ at: 1000, device: "iphone" })),
+			fromPhone,
+			when(carl, new KeepPlace({ ...place("ps-90", 2000), progress: 1.4 })),
+			then(
+				carl,
+				new PlaceKept({ ...kept("ps-90", 2000, "iphone"), progress: 1.4 })
+			),
+			view(Nightstand, alice, {
+				works: {
+					"w-carl": {
+						stage: "reading",
+						at: 2000,
+						device: "iphone",
+						progress: 1,
+					},
 				},
 			})
 		)
@@ -215,7 +305,14 @@ describe("the nightstand", () => {
 			when(carl, new OpenBook({ at: 2000 })),
 			then(carl, new BookOpened({ at: 2000, device: "iphone" })),
 			view(Nightstand, alice, {
-				works: { "w-carl": { stage: "reading", at: 2000, device: "iphone" } },
+				works: {
+					"w-carl": {
+						stage: "reading",
+						at: 2000,
+						device: "iphone",
+						progress: null,
+					},
+				},
 			})
 		)
 	);
@@ -227,7 +324,14 @@ describe("the nightstand", () => {
 			when(carl, new FinishBook({ at: 2000 })),
 			then(carl, new BookFinished({ at: 2000, device: "laptop" })),
 			view(Nightstand, alice, {
-				works: { "w-carl": { stage: "finished", at: 2000, device: "laptop" } },
+				works: {
+					"w-carl": {
+						stage: "finished",
+						at: 2000,
+						device: "laptop",
+						progress: null,
+					},
+				},
 			})
 		)
 	);
@@ -239,7 +343,14 @@ describe("the nightstand", () => {
 			when(carl, new KeepPlace(place("ps-40", 3000))),
 			then(carl, new PlaceKept(kept("ps-40", 3000, "iphone"))),
 			view(Nightstand, alice, {
-				works: { "w-carl": { stage: "finished", at: 2000, device: "laptop" } },
+				works: {
+					"w-carl": {
+						stage: "finished",
+						at: 2000,
+						device: "laptop",
+						progress: null,
+					},
+				},
 			})
 		)
 	);
@@ -253,7 +364,14 @@ describe("the nightstand", () => {
 			when(carl, new OpenBook({ at: 3000 })),
 			then(carl, new BookOpened({ at: 3000, device: "iphone" })),
 			view(Nightstand, alice, {
-				works: { "w-carl": { stage: "reading", at: 3000, device: "iphone" } },
+				works: {
+					"w-carl": {
+						stage: "reading",
+						at: 3000,
+						device: "iphone",
+						progress: null,
+					},
+				},
 			})
 		)
 	);
@@ -284,6 +402,32 @@ describe("a reading kept before", () => {
 
 		expect(state.place).toStrictEqual(kept("ps-12", 1000, "iphone"));
 	});
+
+	it("progress stands on the nightstand with none", () => {
+		const standing = Schema.decodeSync(Standing)({
+			stage: "reading",
+			at: 1000,
+			device: "iphone",
+		});
+
+		expect(standing).toStrictEqual({
+			stage: "reading",
+			at: 1000,
+			device: "iphone",
+			progress: null,
+		});
+	});
+
+	it("sections were counted has a copy whose sections hold none", () => {
+		const contents = Schema.decodeSync(Contents)({
+			audio: null,
+			pages: [{ path: "ch1.xhtml", title: "One" }],
+		});
+
+		expect(contents.sections).toStrictEqual([
+			{ path: "ch1.xhtml", title: "One", sentences: 0 },
+		]);
+	});
 });
 
 const bobsCarl = reading(bob, "w-carl");
@@ -306,10 +450,24 @@ describe("two readers of one work", () => {
 			view(Place, carl, { place: kept("ps-12", 1500, "iphone") }),
 			view(Place, bobsCarl, { place: kept("ps-3", 2500, "pixel") }),
 			view(Nightstand, alice, {
-				works: { "w-carl": { stage: "reading", at: 1500, device: "iphone" } },
+				works: {
+					"w-carl": {
+						stage: "reading",
+						at: 1500,
+						device: "iphone",
+						progress: null,
+					},
+				},
 			}),
 			view(Nightstand, bob, {
-				works: { "w-carl": { stage: "reading", at: 2500, device: "pixel" } },
+				works: {
+					"w-carl": {
+						stage: "reading",
+						at: 2500,
+						device: "pixel",
+						progress: null,
+					},
+				},
 			})
 		)
 	);
@@ -332,16 +490,37 @@ describe("two readers of one work", () => {
 			when(carl, new FinishBook({ at: 2000 })),
 			then(carl, new BookFinished({ at: 2000, device: "iphone" })),
 			view(Nightstand, bob, {
-				works: { "w-carl": { stage: "reading", at: 1100, device: "pixel" } },
+				works: {
+					"w-carl": {
+						stage: "reading",
+						at: 1100,
+						device: "pixel",
+						progress: null,
+					},
+				},
 			}),
 			bobsPhone,
 			when(bobsCarl, new SetAside({ at: 3000 })),
 			then(bobsCarl, new BookSetAside({ at: 3000, device: "pixel" })),
 			view(Nightstand, alice, {
-				works: { "w-carl": { stage: "finished", at: 2000, device: "iphone" } },
+				works: {
+					"w-carl": {
+						stage: "finished",
+						at: 2000,
+						device: "iphone",
+						progress: null,
+					},
+				},
 			}),
 			view(Nightstand, bob, {
-				works: { "w-carl": { stage: "setAside", at: 3000, device: "pixel" } },
+				works: {
+					"w-carl": {
+						stage: "setAside",
+						at: 3000,
+						device: "pixel",
+						progress: null,
+					},
+				},
 			})
 		)
 	);
@@ -378,7 +557,14 @@ describe("another reader's reading", () => {
 			when(carl, new FinishBook({ at: 2000 })),
 			rejected(new Forbidden()),
 			view(Nightstand, alice, {
-				works: { "w-carl": { stage: "reading", at: 1000, device: "iphone" } },
+				works: {
+					"w-carl": {
+						stage: "reading",
+						at: 1000,
+						device: "iphone",
+						progress: null,
+					},
+				},
 			})
 		)
 	);

@@ -23,6 +23,7 @@ const place = (span: string, when: number) => ({
 	sentence: at(span),
 	time: null,
 	page: null,
+	progress: null,
 	at: when,
 });
 
@@ -99,7 +100,7 @@ describe("your places on the device", () => {
 	it("keep a newer place heard in the open room on the device", () => {
 		const model = Model.make({
 			...withPlaces({}),
-			room: Option.some(roomOf("w-carl", false)),
+			room: Option.some(roomOf("w-carl", false, 1)),
 		});
 
 		const { model: next, commands } = update(

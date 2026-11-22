@@ -23,6 +23,7 @@ import {
 	offlineNotice,
 	rowStatusOf,
 	sortBooks,
+	readOf,
 	statusOf,
 	surnameOf,
 } from "../src/ShelfBooks.ts";
@@ -108,10 +109,30 @@ const shelved = Model.make({
 	error: Option.none(),
 	nightstand: Option.some({
 		works: {
-			"w-carl": { stage: "reading", at: 3000, device: "studio" },
-			"w-alice": { stage: "reading", at: 5000, device: "phone" },
-			"w-earthsea": { stage: "finished", at: 1000, device: "phone" },
-			"w-mythical": { stage: "setAside", at: 2000, device: "laptop" },
+			"w-carl": {
+				stage: "reading",
+				at: 3000,
+				device: "studio",
+				progress: null,
+			},
+			"w-alice": {
+				stage: "reading",
+				at: 5000,
+				device: "phone",
+				progress: null,
+			},
+			"w-earthsea": {
+				stage: "finished",
+				at: 1000,
+				device: "phone",
+				progress: null,
+			},
+			"w-mythical": {
+				stage: "setAside",
+				at: 2000,
+				device: "laptop",
+				progress: null,
+			},
 		},
 	}),
 	room: Option.none(),
@@ -412,6 +433,60 @@ describe("the nightstand", () => {
 			"w-alice",
 			"w-carl",
 		]);
+	});
+
+	const reading: Model = {
+		...shelved,
+		nightstand: Option.some({
+			works: {
+				"w-carl": {
+					stage: "reading",
+					at: 3000,
+					device: "studio",
+					progress: 0.418,
+				},
+				"w-alice": {
+					stage: "reading",
+					at: 5000,
+					device: "phone",
+					progress: 0.002,
+				},
+				"w-earthsea": {
+					stage: "finished",
+					at: 1000,
+					device: "phone",
+					progress: 0.97,
+				},
+			},
+		}),
+	};
+
+	it("knows how far through a book being read its last place was", () => {
+		expect(readOf(named(reading, "w-carl"))).toStrictEqual(Option.some(42));
+		expect(readOf(named(reading, "w-alice"))).toStrictEqual(Option.some(1));
+		expect(readOf(named(reading, "w-earthsea"))).toStrictEqual(Option.none());
+		expect(readOf(named(shelved, "w-carl"))).toStrictEqual(Option.none());
+	});
+
+	it("says how far on a kept book's row, where the kept mark stands apart", () => {
+		expect(rowStatusOf(named(reading, "w-carl"), true)).toStrictEqual({
+			text: "42% read",
+			tone: "muted",
+		});
+		expect(rowStatusOf(named(reading, "w-alice"), true)).toStrictEqual({
+			text: "1% read",
+			tone: "muted",
+		});
+	});
+
+	it("says how far beside whether the book is kept", () => {
+		expect(labelOf(reading, "w-carl")).toStrictEqual(
+			Option.some("42% read · Kept")
+		);
+		expect(labelOf(reading, "w-alice")).toStrictEqual(Option.some("1% read"));
+		expect(labelOf(reading, "w-earthsea")).toStrictEqual(
+			Option.some("Finished · Kept")
+		);
 	});
 
 	it("steps aside for a search or a filter", () => {

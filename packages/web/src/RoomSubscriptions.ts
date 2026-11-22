@@ -249,15 +249,16 @@ export const roomSubscriptions: Subscription.Subscriptions<
 		}
 	),
 	roomSpace: entry(
-		{ isHeard: Schema.Boolean },
+		{ isAligned: Schema.Boolean },
 		{
 			modelToDependencies: (model) => ({
-				isHeard: Option.exists(
+				isAligned: Option.exists(
 					kindOpen(model),
 					(kind) => kind === "synced" || kind === "audio"
 				),
 			}),
-			dependenciesToStream: ({ isHeard }) => (isHeard ? spaces : Stream.empty),
+			dependenciesToStream: ({ isAligned }) =>
+				isAligned ? spaces : Stream.empty,
 		}
 	),
 	roomEscape: entry(

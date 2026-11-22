@@ -23,6 +23,7 @@ import type { Appearance } from "./Appearance.ts";
 import { checkingView, inviteView, loginView, setupView } from "./Auth.ts";
 import {
 	FetchMe,
+	FocusAuthField,
 	guard,
 	recheck,
 	signInRedirect,
@@ -35,7 +36,7 @@ import {
 	submitCorrection,
 } from "./Correcting.ts";
 import { deskView } from "./Desk.ts";
-import { updateDesk } from "./DeskUpdate.ts";
+import { DESK_TAB_ID, updateDesk } from "./DeskUpdate.ts";
 import {
 	changeCopying,
 	keepCopy,
@@ -90,7 +91,7 @@ import {
 	unmade,
 } from "./Rooms.ts";
 import { roomSubscriptions } from "./RoomSubscriptions.ts";
-import { updateRoom } from "./RoomUpdate.ts";
+import { rateOf, updateRoom } from "./RoomUpdate.ts";
 import {
 	AppRoute,
 	loginQueryOf,
@@ -118,10 +119,16 @@ import { sectionOf, sentenceOf, spanOf } from "./Timeline.ts";
 import {
 	ApplyAppearance,
 	CloseConfirmDialog,
+	CloseConfirmThenFocus,
 	confirmDialogView,
+	FocusIfLost,
+	FocusPage,
+	FocusPageIfLost,
+	KEEP_BUTTON,
 	liveRegionView,
 	notFoundView,
 	OpenConfirmDialog,
+	PAGE_SELECTOR,
 	ReleaseConfirmDialog,
 	shellView,
 	showToast,
@@ -167,24 +174,48 @@ const Leave = Command.define("Leave", {
 		load(href).pipe(Effect.as(Message.CompletedNavigate())),
 });
 
+const closingConfirm = (model: Model, action: ConfirmAction) => {
+	const onDesk = CloseConfirmThenFocus({
+		selector: `#${DESK_TAB_ID[model.deskUi.tab]}`,
+	});
+
+	const onPage = CloseConfirmThenFocus({ selector: PAGE_SELECTOR });
+
+	return ConfirmAction.match(action, {
+		Realign: () => onPage,
+		Remake: () => onPage,
+		RemoveCopy: () => CloseConfirmDialog(),
+		Withdraw: () => onDesk,
+		Abandon: () => onDesk,
+		Release: () => onDesk,
+		RevokeSession: () => onPage,
+		RevokeInvite: () => onPage,
+		RemoveReader: () => onPage,
+	});
+};
+
 const executeConfirm = (model: Model, action: ConfirmAction): Return =>
 	ConfirmAction.match(action, {
 		Realign: () =>
 			andThen(remake(model), (next) => ({
 				model: showToast(next, "Asked the press to align it again"),
 			})),
+		Remake: () =>
+			andThen(remake(model), (next) => ({
+				model: showToast(next, "Asked the press to make it again"),
+			})),
 		RemoveCopy: () => removeCopy(model),
 		Withdraw: ({ work }) =>
 			andThen(sendAbout(model, work, "withdraw"), (next) => ({
-				model: showToast(next, "Withdrew want"),
+				model: model.isOnline ? showToast(next, "Withdrew want") : next,
 			})),
 		Abandon: ({ grab }) =>
 			andThen(sendGrabMove(model, grab, "abandon"), (next) => ({
-				model: showToast(next, "Abandoned grab"),
+				model: model.isOnline ? showToast(next, "Abandoned grab") : next,
 			})),
 		Release: ({ grab }) =>
 			andThen(sendGrabMove(model, grab, "release"), (next) => ({
-				model: showToast(next, "Released payload"),
+				model: model.isOnline ? showToast(next, "Released payload") : next,
 			})),
 		RevokeSession: ({ id }) => revokeSession(model, id),
 		RevokeInvite: ({ id }) => revokeInvite(model, id),
@@ -201,6 +232,30 @@ const routed = (model: Model, url: Url): Return => {
 	});
 
 	return andThen(route(prepared, next), guard);
+};
+
+const movedTo = (model: Model, url: Url): Return => {
+	const settled = routed(model, url);
+	const commands = settled.commands ?? [];
+
+	const next = urlToAppRoute(url);
+
+	if (next._tag === model.route._tag) {
+		return settled;
+	}
+
+	const focus = AppRoute.match(next, {
+		Login: () => FocusAuthField({ field: "username" }),
+		Setup: () => FocusAuthField({ field: "displayName" }),
+		Invite: () => FocusAuthField({ field: "displayName" }),
+		Shelf: () => FocusPage(),
+		Desk: () => FocusPage(),
+		Account: () => FocusPage(),
+		Room: () => FocusPage(),
+		NotFound: () => FocusPage(),
+	});
+
+	return { model: settled.model, commands: [...commands, focus] };
 };
 
 const askWhoIsSignedIn = (model: Model): Return => ({
@@ -259,6 +314,8 @@ export const init = (flags: Flags, url: Url): Return =>
 				},
 				appearance: flags.appearance,
 				systemDark: flags.systemDark,
+				rate: rateOf(flags.rate),
+				canShare: flags.canShare,
 				toast: Option.none(),
 				confirm: Option.none(),
 				announcement: "",
@@ -301,7 +358,7 @@ const handle = (model: Model, message: Message): Return =>
 				? modifyFields(model, { confirm: () => Option.none() })
 				: model;
 
-			const navigated = routed(cleared, url);
+			const navigated = movedTo(cleared, url);
 
 			if (!hadConfirm) {
 				return navigated;
@@ -380,12 +437,15 @@ const handle = (model: Model, message: Message): Return =>
 				const stamps = room.hasOpened ? [] : [Stamp({ work, move: "open" })];
 
 				if (commands.length > 0) {
-					return [settled, [...commands, ...stamps]];
+					return [settled, [...commands, ...stamps, FocusPageIfLost()]];
 				}
 
 				const [turned, fetches] = turnTo(settled, settled.shown);
 
-				return [turned, [...fetches, WaitForPlace({ work }), ...stamps]];
+				return [
+					turned,
+					[...fetches, WaitForPlace({ work }), ...stamps, FocusPageIfLost()],
+				];
 			}),
 		WaitedForPlace: ({ work }) =>
 			Option.exists(model.room, (room) => room.work === work)
@@ -569,6 +629,7 @@ const handle = (model: Model, message: Message): Return =>
 		RemovedCopy: ({ work }) =>
 			andThen(withoutCopy(model, work), (next) => ({
 				model: showToast(next, "Removed from this device"),
+				commands: [FocusIfLost({ selector: `.${KEEP_BUTTON}` })],
 			})),
 
 		WentOnline: () =>
@@ -686,7 +747,7 @@ const handle = (model: Model, message: Message): Return =>
 					andThen(
 						{
 							model: modifyFields(model, { confirm: () => Option.none() }),
-							commands: [CloseConfirmDialog()],
+							commands: [closingConfirm(model, action)],
 						},
 						(next) => executeConfirm(next, action)
 					),
@@ -723,6 +784,8 @@ const handle = (model: Model, message: Message): Return =>
 		LoadedPlaces: (msg) => updateAuth(model, msg),
 		SavedReader: (msg) => updateAuth(model, msg),
 		ChangedAuthField: (msg) => updateAuth(model, msg),
+		ClickedShowPassword: (msg) => updateAuth(model, msg),
+		FocusedAuthField: (msg) => updateAuth(model, msg),
 		SubmittedLogin: (msg) => updateAuth(model, msg),
 		SubmittedSetup: (msg) => updateAuth(model, msg),
 		SubmittedRegister: (msg) => updateAuth(model, msg),
@@ -745,6 +808,8 @@ const handle = (model: Model, message: Message): Return =>
 		CreatedInvite: (msg) => updateAccount(model, msg),
 		ClickedCopyInvite: (msg) => updateAccount(model, msg),
 		CopiedInvite: (msg) => updateAccount(model, msg),
+		ClickedShareInvite: (msg) => updateAccount(model, msg),
+		SharedInvite: (msg) => updateAccount(model, msg),
 		ClickedChangeRole: (msg) => updateAccount(model, msg),
 		ChangedRole: (msg) => updateAccount(model, msg),
 		RevokedSession: (msg) => updateAccount(model, msg),

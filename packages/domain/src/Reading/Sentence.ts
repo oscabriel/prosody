@@ -12,6 +12,9 @@ export const PlaceAt = Schema.Struct({
 	page: Schema.NullOr(Schema.Int).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(null))
 	),
+	progress: Schema.NullOr(Schema.Finite).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(null))
+	),
 	at: Schema.Int,
 });
 

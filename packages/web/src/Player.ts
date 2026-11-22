@@ -1,6 +1,7 @@
 import { Duration, Effect, Option, Schema, Stream } from "effect";
 import { Command, Dom, Mount, Render } from "foldkit";
 
+import { saveRate } from "./Appearance.ts";
 import { Message } from "./Model.ts";
 
 export const PLAYER = "prosody-player";
@@ -183,9 +184,17 @@ export const SetRate = Command.define("SetRate", {
 			const audio = player();
 
 			if (audio !== undefined) {
+				audio.defaultPlaybackRate = rate;
 				audio.playbackRate = rate;
 			}
 		}).pipe(Effect.as(Message.CompletedPlayer())),
+});
+
+export const SaveRate = Command.define("SaveRate", {
+	args: { rate: Schema.Finite },
+	messages: [Message.CompletedPlayer],
+	execute: ({ rate }) =>
+		saveRate(rate).pipe(Effect.as(Message.CompletedPlayer())),
 });
 
 const RELEASE = Duration.millis(180);

@@ -37,10 +37,11 @@ Prosody uses a small, consistent vocabulary throughout the app and these docs. T
 |---|---|
 | Reading room | The screen where you read or listen to a single work. |
 | Place | Where a reader is in a work: a sentence, an audio timestamp or a page number. One per reader per work across all of their devices. |
+| Progress | How far through a work a reader's place is, shown on the shelf as a percentage read. |
 | Nightstand | The works a reader is currently reading, shown newest first at the top of the shelf. |
 | Set aside | Taking a work off the nightstand without finishing it; your place is kept and reopening it puts it back. |
 | Kept copy | A reading copy stored whole in a device's browser cache for offline use. |
-| Book menu | The **···** panel in a reading room: finishing, setting aside, keeping on the device and (for admins) realigning. |
+| Book menu | The **···** panel in a reading room: finishing, setting aside, keeping on the device and (for admins) realigning or remaking a reading copy. |
 | Sleep timer | A scheduled pause for playback, either after a set number of minutes or at the end of the chapter. |
 | Appearance | Device-local display settings: theme, text size, line spacing, column width, focus dimming and PDF page display. Not shared across devices. |
 | Reader | A person with an account in Prosody. Every reader shares the shelf while keeping their own places and nightstand. |

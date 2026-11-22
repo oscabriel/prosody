@@ -5,7 +5,7 @@ import { Sentence } from "@prosody/domain/Reading/Sentence";
 import {
 	bookDuration,
 	chapterAt,
-	heardOf,
+	alignedOf,
 	lengthOf,
 	sectionBounds,
 	sectionDuration,
@@ -24,12 +24,12 @@ const timeline: Timeline = [
 
 describe("the timeline", () => {
 	it("knows the sentence being read, and keeps it through a pause", () => {
-		const heard = heardOf(timeline);
+		const aligned = alignedOf(timeline);
 
-		expect(sentenceAt(heard, 9)).toBeUndefined();
-		expect(sentenceAt(heard, 11)).toStrictEqual(at("ps-1"));
-		expect(sentenceAt(heard, 12.5)).toStrictEqual(at("ps-1"));
-		expect(sentenceAt(heard, 14)).toStrictEqual(at("ps-3"));
+		expect(sentenceAt(aligned, 9)).toBeUndefined();
+		expect(sentenceAt(aligned, 11)).toStrictEqual(at("ps-1"));
+		expect(sentenceAt(aligned, 12.5)).toStrictEqual(at("ps-1"));
+		expect(sentenceAt(aligned, 14)).toStrictEqual(at("ps-3"));
 	});
 
 	it("plays text nobody read from the next sentence that was read", () => {
@@ -86,29 +86,29 @@ describe("the sections of a pair, as the audio has them", () => {
 		},
 	];
 
-	const heard = heardOf(book);
+	const aligned = alignedOf(book);
 
 	it("begin at their first sentence heard and end at their last", () => {
-		expect(sectionBounds(heard, "ch1.xhtml")).toStrictEqual({
+		expect(sectionBounds(aligned, "ch1.xhtml")).toStrictEqual({
 			start: 10,
 			end: 20,
 		});
-		expect(sectionBounds(heard, "ch2.xhtml")).toStrictEqual({
+		expect(sectionBounds(aligned, "ch2.xhtml")).toStrictEqual({
 			start: 25,
 			end: 41.5,
 		});
 	});
 
 	it("have no bounds and no length where nothing was heard", () => {
-		expect(sectionBounds(heard, "title.xhtml")).toBeUndefined();
-		expect(sectionDuration(heard, "title.xhtml")).toBe(0);
-		expect(sectionDuration(heard, "ch1.xhtml")).toBe(10);
-		expect(sectionDuration(heard, "ch2.xhtml")).toBe(16.5);
+		expect(sectionBounds(aligned, "title.xhtml")).toBeUndefined();
+		expect(sectionDuration(aligned, "title.xhtml")).toBe(0);
+		expect(sectionDuration(aligned, "ch1.xhtml")).toBe(10);
+		expect(sectionDuration(aligned, "ch2.xhtml")).toBe(16.5);
 	});
 
 	it("end the book where the last sentence heard ends", () => {
-		expect(bookDuration(heard)).toBe(41.5);
-		expect(bookDuration(heardOf([]))).toBe(0);
+		expect(bookDuration(aligned)).toBe(41.5);
+		expect(bookDuration(alignedOf([]))).toBe(0);
 	});
 });
 

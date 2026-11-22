@@ -27,7 +27,7 @@ import { bookEnd } from "./Rooms.ts";
 import { SLEEP_CHOICES, sleepLabel, sleepTag } from "./RoomSleep.ts";
 import { FASTEST, rateLabel, SLOWEST } from "./RoomUpdate.ts";
 import { chapterOf, entryOf, titleOf } from "./Steps.ts";
-import { heardOf, lengthOf, sectionBounds, timeIn } from "./Timeline.ts";
+import { alignedOf, lengthOf, sectionBounds, timeIn } from "./Timeline.ts";
 import type { Stretch } from "./Timeline.ts";
 import { coverView } from "./Ui.ts";
 
@@ -76,7 +76,10 @@ const stretchOf = (
 
 	return kindOf(contents) === "audio"
 		? contents.chapters[chapter]
-		: sectionBounds(heardOf(timeline), contents.sections[chapter]?.path ?? "");
+		: sectionBounds(
+				alignedOf(timeline),
+				contents.sections[chapter]?.path ?? ""
+			);
 };
 
 export const hearingOf = (
@@ -223,7 +226,7 @@ const chapterButtonView = (
 		[icon]
 	);
 
-export const heardBeside = (
+export const chapterBeside = (
 	contents: Contents,
 	timeline: Timeline,
 	from: number,
@@ -235,10 +238,12 @@ export const heardBeside = (
 		return to >= 0 && to < contents.chapters.length ? to : undefined;
 	}
 
-	const heard = heardOf(timeline);
+	const aligned = alignedOf(timeline);
 
 	for (let to = from + by; to >= 0 && to < contents.sections.length; to += by) {
-		if (sectionBounds(heard, contents.sections[to]?.path ?? "") !== undefined) {
+		if (
+			sectionBounds(aligned, contents.sections[to]?.path ?? "") !== undefined
+		) {
 			return to;
 		}
 	}
@@ -259,7 +264,7 @@ const transportView = (
 		[h.Class("audio-transport")],
 		[
 			chapterButtonView(
-				heardBeside(contents, timeline, chapter, -1),
+				chapterBeside(contents, timeline, chapter, -1),
 				"Previous chapter",
 				prevChapIcon(h),
 				h
@@ -268,7 +273,7 @@ const transportView = (
 			playButtonView(room, true, h),
 			ahead,
 			chapterButtonView(
-				heardBeside(contents, timeline, chapter, 1),
+				chapterBeside(contents, timeline, chapter, 1),
 				"Next chapter",
 				nextChapIcon(h),
 				h

@@ -185,6 +185,11 @@
 		calc(var(--space-12) + env(safe-area-inset-bottom));
 }
 
+.app-main:focus,
+#room-main:focus {
+	outline: none;
+}
+
 .app-main.narrow {
 	max-width: 840px;
 }

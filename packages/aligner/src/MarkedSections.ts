@@ -7,6 +7,7 @@ import { mark } from "./Sentences.ts";
 export interface TitledSection {
 	readonly path: string;
 	readonly title: string;
+	readonly sentences: number;
 }
 
 export interface MarkedSections {
@@ -36,6 +37,7 @@ export const markSections = (book: Book): MarkedSections => {
 				sections.push({
 					path: section.path,
 					title: book.titles.get(section.path) ?? headingOf(marked.markup),
+					sentences: marked.sentences.length,
 				});
 			}
 

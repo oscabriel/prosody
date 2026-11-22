@@ -3,7 +3,7 @@ import type { Timeline } from "@prosody/domain/Reading/Copy";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
 import { Option } from "effect";
 
-import { clockOf, heardBeside, hearingOf, leftOf } from "../src/Listening.ts";
+import { clockOf, chapterBeside, hearingOf, leftOf } from "../src/Listening.ts";
 import { Book } from "../src/Model.ts";
 import { rateLabel, rateOf } from "../src/RoomUpdate.ts";
 import { roomOf } from "../src/Steps.ts";
@@ -51,7 +51,7 @@ const alice = {
 
 describe("what a room with audio alone is hearing", () => {
 	const room = {
-		...roomOf("w-alice", false),
+		...roomOf("w-alice", false, 1),
 		book: Book.Open({ contents: alice, timeline: [] }),
 		time: 700,
 	};
@@ -84,8 +84,8 @@ describe("what a room with audio alone is hearing", () => {
 	});
 
 	it("knows the chapters either side", () => {
-		expect(heardBeside(alice, [], 1, -1)).toBe(0);
-		expect(heardBeside(alice, [], 1, 1)).toBeUndefined();
+		expect(chapterBeside(alice, [], 1, -1)).toBe(0);
+		expect(chapterBeside(alice, [], 1, 1)).toBeUndefined();
 	});
 });
 
@@ -95,10 +95,10 @@ const inSection = (path: string, span: string) =>
 const carl = {
 	audio: "carl.m4b",
 	sections: [
-		{ path: "title.xhtml", title: "Title" },
-		{ path: "ch1.xhtml", title: "Chapter 1" },
-		{ path: "part.xhtml", title: "Part I" },
-		{ path: "ch2.xhtml", title: "Chapter 2" },
+		{ path: "title.xhtml", title: "Title", sentences: 0 },
+		{ path: "ch1.xhtml", title: "Chapter 1", sentences: 0 },
+		{ path: "part.xhtml", title: "Part I", sentences: 0 },
+		{ path: "ch2.xhtml", title: "Chapter 2", sentences: 0 },
 	],
 	chapters: [],
 	cover: null,
@@ -137,7 +137,7 @@ const carlTimeline: Timeline = [
 
 describe("what a paired room is hearing", () => {
 	const room = {
-		...roomOf("w-carl", false),
+		...roomOf("w-carl", false, 1),
 		book: Book.Open({ contents: carl, timeline: carlTimeline }),
 		sentence: Option.some(inSection("ch1.xhtml", "ps-2")),
 		time: 16,
@@ -165,9 +165,9 @@ describe("what a paired room is hearing", () => {
 	});
 
 	it("steps over sections nobody read aloud", () => {
-		expect(heardBeside(carl, carlTimeline, 1, 1)).toBe(3);
-		expect(heardBeside(carl, carlTimeline, 3, -1)).toBe(1);
-		expect(heardBeside(carl, carlTimeline, 1, -1)).toBeUndefined();
-		expect(heardBeside(carl, carlTimeline, 3, 1)).toBeUndefined();
+		expect(chapterBeside(carl, carlTimeline, 1, 1)).toBe(3);
+		expect(chapterBeside(carl, carlTimeline, 3, -1)).toBe(1);
+		expect(chapterBeside(carl, carlTimeline, 1, -1)).toBeUndefined();
+		expect(chapterBeside(carl, carlTimeline, 3, 1)).toBeUndefined();
 	});
 });

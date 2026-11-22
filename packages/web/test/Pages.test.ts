@@ -46,7 +46,7 @@ const inEvans = (room: Partial<Room> = {}) =>
 		error: Option.none(),
 		nightstand: Option.none(),
 		room: Option.some({
-			...roomOf("w-evans", false),
+			...roomOf("w-evans", false, 1),
 			book: Book.Open({ contents, timeline: [] }),
 			...room,
 		}),
@@ -76,6 +76,7 @@ const atPage = (page: number, at: number) => ({
 	sentence: null,
 	time: null,
 	page,
+	progress: null,
 	at,
 	device: "iphone",
 });
@@ -125,6 +126,7 @@ describe("a book of pages", () => {
 			sentence: null,
 			time: null,
 			page: 2,
+			progress: 0.0062,
 			at: 2000,
 			commandId: "s:0",
 		});

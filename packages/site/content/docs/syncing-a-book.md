@@ -45,12 +45,23 @@ Prosody refuses an alignment rather than showing a highlight that drifts from th
 
 What the speech model heard is saved in `PROSODY_COPIES` beside each reading copy (`heard-<bytes>.emissions`), so re-aligning an unchanged audio file skips listening and finishes in under a minute.
 
-You can re-align a pair from its reading room while you are online:
+As an admin, you can re-align a pair from its reading room while you are online:
 
 - **A synced book:** open the book menu (**···**), expand **Synced**, click **Align it again…** and confirm. The book closes in that room until the press finishes, then reopens automatically.
 - **A `Not synced` book, or one whose reading copy predates the reading room format:** the room displays an **Align it again** button in place of the text.
 
 If a re-alignment fails, the previous reading copy is gone and the book is `Not synced` until a later try succeeds.
+
+## Making a reading copy again
+
+Single-edition books (text alone, audio alone or printed pages) also have a reading copy built by the press. You may want to make one again after a Prosody update, for example so an older text-only book gets per-section sentence counts and starts showing reading progress on the shelf, or so a copy built before cover support gains its cover.
+
+As an admin while online, you can make an edition alone's reading copy again from its reading room:
+
+- **An open book:** open the book menu (**···**), expand **Reading copy**, click **Make it again…** and confirm. The current reading copy is removed while the press builds a new one; the book closes in that room and reopens automatically when the press finishes.
+- **A `Not copied` book, or one not made yet:** the room displays a **Make it now** button (with the failure reason under **Technical details** if a previous try failed).
+
+If the try fails, the previous reading copy is gone and the book is marked `Not copied` until a later try succeeds.
 
 ## Audio format requirements
 

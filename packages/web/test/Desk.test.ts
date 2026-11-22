@@ -222,9 +222,55 @@ describe("what the desk asks before it acts", () => {
 
 		expect(Option.isNone(model.confirm)).toBeTruthy();
 		expect(names(commands ?? [])).toStrictEqual([
-			"CloseConfirmDialog",
+			"CloseConfirmThenFocus",
 			"WithdrawWant",
 		]);
+		expect(commands?.[0]?.args).toStrictEqual({ selector: "#tab-wants" });
+	});
+
+	it("sends nothing when the connection dropped while it asked", () => {
+		const asked = update(
+			atDesk,
+			Message.RequestedConfirm({
+				action: ConfirmAction.Withdraw({
+					work: "w-0123456789ab",
+					title: "Piranesi",
+				}),
+			})
+		);
+
+		const { model, commands } = update(
+			Model.make({ ...asked.model, isOnline: false }),
+			Message.ConfirmedAction()
+		);
+
+		expect(names(commands ?? [])).toStrictEqual(["CloseConfirmThenFocus"]);
+		expect(model.toast).toStrictEqual(Option.none());
+		expect(model.desk.problem).toStrictEqual(
+			Option.some("Can't reach the desk, so nothing was sent.")
+		);
+	});
+
+	it("grabs, resumes and searches again only while the desk answers", () => {
+		const offline = Model.make({ ...atDesk, isOnline: false });
+
+		const sent = [
+			update(offline, Message.ClickedSearchAgain({ work: "w-0123456789ab" })),
+			update(
+				offline,
+				Message.ClickedGrab({ work: "w-0123456789ab", release: "r-1" })
+			),
+			update(
+				offline,
+				Message.ClickedGrabMove({ grab: "w-0123456789ab.1", move: "resume" })
+			),
+		];
+
+		for (const { model, commands } of sent) {
+			expect(commands ?? []).toStrictEqual([]);
+			expect(model.toast).toStrictEqual(Option.none());
+			expect(model.commandIds).toStrictEqual(offline.commandIds);
+		}
 	});
 
 	it("sends nothing when the answer is no", () => {
@@ -272,11 +318,11 @@ describe("what the desk asks before it acts", () => {
 		);
 
 		expect(names(abandon.commands ?? [])).toStrictEqual([
-			"CloseConfirmDialog",
+			"CloseConfirmThenFocus",
 			"AbandonGrab",
 		]);
 		expect(names(release.commands ?? [])).toStrictEqual([
-			"CloseConfirmDialog",
+			"CloseConfirmThenFocus",
 			"ReleasePayload",
 		]);
 	});

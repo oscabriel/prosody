@@ -101,7 +101,7 @@ The ordered list of every sentence in a paired work (`Timeline` in `packages/dom
 _Avoid_: Sync map, overlay
 
 **Spot check**:
-Verifying an alignment with a second speech model (`SpotCheck` in `packages/aligner/src/SpotCheck.ts`), which transcribes up to 40 aligned sentences (3 to 15 seconds long) spread across the book. `ReadingCopies.make` (`packages/press/src/ReadingCopies.ts`) refuses the alignment if no sentences can be checked or fewer than three-quarters match.
+Verifying an alignment with a second speech model (`SpotCheck` in `packages/aligner/src/SpotCheck.ts`), which transcribes up to 40 aligned sentences (3 to 15 seconds long) spread across the book. `ReadingCopies.make` (`packages/press/src/ReadingCopies.ts`) refuses the alignment if no sentences can be checked or fewer than three-quarters match. On `RecordAlignment` and `NarrationAligned` (`packages/domain/src/Narration/RecordAlignment.command.ts`), `heard` records the count of matching sentences rather than the emissions cache below.
 _Avoid_: Verification, QA
 
 **Heard**:
@@ -143,16 +143,20 @@ The `Reading` aggregate (`packages/domain/src/Reading/Reading.aggregate.ts`), ke
 _Avoid_: Progress, session
 
 **Place**:
-A reader's current spot in a work (`PlaceAt` and `KeptPlace` in `packages/domain/src/Reading/Sentence.ts`, exposed by the `Place` view in `packages/domain/src/Reading/Place.view.ts`): a `sentence` for text or paired works, a `time` for audio alone, or a `page` for pages, stamped with `at` and `device`. Each reader keeps one place per work across all of their devices; older timestamps are rejected with `StalePlace`.
-_Avoid_: Position, progress, bookmark
+A reader's current spot in a work (`PlaceAt` and `KeptPlace` in `packages/domain/src/Reading/Sentence.ts`, exposed by the `Place` view in `packages/domain/src/Reading/Place.view.ts`): a `sentence` for text or paired works, a `time` for audio alone, or a `page` for pages, stamped with `at` and `device`, together with the `progress` measured by the reading room. Each reader keeps one place per work across all of their devices; older timestamps are rejected with `StalePlace`.
+_Avoid_: Position, bookmark
+
+**Progress**:
+How far through a work a place is, from 0 to 1 (`progress` on `PlaceAt` and `Standing`). The reading room measures it against the open reading copy whenever it keeps a place (`progressOf` in `packages/web/src/Progress.ts`), and the shelf displays it for active reading as `N% read` (`readOf` in `packages/web/src/ShelfBooks.ts`). It is `null` when the room cannot measure it.
+_Avoid_: Percentage, completion, position
 
 **Stage**:
 Where a work stands in your reading (`Stage` in `packages/domain/src/Reading/Stage.ts`): `"unopened"`, `"reading"`, `"finished"`, or `"setAside"`.
 _Avoid_: Status, state
 
 **Standing**:
-A work's `stage` together with `at` and `device` (`Standing` in `packages/domain/src/Reading/Nightstand.view.ts`). It updates when a work is opened, finished, or set aside, and also whenever a place is kept while the work is in `"reading"`.
-_Avoid_: Bedside, progress
+A work's `stage` together with `at`, `device` and `progress` (`Standing` in `packages/domain/src/Reading/Nightstand.view.ts`). It updates when a work is opened, finished, or set aside, and also whenever a place is kept while the work is in `"reading"`.
+_Avoid_: Bedside
 
 **Nightstand**:
 The `Nightstand` view (`packages/domain/src/Reading/Nightstand.view.ts`, keyed by `ReaderId`) and the top section of the shelf (`packages/web/src/Shelf.ts`). The view records the `Standing` of every work a reader has opened; the shelf displays those in stage `"reading"`, most recently read first, under "On the nightstand".
@@ -179,7 +183,7 @@ An overlay opened on demand inside a reading room, one at a time (`RoomPanel` in
 _Avoid_: Modal, sidebar, drawer (for the concept)
 
 **Book menu**:
-The panel opened from the bar's `···` button (`bookMenuView` in `packages/web/src/Moves.ts`). It holds once-per-book actions: marking finished, setting aside, keeping on the device or removing a kept copy, and (for an online pair) **Synced** with the press's note and realignment.
+The panel opened from the bar's `···` button (`bookMenuView` in `packages/web/src/Moves.ts`). It holds once-per-book actions: marking finished, setting aside, keeping on the device or removing a kept copy, (for an online open pair) **Synced** with the press's note and admin realignment, and (for an online admin in an open edition alone) **Reading copy** to remake it.
 _Avoid_: Side panel, settings, options
 
 **Following**:

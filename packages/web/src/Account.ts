@@ -260,7 +260,29 @@ const roleOptionView = (
 		[roleLabel(role)]
 	);
 
-const createdView = (url: string, h: HtmlBuilder<Message>): Html =>
+const shareButtonsOf = (
+	model: Model,
+	url: string,
+	h: HtmlBuilder<Message>
+): ReadonlyArray<Html> =>
+	model.canShare
+		? [
+				h.button(
+					[
+						h.Type("button"),
+						h.Class("btn btn-secondary"),
+						h.OnClick(Message.ClickedShareInvite({ url })),
+					],
+					["Share…"]
+				),
+			]
+		: [];
+
+const createdView = (
+	model: Model,
+	url: string,
+	h: HtmlBuilder<Message>
+): Html =>
 	h.div(
 		[h.Class("invite-link"), h.Role("status")],
 		[
@@ -283,11 +305,14 @@ const createdView = (url: string, h: HtmlBuilder<Message>): Html =>
 						],
 						["Copy link"]
 					),
+					...shareButtonsOf(model, url, h),
 				]
 			),
 			h.p(
 				[h.Class("field-hint")],
-				["Anyone with this link can make one account. Send it privately."]
+				[
+					"Anyone with this link can make one account, so send it privately. Prosody shows it only this once.",
+				]
 			),
 		]
 	);
@@ -356,7 +381,7 @@ const inviteFormView = (model: Model, h: HtmlBuilder<Message>): Html =>
 			),
 			...Option.match(model.account.created, {
 				onNone: () => [],
-				onSome: (url) => [createdView(url, h)],
+				onSome: (url) => [createdView(model, url, h)],
 			}),
 		],
 		h
@@ -469,6 +494,28 @@ const readerRowView = (
 	const selfBadge = isSelf ? [badgeView("You", "ok", false, h)] : [];
 	const removeButtons = removeButtonsOf(model, reader, isSelf, h);
 
+	const actions = isSelf
+		? []
+		: [
+				h.div(
+					[h.Class("account-row-actions")],
+					[
+						h.button(
+							[
+								h.Type("button"),
+								h.Class("btn btn-secondary btn-sm"),
+								h.Disabled(!model.isOnline),
+								h.OnClick(
+									Message.ClickedChangeRole({ id: reader.id, role: next })
+								),
+							],
+							[next === "admin" ? "Make admin" : "Make reader"]
+						),
+						...removeButtons,
+					]
+				),
+			];
+
 	return h.keyed("li")(
 		reader.id,
 		[h.Class("account-row")],
@@ -490,24 +537,7 @@ const readerRowView = (
 					),
 				]
 			),
-			h.div(
-				[h.Class("account-row-actions")],
-				[
-					h.button(
-						[
-							h.Type("button"),
-							h.Class("btn btn-secondary btn-sm"),
-							h.Disabled(isSelf || !model.isOnline),
-							h.Title(isSelf ? "You cannot change your own role" : ""),
-							h.OnClick(
-								Message.ClickedChangeRole({ id: reader.id, role: next })
-							),
-						],
-						[next === "admin" ? "Make admin" : "Make reader"]
-					),
-					...removeButtons,
-				]
-			),
+			...actions,
 		]
 	);
 };

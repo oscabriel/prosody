@@ -13,7 +13,7 @@ import { Stamp } from "./Nightstand.ts";
 import { PRINTED } from "./Pages.ts";
 import { isDue, keepIn, placeOn } from "./Places.ts";
 import type { Kept } from "./Places.ts";
-import { Seek } from "./Player.ts";
+import { Seek, SetRate } from "./Player.ts";
 import { Prosody } from "./Prosody.ts";
 import { closed, withoutPanels } from "./RoomPanels.ts";
 import { awake, sleptThrough } from "./RoomSleep.ts";
@@ -36,7 +36,7 @@ import type { Return, Step } from "./Steps.ts";
 import { Follow, Show, ToTop } from "./Text.ts";
 import {
 	bookDuration,
-	heardOf,
+	alignedOf,
 	indexOf,
 	sectionOf,
 	sentenceAt,
@@ -78,7 +78,7 @@ export const follow = (model: Model, time: number, at: number): Return => {
 		Book.match<Step>(room.book, {
 			Open: ({ contents, timeline }) => {
 				const moved = { ...room, time };
-				const sentence = sentenceAt(heardOf(timeline), time);
+				const sentence = sentenceAt(alignedOf(timeline), time);
 
 				if (
 					sentence === undefined ||
@@ -133,6 +133,8 @@ export const played = (model: Model): Return =>
 			returnChapter: Option.none(),
 		};
 
+		const atSpeed = SetRate({ rate: room.rate });
+
 		return Book.match<Step>(room.book, {
 			Open: ({ contents }) => {
 				const [turned, fetches] = spokenIn(playing, contents);
@@ -142,8 +144,9 @@ export const played = (model: Model): Return =>
 					Option.match(
 						Option.filter(room.sentence, () => kindOf(contents) === "synced"),
 						{
-							onNone: () => fetches,
+							onNone: () => [atSpeed, ...fetches],
 							onSome: (sentence) => [
+								atSpeed,
 								...fetches,
 								Show({ id: spanOf(sentence) }),
 							],
@@ -151,9 +154,9 @@ export const played = (model: Model): Return =>
 					),
 				];
 			},
-			Opening: () => [playing, []],
-			Unmade: () => [playing, []],
-			Failed: () => [playing, []],
+			Opening: () => [playing, [atSpeed]],
+			Unmade: () => [playing, [atSpeed]],
+			Failed: () => [playing, [atSpeed]],
 		});
 	});
 
@@ -242,12 +245,12 @@ const turnedTo = (model: Model, index: number): Return =>
 					: [room, []];
 
 				if (kindOf(contents) === "audio") {
-					const [heard, seeks] = listenFrom(
+					const [listened, seeks] = listenFrom(
 						left,
 						contents.chapters[index]?.start ?? 0
 					);
 
-					return [heard, [...seeks, ...focus]];
+					return [listened, [...seeks, ...focus]];
 				}
 
 				if (kindOf(contents) === "pages") {
@@ -260,7 +263,7 @@ const turnedTo = (model: Model, index: number): Return =>
 				if (Option.exists(room.openPanel, (open) => open === "player")) {
 					return Option.match(
 						Option.fromUndefinedOr(
-							heardOf(timeline).find(
+							alignedOf(timeline).find(
 								(entry) =>
 									sectionOf(entry.sentence) === contents.sections[index]?.path
 							)
@@ -381,7 +384,7 @@ export const showedPage = (model: Model, index: number, at: number): Return =>
 export const bookEnd = (contents: Contents, timeline: Timeline): number =>
 	kindOf(contents) === "audio"
 		? (contents.chapters.at(-1)?.end ?? 0)
-		: bookDuration(heardOf(timeline));
+		: bookDuration(alignedOf(timeline));
 
 export const skip = (model: Model, seconds: number): Return =>
 	inRoom(model, (room) =>
@@ -402,18 +405,18 @@ export const scrubbed = (model: Model, time: number, at: number): Return => {
 	const landed = inRoom(model, (room) =>
 		Book.match<Step>(room.book, {
 			Open: ({ contents, timeline }) => {
-				const [heard, seeks] = listenFrom(
+				const [listened, seeks] = listenFrom(
 					{ ...room, scrubbingTime: Option.none() },
 					Math.min(Math.max(0, time), bookEnd(contents, timeline))
 				);
 
-				const sentence = sentenceAt(heardOf(timeline), heard.time);
+				const sentence = sentenceAt(alignedOf(timeline), listened.time);
 
 				if (sentence === undefined) {
-					return [heard, seeks];
+					return [listened, seeks];
 				}
 
-				const spoken = { ...heard, sentence: Option.some(sentence) };
+				const spoken = { ...listened, sentence: Option.some(sentence) };
 
 				if (!room.isFollowing) {
 					return [spoken, seeks];
@@ -494,7 +497,8 @@ const openRoom = (model: Model, next: AppRoute, work: string): Return => {
 	const opened = {
 		model: modifyFields(model, {
 			route: () => next,
-			room: () => Option.some(roomOf(work, model.copies[work] !== undefined)),
+			room: () =>
+				Option.some(roomOf(work, model.copies[work] !== undefined, model.rate)),
 		}),
 		commands: [OpenCopy({ work })],
 	};
@@ -652,7 +656,7 @@ export const realigned = (model: Model): Return =>
 				if (phase === "aligning" && !isBusy) {
 					return [
 						{
-							...roomOf(room.work, room.isKeptHere),
+							...roomOf(room.work, room.isKeptHere, room.rate),
 							hasOpened: room.hasOpened,
 						},
 						[OpenCopy({ work: room.work })],

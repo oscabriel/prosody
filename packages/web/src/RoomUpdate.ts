@@ -10,7 +10,14 @@ import { kindOf } from "./Copy.ts";
 import type { Kind } from "./Copy.ts";
 import { Book } from "./Model.ts";
 import type { Model, Room, RoomKey, RoomMessage } from "./Model.ts";
-import { Pause, Play, SetRate, SKIP_AHEAD, SKIP_BACK } from "./Player.ts";
+import {
+	Pause,
+	Play,
+	SaveRate,
+	SetRate,
+	SKIP_AHEAD,
+	SKIP_BACK,
+} from "./Player.ts";
 import { closed, opened } from "./RoomPanels.ts";
 import {
 	backToPlaying,
@@ -62,10 +69,11 @@ const setSpeed = (model: Model, rate: number): Return => {
 	return andThen(
 		inRoom(model, (room) => [
 			{ ...room, rate: next },
-			[SetRate({ rate: next })],
+			[SetRate({ rate: next }), SaveRate({ rate: next })],
 		]),
 		(sped) => ({
 			model: modifyFields(sped, {
+				rate: () => next,
 				announcement: () => `Speed ${rateLabel(next)}`,
 			}),
 		})

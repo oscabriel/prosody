@@ -1,7 +1,7 @@
 import { OBLIGATION } from "@prosody/domain/Acquisition/ReleasePayload.command";
 import { COVER } from "@prosody/domain/Reading/Copy";
-import { Effect, Match, Option } from "effect";
-import { Command, Dom, Mount } from "foldkit";
+import { Effect, Match, Option, Schema } from "effect";
+import { Command, Dom, Mount, Render } from "foldkit";
 import type { Document, Html, HtmlBuilder } from "foldkit/html";
 import { modifyFields } from "foldkit/struct";
 
@@ -68,6 +68,61 @@ export const CloseConfirmDialog = Command.define("CloseConfirmDialog", {
 		Effect.as(Message.CompletedDialog())
 	),
 });
+
+const PAGE = ".app-main, #room-main";
+
+export const KEEP_BUTTON = "keep-button";
+
+export const FocusPage = Command.define("FocusPage", {
+	messages: [Message.CompletedDialog],
+	execute: Dom.focus(PAGE, { preventScroll: true, makeFocusable: true }).pipe(
+		Effect.ignore,
+		Effect.as(Message.CompletedDialog())
+	),
+});
+
+const hasLostFocus = (): boolean =>
+	document.activeElement === null || document.activeElement === document.body;
+
+const focusIfLost = (selector: string) =>
+	Render.afterCommit.pipe(
+		Effect.andThen(
+			Effect.suspend(() =>
+				hasLostFocus()
+					? Dom.focus(selector, { preventScroll: true, makeFocusable: true })
+					: Effect.void
+			)
+		),
+		Effect.ignore,
+		Effect.as(Message.CompletedDialog())
+	);
+
+export const FocusPageIfLost = Command.define("FocusPageIfLost", {
+	messages: [Message.CompletedDialog],
+	execute: focusIfLost(PAGE),
+});
+
+export const FocusIfLost = Command.define("FocusIfLost", {
+	args: { selector: Schema.String },
+	messages: [Message.CompletedDialog],
+	execute: ({ selector }) => focusIfLost(selector),
+});
+
+export const CloseConfirmThenFocus = Command.define("CloseConfirmThenFocus", {
+	args: { selector: Schema.String },
+	messages: [Message.CompletedDialog],
+	execute: ({ selector }) =>
+		Dom.closeDialog(`#${CONFIRM_DIALOG_ID}`).pipe(
+			Effect.ignore,
+			Effect.andThen(
+				Dom.focus(selector, { preventScroll: true, makeFocusable: true })
+			),
+			Effect.ignore,
+			Effect.as(Message.CompletedDialog())
+		),
+});
+
+export const PAGE_SELECTOR = PAGE;
 
 export const ReleaseConfirmDialog = Command.define("ReleaseConfirmDialog", {
 	messages: [Message.CompletedDialog],
@@ -522,6 +577,11 @@ const confirmCopyOf = (action: ConfirmAction): ConfirmCopy =>
 			title: `Align ${title} again?`,
 			body: "This removes the current reading copy until the press finishes aligning it again (usually a minute or two if it has already heard this audio).",
 			confirmLabel: "Align again",
+		}),
+		Remake: ({ title }) => ({
+			title: "Make reading copy again?",
+			body: `This removes the current reading copy for ${title} until the press finishes making it again.`,
+			confirmLabel: "Make again",
 		}),
 		RemoveCopy: ({ title, bytes }) => ({
 			title: "Remove kept copy?",

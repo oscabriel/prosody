@@ -9,6 +9,7 @@ import { Runtime } from "foldkit";
 import {
 	applyAppearance,
 	savedAppearance,
+	savedRate,
 	savedShelfLayout,
 } from "./Appearance.ts";
 import { savedReader } from "./AuthApi.ts";
@@ -44,6 +45,8 @@ const flags = Effect.gen(function* () {
 		appearance,
 		shelfLayout: yield* savedShelfLayout,
 		systemDark: window.matchMedia("(prefers-color-scheme: dark)").matches,
+		rate: yield* savedRate,
+		canShare: "share" in navigator,
 	};
 }).pipe(Effect.provide(SecureRandom.layerWebCrypto));
 

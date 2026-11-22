@@ -8,7 +8,7 @@ order: 7
 
 Prosody opens on **The shelf**, listing every book discovered in your library.
 
-When you have books in progress, **On the nightstand** appears at the top of the shelf as a horizontal row of cards, ordered most recently read first. Each card displays the device and day it was last read, plus a check mark when kept on this device. Below it, **Every work** displays the full library as a cover grid or a compact list.
+When you have books in progress, **On the nightstand** appears at the top of the shelf as a horizontal row of cards, ordered most recently read first. Each card displays the device and day it was last read, a progress bar with your percentage read (such as `28% read`) once a place has been recorded, and a check mark when kept on this device. Below it, **Every work** displays the full library as a cover grid or a compact list.
 
 A toolbar above the library lets you narrow it down:
 
@@ -23,7 +23,7 @@ Each entry shows its cover, title and author, plus at most one status line:
 
 - **Pairs (EPUB + M4B):** `Syncing…` while the press aligns them, `Not synced` if alignment failed (or `Not paired` before pairing starts). A synced pair shows a small format mark on its cover in grid view and a `Synced` badge in list view.
 - **Single editions:** `Copying…` or `Not copied`. In list view, a badge labels the kind (`Text`, `Audio` or `Pages`).
-- **Any book:** `Kept` when stored on this device, and `Finished` once marked finished.
+- **Any book:** `Kept` when stored on this device, `Finished` once marked finished, and your reading progress (such as `28% read`) while it is on the nightstand.
 
 ## The reading room
 
@@ -34,7 +34,7 @@ The book fills the viewport beneath a top bar:
 - **Shelf** returns to the shelf.
 - **Contents** opens the chapter list (hidden on PDFs with no outline headings).
 - **Aa** (or **Page** in a PDF) opens display and appearance settings; audio alone shows the theme toggle instead.
-- **···** opens the book menu for finishing, setting aside, keeping on the device, and (for an online synced book) **Synced**, which shows the press's sync note and the option to [align it again](/docs/syncing-a-book).
+- **···** opens the book menu for finishing, setting aside, keeping on the device, (for an online synced book) **Synced** with the press's sync note and an admin option to [align it again](/docs/syncing-a-book), and (for an admin online in a single-edition book) **Reading copy** to [make its reading copy again](/docs/syncing-a-book#making-a-reading-copy-again).
 
 In books with text, the top bar slides out of view as you scroll down and returns when you scroll up, move the pointer to the top edge or press `Escape`.
 
@@ -47,7 +47,7 @@ A compact player stays docked at the bottom of the screen:
 - **Tap any sentence:** Moves your place and seeks the audio to that sentence.
 - **Read silently:** Scroll and read without audio; your place follows the sentence you read to. Pressing play later resumes from there.
 - **Skip and scrub:** Skip back 15 seconds or forward 30 seconds (`ArrowLeft` and `ArrowRight`), or drag the chapter scrubber. The dock shows elapsed chapter time and time remaining in the chapter at the current speed.
-- **Speed:** Click the speed button to open a slider from `0.75×` to `2.5×` and six presets (`0.8×`, `1×`, `1.25×`, `1.5×`, `1.75×`, `2×`).
+- **Speed:** Click the speed button to open a slider from `0.75×` to `2.5×` and six presets (`0.8×`, `1×`, `1.25×`, `1.5×`, `1.75×`, `2×`). Your chosen speed stays on that device and carries over to every book you open there.
 - **Full player:** Click the chapter name in the dock to expand the full player sheet with cover art, total time remaining in the book, previous and next chapter controls, and **Sleep** (pause after 15, 30, 45 or 60 minutes, or at the end of the chapter).
 - **Contents:** Lists every section with its spoken duration so you can jump between chapters. Jumping to another chapter while paused shows **Back to \<chapter\>** so you can return to your place.
 - **Appearance (Aa):** Choose theme (`Auto`, `Paper` or `Ink`), text size, line spacing, column width (on wider screens) and focus dimming while listening. These preferences stay on the device where you set them.
