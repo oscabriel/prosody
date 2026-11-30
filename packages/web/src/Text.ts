@@ -2,6 +2,7 @@ import { Duration, Effect, Option, Schema, Stream } from "effect";
 import { Command, Dom, Mount, Render } from "foldkit";
 
 import { Message } from "./Model.ts";
+import { countOf, isShownIn, pagerIn, pageOf, viewportIn } from "./Pager.ts";
 
 const SPANS = 'span[id^="ps-"]';
 
@@ -18,6 +19,12 @@ const JUMP = 200;
 const GLIDE = 3000;
 
 const SETTLED = 120;
+
+const MOVED_BY_HAND = 24;
+
+export const Block = Schema.Literals(["start", "center"]);
+
+export type Block = typeof Block.Type;
 
 const scrolling = { until: 0, isGliding: false };
 
@@ -67,7 +74,7 @@ const clearing = () => {
 	};
 };
 
-const isVisible = (element: Element): boolean => {
+export const isVisible = (element: Element): boolean => {
 	const { top, bottom } = element.getBoundingClientRect();
 	const clear = clearing();
 
@@ -103,6 +110,9 @@ const placeIn = (article: Element): string =>
 
 const isLookup = (article: Element): boolean =>
 	article instanceof HTMLElement && article.dataset.lookup === "true";
+
+const foundIn = (article: Element): string =>
+	article instanceof HTMLElement ? (article.dataset.found ?? "") : "";
 
 const spanIn = (article: Element, id: string): HTMLElement | undefined => {
 	const span = id === "" ? null : article.querySelector(`#${CSS.escape(id)}`);
@@ -151,6 +161,16 @@ const mark = (article: Element): void => {
 		active.setAttribute("aria-current", "true");
 	}
 
+	const found = spanIn(article, foundIn(article));
+
+	for (const span of article.querySelectorAll(`${SPANS}.is-found`)) {
+		if (span !== found) {
+			span.classList.remove("is-found");
+		}
+	}
+
+	found?.classList.add("is-found");
+
 	const first = article.querySelector(SPANS);
 	const stop = active ?? focusedIn(article) ?? stopIn(article) ?? first;
 
@@ -176,11 +196,11 @@ const isAside = (): boolean => {
 	);
 };
 
-const stepFocus = (article: Element, by: number): void => {
+const stepFocus = (article: Element, by: number, paged: boolean): void => {
 	const from = focusedIn(article);
 
 	if (from === undefined) {
-		stopIn(article)?.focus();
+		stopIn(article)?.focus({ preventScroll: paged });
 
 		return;
 	}
@@ -190,7 +210,7 @@ const stepFocus = (article: Element, by: number): void => {
 
 	if (to instanceof HTMLElement) {
 		rove(article, to);
-		to.focus();
+		to.focus({ preventScroll: paged });
 	}
 };
 
@@ -205,7 +225,7 @@ const watched = (article: Element) =>
 
 			observer.observe(article, {
 				attributes: true,
-				attributeFilter: ["data-sentence"],
+				attributeFilter: ["data-sentence", "data-found"],
 			});
 
 			return observer;
@@ -216,10 +236,73 @@ const watched = (article: Element) =>
 			})
 	);
 
+const isSelecting = (): boolean =>
+	(window.getSelection()?.toString() ?? "").trim() !== "";
+
+const readScrolls = (
+	element: Element
+): Stream.Stream<typeof Message.ReadTo.Type> =>
+	Stream.suspend(() => {
+		const hand = { isMoving: false, from: window.scrollY };
+
+		const touched = Stream.merge(
+			Stream.fromEventListener(window, "wheel", { passive: true }),
+			Stream.fromEventListener(window, "touchmove", { passive: true })
+		).pipe(
+			Stream.flatMap(() => {
+				hand.isMoving = true;
+
+				return Stream.empty;
+			})
+		);
+
+		const scrolled = Stream.fromEventListener(window, "scroll", {
+			passive: true,
+		}).pipe(
+			Stream.filter(() => {
+				if (isScrollingItself()) {
+					hand.from = window.scrollY;
+
+					return false;
+				}
+
+				return (
+					hand.isMoving || Math.abs(window.scrollY - hand.from) > MOVED_BY_HAND
+				);
+			}),
+			Stream.switchMap(() =>
+				Stream.fromEffect(Effect.sleep(isLookup(element) ? LOOKUP : SETTLE))
+			),
+			Stream.flatMap(() => {
+				hand.isMoving = false;
+				hand.from = window.scrollY;
+
+				if (isScrollingItself()) {
+					return Stream.empty;
+				}
+
+				const marked = spanIn(element, placeIn(element));
+
+				const id =
+					marked !== undefined && isVisible(marked)
+						? undefined
+						: firstVisible(element);
+
+				return id === undefined
+					? Stream.empty
+					: Stream.succeed(Message.ReadTo({ id, at: Date.now() }));
+			})
+		);
+
+		return Stream.merge(touched, scrolled);
+	});
+
 export const Read = Mount.defineStream("Read", {
+	args: { paged: Schema.Boolean },
 	messages: [Message.PressedSentence, Message.ReadTo],
-	execute: ({ element }) => {
+	execute: ({ element, paged }) => {
 		const presses = Stream.fromEventListener<MouseEvent>(element, "click").pipe(
+			Stream.filter(() => !paged && !isSelecting()),
 			Stream.flatMap((event) =>
 				Option.match(Option.fromUndefinedOr(spanAt(event.target)), {
 					onNone: () => Stream.empty,
@@ -258,32 +341,13 @@ export const Read = Mount.defineStream("Read", {
 			},
 		}).pipe(
 			Stream.flatMap((by) => {
-				stepFocus(element, by);
+				stepFocus(element, by, paged);
 
 				return Stream.empty;
 			})
 		);
 
-		const scrolls = Stream.fromEventListener(window, "scroll", {
-			passive: true,
-		}).pipe(
-			Stream.filter(() => !(isLookup(element) && isScrollingItself())),
-			Stream.switchMap(() =>
-				Stream.fromEffect(Effect.sleep(isLookup(element) ? LOOKUP : SETTLE))
-			),
-			Stream.flatMap(() => {
-				const marked = spanIn(element, placeIn(element));
-
-				const id =
-					marked !== undefined && isVisible(marked)
-						? undefined
-						: firstVisible(element);
-
-				return id === undefined
-					? Stream.empty
-					: Stream.succeed(Message.ReadTo({ id, at: Date.now() }));
-			})
-		);
+		const scrolls = paged ? Stream.empty : readScrolls(element);
 
 		return Stream.unwrap(
 			watched(element).pipe(
@@ -303,51 +367,125 @@ const shown = (id: string): Effect.Effect<Option.Option<Element>> =>
 		Effect.map(() => Option.fromNullishOr(document.querySelector(`#${id}`)))
 	);
 
-export const Show = Command.define("Show", {
-	args: { id: Schema.String },
-	messages: [Message.CompletedShow],
-	execute: ({ id }) =>
-		shown(id).pipe(
-			Effect.map((found) => {
-				if (Option.isSome(found) && !isVisible(found.value)) {
-					scrollsItself(JUMP);
-					found.value.scrollIntoView({ block: "center" });
-				}
+const isHidden = (): boolean => document.hidden;
 
-				return Message.CompletedShow();
+type Shown =
+	| typeof Message.CompletedShow.Type
+	| typeof Message.MeasuredPages.Type;
+
+const pageWith = (
+	id: string,
+	onlyIfTurned: boolean
+): Effect.Effect<Option.Option<Shown>> =>
+	Render.afterCommit.pipe(
+		Effect.map(() => {
+			if (viewportIn(document) === undefined) {
+				return Option.none();
+			}
+
+			const pager = pagerIn(document);
+
+			const span =
+				pager === undefined || id === ""
+					? null
+					: pager.pages.querySelector(`#${CSS.escape(id)}`);
+
+			if (pager === undefined || span === null) {
+				return Option.some(Message.CompletedShow());
+			}
+
+			return onlyIfTurned && isShownIn(pager, span)
+				? Option.some(Message.CompletedShow())
+				: Option.some(
+						Message.MeasuredPages({
+							count: countOf(pager),
+							page: pageOf(pager, span),
+						})
+					);
+		})
+	);
+
+const orScrolled = (
+	paged: Effect.Effect<Option.Option<Shown>>,
+	scrolled: Effect.Effect<Shown>
+): Effect.Effect<Shown> =>
+	paged.pipe(
+		Effect.flatMap((turned) =>
+			Option.match(turned, {
+				onNone: () => scrolled,
+				onSome: Effect.succeed,
 			})
+		)
+	);
+
+export const Show = Command.define("Show", {
+	args: { id: Schema.String, block: Block },
+	messages: [Message.CompletedShow, Message.MeasuredPages],
+	execute: ({ id, block }) =>
+		Effect.suspend(() =>
+			block === "center" && isHidden()
+				? Effect.succeed<Shown>(Message.CompletedShow())
+				: orScrolled(
+						pageWith(id, false),
+						shown(id).pipe(
+							Effect.map((found) => {
+								if (Option.isSome(found) && !isVisible(found.value)) {
+									scrollsItself(JUMP);
+									found.value.scrollIntoView({ block });
+								}
+
+								return Message.CompletedShow();
+							})
+						)
+					)
 		),
 });
 
 export const Follow = Command.define("Follow", {
 	args: { id: Schema.String },
-	messages: [Message.CompletedShow],
+	messages: [Message.CompletedShow, Message.MeasuredPages],
 	execute: ({ id }) =>
-		shown(id).pipe(
-			Effect.map((found) => {
-				if (Option.isSome(found) && !isInBand(found.value)) {
-					const glides = !isCalm() && isNear(found.value);
+		Effect.suspend(() =>
+			isHidden()
+				? Effect.succeed<Shown>(Message.CompletedShow())
+				: orScrolled(
+						pageWith(id, true),
+						shown(id).pipe(
+							Effect.map((found) => {
+								if (Option.isSome(found) && !isInBand(found.value)) {
+									const glides = !isCalm() && isNear(found.value);
 
-					scrollsItself(glides ? GLIDE : JUMP);
-					found.value.scrollIntoView({
-						behavior: glides ? "smooth" : "auto",
-						block: "center",
-					});
-				}
+									scrollsItself(glides ? GLIDE : JUMP);
+									found.value.scrollIntoView({
+										behavior: glides ? "smooth" : "auto",
+										block: "center",
+									});
+								}
 
-				return Message.CompletedShow();
-			})
+								return Message.CompletedShow();
+							})
+						)
+					)
 		),
 });
 
 export const ToTop = Command.define("ToTop", {
-	messages: [Message.CompletedShow],
+	messages: [Message.CompletedShow, Message.MeasuredPages],
 	execute: Render.afterCommit.pipe(
-		Effect.map(() => {
+		Effect.map((): Shown => {
 			scrollsItself(JUMP);
 			window.scrollTo({ top: 0 });
 
-			return Message.CompletedShow();
+			if (viewportIn(document) === undefined) {
+				return Message.CompletedShow();
+			}
+
+			const pager = pagerIn(document);
+
+			return Message.MeasuredPages({
+				count: pager === undefined ? 1 : countOf(pager),
+				page: 0,
+			});
 		})
 	),
 });

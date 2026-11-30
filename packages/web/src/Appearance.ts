@@ -1,9 +1,10 @@
+import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Effect, Option, Schema } from "effect";
 
 import { APPEARANCE_STORE, paintTheme } from "./Theme.ts";
 import type { Scheme } from "./Theme.ts";
 
-export const ThemeMode = Schema.Literals(["auto", "light", "dark"]);
+export const ThemeMode = Schema.Literals(["auto", "light", "sepia", "dark"]);
 
 export type ThemeMode = typeof ThemeMode.Type;
 
@@ -23,6 +24,18 @@ export const PageTone = Schema.Literals(["original", "dimmed", "inverted"]);
 
 export type PageTone = typeof PageTone.Type;
 
+export const ReadingMode = Schema.Literals(["pages", "scroll"]);
+
+export type ReadingMode = typeof ReadingMode.Type;
+
+export const ReaderFont = Schema.Literals(["serif", "sans"]);
+
+export type ReaderFont = typeof ReaderFont.Type;
+
+export const ReaderAlign = Schema.Literals(["left", "justify"]);
+
+export type ReaderAlign = typeof ReaderAlign.Type;
+
 export const ShelfLayout = Schema.Literals(["grid", "list"]);
 
 export type ShelfLayout = typeof ShelfLayout.Type;
@@ -35,6 +48,15 @@ export const Appearance = Schema.Struct({
 	focusDim: Schema.Boolean,
 	pageFit: PageFit,
 	pageTone: PageTone,
+	readingMode: ReadingMode.pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed<ReadingMode>("pages"))
+	),
+	font: ReaderFont.pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed<ReaderFont>("serif"))
+	),
+	align: ReaderAlign.pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed<ReaderAlign>("left"))
+	),
 });
 
 export type Appearance = typeof Appearance.Type;
@@ -62,6 +84,9 @@ export const DEFAULT_APPEARANCE: Appearance = Appearance.make({
 	focusDim: true,
 	pageFit: "page",
 	pageTone: "dimmed",
+	readingMode: "pages",
+	font: "serif",
+	align: "left",
 });
 
 export const DEFAULT_SHELF_LAYOUT: ShelfLayout = "grid";
@@ -114,16 +139,36 @@ export const nextToggleTheme = (
 ): ThemeMode =>
 	effectiveTheme(theme, systemDark) === "dark" ? "light" : "dark";
 
+export const readerVarsOf = (appearance: Appearance) => ({
+	"--reader-size": `${(1.25 * clampTextSize(appearance.size)) / 100}rem`,
+	"--reader-leading": appearance.leading,
+	"--reader-measure": appearance.measure,
+	"--reader-font":
+		appearance.font === "sans" ? "var(--font-ui)" : "var(--font-serif)",
+	"--reader-align": appearance.align === "justify" ? "justify" : "start",
+});
+
 export const applyAppearance = (appearance: Appearance): void => {
 	paintTheme(appearance.theme === "auto" ? undefined : appearance.theme);
 
 	const root = document.documentElement;
-	const size = clampTextSize(appearance.size);
 
-	root.style.setProperty("--reader-size", `${(1.25 * size) / 100}rem`);
-	root.style.setProperty("--reader-leading", appearance.leading);
-	root.style.setProperty("--reader-measure", appearance.measure);
+	for (const [name, value] of Object.entries(readerVarsOf(appearance))) {
+		root.style.setProperty(name, value);
+	}
 };
+
+export const isPaged = (appearance: Appearance): boolean =>
+	appearance.readingMode === "pages";
+
+export const lookOf = (appearance: Appearance): string =>
+	[
+		appearance.size,
+		appearance.leading,
+		appearance.measure,
+		appearance.font,
+		appearance.align,
+	].join(" ");
 
 export const savedAppearance: Effect.Effect<Appearance> = Effect.map(
 	stored(APPEARANCE_STORE),
@@ -165,3 +210,20 @@ export const savedShelfLayout: Effect.Effect<ShelfLayout> = Effect.map(
 
 export const saveShelfLayout = (layout: ShelfLayout): Effect.Effect<void> =>
 	store(SHELF_VIEW_STORE, layout);
+
+const LAST_ROOM_STORE = "prosody:last-room";
+
+export const savedLastRoom: Effect.Effect<Option.Option<string>> = Effect.map(
+	stored(LAST_ROOM_STORE),
+	Option.filter(Schema.is(WorkId))
+);
+
+export const saveLastRoom = (work: string): Effect.Effect<void> =>
+	store(LAST_ROOM_STORE, work);
+
+export const forgetLastRoom: Effect.Effect<void> = Effect.try({
+	try: () => {
+		localStorage.removeItem(LAST_ROOM_STORE);
+	},
+	catch: () => new StorageRefused(),
+}).pipe(Effect.ignore);

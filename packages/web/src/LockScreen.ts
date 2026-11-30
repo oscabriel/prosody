@@ -7,6 +7,8 @@ import { Book, Message } from "./Model.ts";
 import type { Model } from "./Model.ts";
 import { chapterOf, entryOf, titleOf } from "./Steps.ts";
 
+const ICON = "/icon-512.png";
+
 export const NowPlaying = Schema.Struct({
 	title: Schema.String,
 	author: Schema.String,
@@ -33,9 +35,7 @@ const nowPlaying = (model: Model): Option.Option<NowPlaying> =>
 					author: entry?.author ?? "",
 					chapter: titleOf(contents, chapterOf(room, contents)),
 					artwork:
-						contents.cover === null
-							? "/icon-512.png"
-							: copyUrl(room.work, contents.cover),
+						contents.cover === null ? ICON : copyUrl(room.work, contents.cover),
 				});
 			},
 			Opening: () => Option.none(),
@@ -44,7 +44,34 @@ const nowPlaying = (model: Model): Option.Option<NowPlaying> =>
 		})
 	);
 
-const Announce = Command.define("Announce", {
+const typeOf = (path: string): string | undefined => {
+	const lower = path.toLowerCase().split("?")[0] ?? "";
+
+	if (lower.endsWith(".png")) {
+		return "image/png";
+	}
+
+	if (lower.endsWith(".webp")) {
+		return "image/webp";
+	}
+
+	return lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+		? "image/jpeg"
+		: undefined;
+};
+
+export const artworkOf = (artwork: string, origin: string): MediaImage => {
+	const src = new URL(artwork, origin).href;
+	const type = typeOf(artwork);
+
+	if (artwork === ICON) {
+		return { src, sizes: "512x512", type: "image/png" };
+	}
+
+	return type === undefined ? { src } : { src, type };
+};
+
+export const Announce = Command.define("Announce", {
 	args: NowPlaying.fields,
 	messages: [Message.CompletedPlayer],
 	execute: ({ title, author, chapter, artwork }) =>
@@ -53,10 +80,18 @@ const Announce = Command.define("Announce", {
 				title,
 				artist: author,
 				album: chapter,
-				artwork: [{ src: artwork }],
+				artwork: [artworkOf(artwork, location.origin)],
 			});
 		}).pipe(Effect.as(Message.CompletedPlayer())),
 });
+
+export const announceNow = (
+	model: Model
+): ReadonlyArray<ReturnType<typeof Announce>> =>
+	Option.match(nowPlaying(model), {
+		onNone: () => [],
+		onSome: (now) => [Announce(now)],
+	});
 
 export const announced = <R>(
 	before: Model,
@@ -64,11 +99,15 @@ export const announced = <R>(
 ): Update.Return<Model, Message, R> => {
 	const now = nowPlaying(result.model);
 
-	if (Option.isNone(now) || isSame(now, nowPlaying(before))) {
+	const commands = result.commands ?? [];
+
+	if (
+		Option.isNone(now) ||
+		isSame(now, nowPlaying(before)) ||
+		commands.some((command) => command.name === "Announce")
+	) {
 		return result;
 	}
-
-	const commands = result.commands ?? [];
 
 	return { ...result, commands: [...commands, Announce(now.value)] };
 };

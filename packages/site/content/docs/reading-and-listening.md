@@ -33,28 +33,32 @@ The book fills the viewport beneath a top bar:
 
 - **Shelf** returns to the shelf.
 - **Contents** opens the chapter list (hidden on PDFs with no outline headings).
+- **Search** (in books with text, or press `/`) searches across the whole book and jumps straight to any matching sentence.
 - **Aa** (or **Page** in a PDF) opens display and appearance settings; audio alone shows the theme toggle instead.
 - **···** opens the book menu for finishing, setting aside, keeping on the device, (for an online synced book) **Synced** with the press's sync note and an admin option to [align it again](/docs/syncing-a-book), and (for an admin online in a single-edition book) **Reading copy** to [make its reading copy again](/docs/syncing-a-book#making-a-reading-copy-again).
 
-In books with text, the top bar slides out of view as you scroll down and returns when you scroll up, move the pointer to the top edge or press `Escape`.
+Books with text open page by page by default (you can switch to continuous scrolling in **Aa**):
+
+- **Turn pages:** Tap the right or left quarter of the screen, swipe left or right, or press `PageDown` and `PageUp` (in text alone, `ArrowRight` and `ArrowLeft` also turn pages). Turning past the end of a chapter moves straight into the next one, and turning back from its first page lands on the previous chapter's last page.
+- **Show or hide controls:** Tap the middle half of the page (or press `Escape`). In scroll mode, the top bar slides away as you scroll down and returns when you scroll up or move the pointer to the top edge.
 
 ### Synced books
 
-A compact player stays docked at the bottom of the screen:
+A compact player stays docked at the bottom of the screen while listening (and tucks away with the top bar when you tap the middle of the page while paused):
 
-- **Play / Pause:** Starts or pauses playback at your current place (or press `Space`). While playing, the spoken sentence is highlighted and marked with a margin bar, and the page scrolls to keep it in view.
-- **Scroll away:** Scrolling manually during playback pauses auto-following and reveals a **Back to playing** button. Click it (or press `F`) to jump back to the narrator.
-- **Tap any sentence:** Moves your place and seeks the audio to that sentence.
-- **Read silently:** Scroll and read without audio; your place follows the sentence you read to. Pressing play later resumes from there.
-- **Skip and scrub:** Skip back 15 seconds or forward 30 seconds (`ArrowLeft` and `ArrowRight`), or drag the chapter scrubber. The dock shows elapsed chapter time and time remaining in the chapter at the current speed.
+- **Play / Pause:** Starts or pauses playback at your current place (or press `Space`). Resuming after a pause of 30 seconds or longer backs up 3 seconds so you catch the start of the thought. While playing, the spoken sentence is highlighted and marked with a margin bar, and the room turns pages (or scrolls) to keep it in view.
+- **Look around while listening:** Turning to another page or scrolling the spoken sentence out of view pauses auto-following and shows **Back to audio** inside the player dock. Returning to the spoken page (or clicking **Back to audio** or pressing `F`) resumes following automatically.
+- **Jump audio to a sentence:** Double-tap or double-click any sentence in paginated mode (or click a sentence in scroll mode) to move your place and seek the audio there.
+- **Read silently:** Turn pages or scroll without audio; your place follows where you read without moving the audio until you press play again.
+- **Skip and scrub:** Skip back 15 seconds or forward 30 seconds (`ArrowLeft` and `ArrowRight`), or drag the chapter scrubber. The dock shows elapsed chapter time, time remaining in the chapter at the current speed, and overall book progress.
 - **Speed:** Click the speed button to open a slider from `0.75×` to `2.5×` and six presets (`0.8×`, `1×`, `1.25×`, `1.5×`, `1.75×`, `2×`). Your chosen speed stays on that device and carries over to every book you open there.
 - **Full player:** Click the chapter name in the dock to expand the full player sheet with cover art, total time remaining in the book, previous and next chapter controls, and **Sleep** (pause after 15, 30, 45 or 60 minutes, or at the end of the chapter).
-- **Contents:** Lists every section with its spoken duration so you can jump between chapters. Jumping to another chapter while paused shows **Back to \<chapter\>** so you can return to your place.
-- **Appearance (Aa):** Choose theme (`Auto`, `Paper` or `Ink`), text size, line spacing, column width (on wider screens) and focus dimming while listening. These preferences stay on the device where you set them.
+- **Contents:** Lists every section with its spoken duration so you can jump between chapters. Opening contents from the full player sheet seeks playback to the chosen chapter; peeking at another chapter while paused from the reading room shows **Back to \<chapter\>** without overwriting your saved place.
+- **Appearance (Aa):** Choose layout (`Pages` or `Scroll`), theme (`Auto`, `Paper`, `Sepia` or `Ink`), font (`Serif` or `Sans`), alignment (`Left` or `Justify`), text size, line spacing, column width (on wider screens) and focus dimming while listening. These preferences stay on the device where you set them.
 
 ### Text alone
 
-An EPUB without an audiobook opens in the same reading room without the player dock, showing `Section <n> of <m>` at the foot of the screen. Your place is tracked by sentence.
+An EPUB without an audiobook opens in the same reading room without the player dock, showing `Page <n> of <m>` and overall progress at the foot of the screen (or `Section <n> of <m>` in scroll mode). Reaching the end of the book offers a **Mark as finished** card. Your place is tracked by sentence.
 
 ### Audio alone
 

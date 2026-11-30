@@ -4,11 +4,13 @@ import { Shelfmark } from "@prosody/domain/Library/Shelfmark";
 import type { Timeline } from "@prosody/domain/Reading/Copy";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
 import { Option } from "effect";
+import { Scene } from "foldkit";
 import { fromString } from "foldkit/url";
 
 import { DEFAULT_APPEARANCE, nextToggleTheme } from "../src/Appearance.ts";
-import { update } from "../src/Main.ts";
+import { placeAwaited, update, view } from "../src/Main.ts";
 import {
+	AuthState,
 	Book,
 	ConfirmAction,
 	DEFAULT_DESK_UI,
@@ -17,6 +19,7 @@ import {
 	Model,
 } from "../src/Model.ts";
 import type { Room, RoomKey } from "../src/Model.ts";
+import { rewindOf } from "../src/Player.ts";
 import { Prosody } from "../src/Prosody.ts";
 import { copyFailureOf } from "../src/Rooms.ts";
 import { chromeAfter, travelled } from "../src/RoomSubscriptions.ts";
@@ -102,6 +105,7 @@ const inAlice = Model.make({
 	room: Option.some({
 		...roomOf("w-alice", false, 1),
 		time: 100,
+		knowsPlace: true,
 		kept: Option.some({
 			sentence: null,
 			time: 100,
@@ -158,6 +162,20 @@ describe("a room with its audio alone", () => {
 			"KeepPlace",
 			"Announce",
 		]);
+	});
+
+	it("keeps nothing while the audio comes in before your place is known", () => {
+		const cold = Model.make({
+			...inAlice,
+			room: Option.map(inAlice.room, (room) => ({
+				...room,
+				knowsPlace: false,
+			})),
+		});
+
+		const { model } = update(cold, Message.Ticked({ time: 0, at: 2000 }));
+
+		expect(model.places).toStrictEqual({});
 	});
 
 	it("keeps nothing when the audio is where your place already is", () => {
@@ -636,7 +654,11 @@ describe("the speed", () => {
 	});
 
 	it("is given to the player whenever it starts", () => {
-		const { commands } = update(inPair({ rate: 1.25 }), Message.Played());
+		const { commands } = update(
+			inPair({ rate: 1.25 }),
+			Message.Played({ at: 5000 })
+		);
+
 		const [first] = commands ?? [];
 
 		expect(first?.name).toBe("SetRate");
@@ -838,7 +860,7 @@ describe("following the spoken sentence", () => {
 
 	it("resumes when the audio is played again", () => {
 		const yielded = update(playing(), Message.YieldedFollow());
-		const { model } = update(yielded.model, Message.Played());
+		const { model } = update(yielded.model, Message.Played({ at: 5000 }));
 
 		expect(roomIn(model).isFollowing).toBeTruthy();
 		expect(roomIn(model).isPlaying).toBeTruthy();
@@ -1008,16 +1030,27 @@ describe("choosing a chapter from the contents", () => {
 		expect(names(commands ?? [])).toStrictEqual(["FetchSection", "Show"]);
 	});
 
-	it("takes the new chapter as your place once you read on in it", () => {
-		const { model } = update(
+	it("keeps your place while you only look at the other chapter", () => {
+		const { model, commands } = update(
 			lookedUp().model,
 			Message.ReadTo({ id: "ps-2", at: 4000 })
 		);
 
-		expect(roomIn(model).returnChapter).toStrictEqual(Option.none());
+		expect(roomIn(model).returnChapter).toStrictEqual(Option.some(0));
 		expect(roomIn(model).sentence).toStrictEqual(
-			Option.some(inSection("ch2.xhtml", "ps-2"))
+			Option.some(inSection("ch1.xhtml", "ps-1"))
 		);
+		expect(model.places).toStrictEqual({});
+		expect(commands ?? []).toStrictEqual([]);
+	});
+
+	it("takes the new chapter as your place once you press a sentence in it", () => {
+		const { model } = update(
+			lookedUp().model,
+			Message.PressedSentence({ id: "ps-2", at: 4000 })
+		);
+
+		expect(roomIn(model).returnChapter).toStrictEqual(Option.none());
 		expect(model.places["w-carl"]?.sentence).toBe(
 			inSection("ch2.xhtml", "ps-2")
 		);
@@ -1224,12 +1257,503 @@ describe("the toast", () => {
 
 		expect(beneathToast(onShelf)).toBe("tabbar");
 		expect(beneathToast(inPair())).toBe("dock");
-		expect(beneathToast(inPair({ isPlaying: true, isFollowing: false }))).toBe(
-			"dock-pill"
-		);
 		expect(panelBesideToast(inPair({ openPanel: Option.some("player") }))).toBe(
 			"sheet"
 		);
 		expect(beneathToast(inAlice)).toBe("stage");
+	});
+
+	it("sits over the dock, which carries the way back to the audio", () => {
+		expect(beneathToast(inPair({ isPlaying: true, isFollowing: false }))).toBe(
+			"dock"
+		);
+		expect(beneathToast(inPair({ returnChapter: Option.some(0) }))).toBe(
+			"dock-pill"
+		);
+	});
+
+	it("drops to the foot of the page while the dock is tucked away", () => {
+		expect(beneathToast(inPair({ chromeHidden: true }))).toBe("nothing");
+		expect(beneathToast(inPair({ chromeHidden: true, isPlaying: true }))).toBe(
+			"dock"
+		);
+	});
+});
+
+const argsOf = (
+	commands: ReadonlyArray<{ readonly name: string; readonly args?: unknown }>,
+	name: string
+) => commands.find((command) => command.name === name)?.args;
+
+describe("a pair paused in the hand", () => {
+	it("keeps your sentence when the paused audio only answers where it is", () => {
+		const { model, commands } = update(
+			inPair({ sentence: Option.some(inSection("ch1.xhtml", "ps-2")) }),
+			Message.Ticked({ time: 10.2, at: 2000 })
+		);
+
+		expect(roomIn(model).sentence).toStrictEqual(
+			Option.some(inSection("ch1.xhtml", "ps-2"))
+		);
+		expect(names(commands ?? [])).not.toContain("Show");
+	});
+
+	it("follows the audio moved from the lock screen while paused", () => {
+		const { model, commands } = update(
+			inPair(),
+			Message.Ticked({ time: 31, at: 2000 })
+		);
+
+		expect(roomIn(model).sentence).toStrictEqual(
+			Option.some(inSection("ch2.xhtml", "ps-2"))
+		);
+		expect(argsOf(commands ?? [], "Show")).toStrictEqual({
+			id: "ps-2",
+			block: "center",
+		});
+	});
+
+	it("reads on without moving the audio", () => {
+		const { model, commands } = update(
+			inPair(),
+			Message.ReadTo({ id: "ps-2", at: 4000 })
+		);
+
+		expect(roomIn(model).time).toBe(10);
+		expect(names(commands ?? [])).not.toContain("Seek");
+		expect(model.places["w-carl"]?.sentence).toBe(
+			inSection("ch1.xhtml", "ps-2")
+		);
+	});
+
+	it("plays from the sentence you read on to", () => {
+		const read = update(inPair(), Message.ReadTo({ id: "ps-2", at: 4000 }));
+		const { model, commands } = update(read.model, Message.ClickedPlay());
+
+		expect(roomIn(model).time).toBe(14.5);
+		expect(names(commands ?? [])).toStrictEqual(["Seek"]);
+		expect(argsOf(commands ?? [], "Seek")).toStrictEqual({
+			time: 14.5,
+			play: true,
+		});
+	});
+
+	it("plays on from the audio when it is at your sentence", () => {
+		const { commands } = update(inPair(), Message.ClickedPlay());
+
+		expect(names(commands ?? [])).toStrictEqual(["Play"]);
+	});
+});
+
+describe("pausing a pair", () => {
+	it("keeps the sentence the audio stopped at", () => {
+		const { model } = update(playing(), Message.Paused({ time: 31, at: 5000 }));
+
+		expect(roomIn(model).isPlaying).toBeFalsy();
+		expect(roomIn(model).pausedAt).toStrictEqual(Option.some(5000));
+		expect(roomIn(model).sentence).toStrictEqual(
+			Option.some(inSection("ch2.xhtml", "ps-2"))
+		);
+		expect(model.places["w-carl"]?.sentence).toBe(
+			inSection("ch2.xhtml", "ps-2")
+		);
+	});
+
+	it("keeps nothing before your place is known", () => {
+		const { model } = update(
+			inPair({ isPlaying: true, knowsPlace: false }),
+			Message.Paused({ time: 31, at: 5000 })
+		);
+
+		expect(roomIn(model).isPlaying).toBeFalsy();
+		expect(model.places).toStrictEqual({});
+	});
+});
+
+const pausedFor = (time: number, from: number, to: number) => {
+	const paused = update(
+		inPair({ isPlaying: true, time }),
+		Message.Paused({ time, at: from })
+	);
+
+	return update(paused.model, Message.Played({ at: to }));
+};
+
+describe("playing again after a pause", () => {
+	it("goes back three seconds before playing after a long pause", () => {
+		expect(rewindOf(19, 10, 1000, 40_000)).toBe(16);
+	});
+
+	it("goes on where it was after a short pause", () => {
+		expect(rewindOf(19, 10, 1000, 20_000)).toBe(19);
+		expect(rewindOf(19, 10, 0, 40_000)).toBe(19);
+	});
+
+	it("goes back no further than the start of the chapter", () => {
+		expect(rewindOf(11, 10, 1000, 40_000)).toBe(10);
+		expect(rewindOf(9, 10, 1000, 40_000)).toBe(9);
+	});
+
+	it("leaves the rewind to the player, so playing sends no second seek", () => {
+		const { model, commands } = pausedFor(19, 1000, 40_000);
+
+		expect(roomIn(model).time).toBe(19);
+		expect(roomIn(model).pausedAt).toStrictEqual(Option.none());
+		expect(names(commands ?? [])).not.toContain("Seek");
+	});
+
+	it("plays from the player when pressed after a long pause", () => {
+		const paused = update(
+			inPair({ isPlaying: true, time: 19 }),
+			Message.Paused({ time: 19, at: 1000 })
+		);
+
+		const { commands } = update(paused.model, Message.ClickedPlay());
+
+		expect(names(commands ?? [])).toStrictEqual(["Play"]);
+	});
+});
+
+const heardToEnd = () => update(playing(), Message.AudioEnded());
+
+describe("the end of the audio", () => {
+	it("forgets the pause, so the end is not rewound from", () => {
+		const paused = update(playing(), Message.Paused({ time: 39, at: 1000 }));
+		const { model } = update(paused.model, Message.AudioEnded());
+
+		expect(roomIn(model).audioEnded).toBeTruthy();
+		expect(roomIn(model).pausedAt).toStrictEqual(Option.none());
+	});
+
+	it("plays the book again from its start when play is pressed", () => {
+		const { model, commands } = update(
+			heardToEnd().model,
+			Message.ClickedPlay()
+		);
+
+		expect(roomIn(model).audioEnded).toBeFalsy();
+		expect(roomIn(model).time).toBe(10);
+		expect(roomIn(model).shown).toBe(0);
+		expect(roomIn(model).sentence).toStrictEqual(
+			Option.some(inSection("ch1.xhtml", "ps-1"))
+		);
+		expect(argsOf(commands ?? [], "Seek")).toStrictEqual({
+			time: 10,
+			play: true,
+		});
+	});
+
+	it.each([
+		["skipping back", Message.ClickedSkip({ seconds: -15 })],
+		["scrubbing", Message.CommittedScrub({ time: 20, at: 9000 })],
+		["pressing a sentence", Message.PressedSentence({ id: "ps-1", at: 9000 })],
+		["marking it finished", Message.ClickedFinish()],
+	])("puts the banner away on %s", (_doing, message) => {
+		const { model } = update(heardToEnd().model, message);
+
+		expect(roomIn(model).audioEnded).toBeFalsy();
+	});
+
+	const settled = [
+		Scene.Mount.resolve({ name: "Listen" }, Message.AudioReady()),
+		Scene.Mount.resolve({ name: "Scrub" }, Message.AudioReady()),
+		Scene.Mount.resolve(
+			{ name: "Paginate" },
+			Message.CountedPages({ count: 1 })
+		),
+	];
+
+	it("offers to mark it finished only while the book is being read", () => {
+		const reading = Model.make({
+			...heardToEnd().model,
+			nightstand: Option.some({
+				works: {
+					"w-carl": {
+						stage: "reading",
+						at: 3000,
+						device: "studio",
+						progress: null,
+					},
+				},
+			}),
+		});
+
+		expect(() => {
+			Scene.scene(
+				{ update, view },
+				Scene.given(heardToEnd().model),
+				...settled,
+				Scene.expect(
+					Scene.text("You have heard the end of this book.")
+				).toExist(),
+				Scene.expect(Scene.text("Mark as finished")).toBeAbsent()
+			);
+		}).not.toThrow();
+		expect(() => {
+			Scene.scene(
+				{ update, view },
+				Scene.given(reading),
+				...settled,
+				Scene.expect(Scene.text("Mark as finished")).toExist()
+			);
+		}).not.toThrow();
+	});
+});
+
+describe("a place from the model", () => {
+	it("is not taken for another book than the one open", () => {
+		const cold = inPair({ knowsPlace: false, sentence: Option.none() });
+
+		const { model } = update(
+			cold,
+			Message.ReceivedPlace({
+				work: "w-alice",
+				state: Option.some({
+					place: {
+						sentence: inSection("ch2.xhtml", "ps-2"),
+						time: null,
+						page: null,
+						progress: null,
+						at: 9000,
+						device: "laptop",
+					},
+				}),
+				cursor: 1,
+			})
+		);
+
+		expect(roomIn(model).knowsPlace).toBeFalsy();
+		expect(model.places).toStrictEqual({});
+	});
+
+	it("is waited for only once Prosody says who is signed in", () => {
+		const cold = inPair({ knowsPlace: false });
+
+		expect(placeAwaited(cold)).toStrictEqual(Option.some("w-carl"));
+		expect(
+			placeAwaited(Model.make({ ...cold, auth: AuthState.Checking() }))
+		).toStrictEqual(Option.none());
+		expect(placeAwaited(inPair())).toStrictEqual(Option.none());
+	});
+
+	it("is not kept while playing before it is known", () => {
+		const { model } = update(
+			inPair({ isPlaying: true, knowsPlace: false, kept: Option.none() }),
+			Message.Ticked({ time: 12, at: 60_000 })
+		);
+
+		expect(model.places).toStrictEqual({});
+	});
+});
+
+describe("the contents opened from the player sheet", () => {
+	it("plays the chapter chosen and goes back to the sheet", () => {
+		const sheet = update(
+			inPair(),
+			Message.OpenedPanel({ panel: "player", fromPlayerSheet: false })
+		);
+
+		const toc = update(
+			sheet.model,
+			Message.OpenedPanel({ panel: "toc", fromPlayerSheet: true })
+		);
+
+		const { model, commands } = update(
+			toc.model,
+			Message.ClickedChapter({ index: 1 })
+		);
+
+		expect(roomIn(model).time).toBe(25);
+		expect(roomIn(model).sentence).toStrictEqual(
+			Option.some(inSection("ch2.xhtml", "ps-1"))
+		);
+		expect(roomIn(model).openPanel).toStrictEqual(Option.some("player"));
+		expect(argsOf(commands ?? [], "Seek")).toStrictEqual({
+			time: 25,
+			play: false,
+		});
+	});
+});
+
+describe("the chapter buttons of the lock screen", () => {
+	it("move the audio to the next chapter read aloud", () => {
+		const { model, commands } = update(
+			playing(),
+			Message.PressedMediaChapter({ by: 1 })
+		);
+
+		expect(roomIn(model).time).toBe(25);
+		expect(argsOf(commands ?? [], "Seek")).toStrictEqual({
+			time: 25,
+			play: true,
+		});
+	});
+
+	it("go nowhere before the first chapter", () => {
+		const { model, commands } = update(
+			playing(),
+			Message.PressedMediaChapter({ by: -1 })
+		);
+
+		expect(roomIn(model).time).toBe(19);
+		expect(commands ?? []).toStrictEqual([]);
+	});
+});
+
+describe("the sleep timer at speed", () => {
+	it("pauses at the end of a chapter heard at two and a half times", () => {
+		const armed = update(
+			playing(),
+			Message.SetSleepTimer({ minutes: Option.none(), endOfChapter: true })
+		);
+
+		const over = update(armed.model, Message.Ticked({ time: 28, at: 2000 }));
+
+		expect(names(over.commands ?? [])).toContain("Pause");
+	});
+});
+
+describe("the audio as it plays", () => {
+	it("shows that it is waiting, ready or failed", () => {
+		const waited = update(playing(), Message.AudioWaiting());
+
+		expect(roomIn(waited.model).audioStatus).toBe("loading");
+
+		const ready = update(waited.model, Message.AudioReady());
+
+		expect(roomIn(ready.model).audioStatus).toBe("playing");
+
+		const failed = update(
+			ready.model,
+			Message.AudioFailed({ reason: "network" })
+		);
+
+		expect(roomIn(failed.model).audioStatus).toBe("error");
+		expect(roomIn(failed.model).isPlaying).toBeFalsy();
+		expect(Option.isSome(failed.model.toast)).toBeTruthy();
+	});
+
+	it("offers to mark the book finished at its end", () => {
+		const ended = update(playing(), Message.AudioEnded());
+
+		expect(roomIn(ended.model).audioEnded).toBeTruthy();
+		expect(roomIn(ended.model).isPlaying).toBeFalsy();
+
+		const dismissed = update(ended.model, Message.DismissedEnd());
+
+		expect(roomIn(dismissed.model).audioEnded).toBeFalsy();
+
+		const again = update(ended.model, Message.Played({ at: 9000 }));
+
+		expect(roomIn(again.model).audioEnded).toBeFalsy();
+	});
+
+	it("clears the ended state and plays from the sentence you read back to", () => {
+		const ended = update(
+			inPair({
+				isPlaying: true,
+				shown: 1,
+				time: 40,
+				sentence: Option.some(inSection("ch2.xhtml", "ps-2")),
+			}),
+			Message.AudioEnded()
+		);
+
+		const readEarlier = update(
+			ended.model,
+			Message.ReadTo({ id: "ps-1", at: 9100 })
+		);
+
+		expect(roomIn(readEarlier.model).audioEnded).toBeFalsy();
+
+		const resumed = update(readEarlier.model, Message.ClickedPlay());
+
+		expect(argsOf(resumed.commands ?? [], "Seek")).toStrictEqual({
+			time: 25,
+			play: true,
+		});
+	});
+});
+
+describe("a room put away and brought back", () => {
+	it("keeps the place at once when hidden while playing", () => {
+		const { model, commands } = update(
+			playing(),
+			Message.PageHidden({ at: 3000 })
+		);
+
+		expect(names(commands ?? [])).toContain("KeepPlace");
+		expect(model.places["w-carl"]?.at).toBe(3000);
+	});
+
+	it("keeps nothing when hidden while paused", () => {
+		const { commands } = update(inPair(), Message.PageHidden({ at: 3000 }));
+
+		expect(commands ?? []).toStrictEqual([]);
+	});
+
+	it("checks the player and shows the spoken sentence when it is back", () => {
+		const { commands } = update(playing(), Message.PageVisible({ at: 3000 }));
+
+		expect(names(commands ?? [])).toStrictEqual([
+			"SyncPlayer",
+			"Announce",
+			"Show",
+		]);
+	});
+});
+
+describe("a copy kept while its room is open", () => {
+	const copy = { title: "Carl", author: "Matt Dinniman", bytes: 1000 };
+
+	it("is heard from the device from then on", () => {
+		const { model, commands } = update(
+			inPair({ time: 14 }),
+			Message.KeptCopy({ work: "w-carl", copy })
+		);
+
+		expect(roomIn(model).isKeptHere).toBeTruthy();
+		expect(argsOf(commands ?? [], "Reseek")).toStrictEqual({ time: 14 });
+	});
+
+	it("waits for the next visit while the audio plays", () => {
+		const { model, commands } = update(
+			playing(),
+			Message.KeptCopy({ work: "w-carl", copy })
+		);
+
+		expect(roomIn(model).isKeptHere).toBeFalsy();
+		expect(names(commands ?? [])).not.toContain("Reseek");
+	});
+
+	it("is heard from the network again once removed", () => {
+		const { model } = update(
+			inPair({ isKeptHere: true }),
+			Message.RemovedCopy({ work: "w-carl" })
+		);
+
+		expect(roomIn(model).isKeptHere).toBeFalsy();
+	});
+});
+
+describe("the last room", () => {
+	it("is remembered when a book is opened and forgotten on the shelf", () => {
+		const opened = update(
+			Model.make({ ...inPair(), route: AppRoute.Shelf(), room: Option.none() }),
+			Message.ChangedUrl({
+				url: Option.getOrThrow(fromString("https://p.test/read/w-carl")),
+			})
+		);
+
+		expect(names(opened.commands ?? [])).toContain("RememberRoom");
+
+		const left = update(
+			opened.model,
+			Message.ChangedUrl({
+				url: Option.getOrThrow(fromString("https://p.test/")),
+			})
+		);
+
+		expect(names(left.commands ?? [])).toContain("ForgetRoom");
 	});
 });

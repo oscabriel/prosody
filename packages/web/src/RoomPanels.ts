@@ -25,7 +25,9 @@ const enter = (panel: RoomPanel): void => {
 		return;
 	}
 
-	const first = within.querySelector(WITHIN);
+	const first =
+		within.querySelector('input[type="search"]') ??
+		within.querySelector(WITHIN);
 
 	if (first instanceof HTMLElement) {
 		first.focus({ preventScroll: true });

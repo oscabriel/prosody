@@ -113,7 +113,20 @@ export const turnTo = (room: Room, index: number): Step =>
 		Open: ({ contents }) => {
 			const path = contents.sections[index]?.path ?? "";
 			const next = contents.sections[index + 1]?.path ?? "";
-			const [fetched, first] = fetchIfNeeded({ ...room, shown: index }, path);
+
+			const turned: Room =
+				index === room.shown
+					? room
+					: {
+							...room,
+							shown: index,
+							pageIndex: 0,
+							pageCount: 1,
+							landAt: "start",
+							found: Option.none(),
+						};
+
+			const [fetched, first] = fetchIfNeeded(turned, path);
 			const [ahead, second] = fetchIfNeeded(fetched, next);
 
 			return [ahead, [...first, ...second]];
@@ -138,12 +151,22 @@ export const goTo = (room: Room, sentence: Sentence): Step =>
 			return [
 				{
 					...turned,
+					found: Option.none(),
 					sentence: Option.some(sentence),
 					time: start ?? room.time,
 					isFollowing: true,
 					returnChapter: Option.none(),
+					pausedAt: Option.none(),
+					audioEnded: false,
 				},
-				[...fetches, ...seek, Show({ id: spanOf(sentence) })],
+				[
+					...fetches,
+					...seek,
+					Show({
+						id: spanOf(sentence),
+						block: room.isPlaying ? "center" : "start",
+					}),
+				],
 			];
 		},
 		Opening: () => [room, []],
@@ -152,7 +175,7 @@ export const goTo = (room: Room, sentence: Sentence): Step =>
 	});
 
 export const listenFrom = (room: Room, time: number): Step => [
-	{ ...room, time },
+	{ ...room, time, audioEnded: false },
 	[Seek({ time, play: room.isPlaying })],
 ];
 

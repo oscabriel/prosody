@@ -15,6 +15,7 @@ import {
 	Path,
 	Schema,
 } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { Covers } from "./Covers.ts";
 import { Pages } from "./Pages.ts";
@@ -22,6 +23,8 @@ import { Pages } from "./Pages.ts";
 export const LIBRARY = "/library";
 
 export const COPIES = "/copies";
+
+const MP4 = new Set(["m4b", "m4a", "mp4"]);
 
 const encodeContents = Schema.encodeEffect(Schema.fromJsonString(Contents));
 
@@ -72,6 +75,46 @@ export class ReadingCopies extends Context.Service<
 		const audioFiles = yield* Audio;
 		const covers = yield* Covers;
 		const pdfs = yield* Pages;
+		const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
+		const remuxed = (source: string, audio: string) =>
+			spawner
+				.exitCode(
+					ChildProcess.make("ffmpeg", [
+						"-nostdin",
+						"-v",
+						"error",
+						"-y",
+						"-i",
+						source,
+						"-c",
+						"copy",
+						"-movflags",
+						"+faststart",
+						audio,
+					])
+				)
+				.pipe(
+					Effect.map((exitCode) => exitCode === 0),
+					Effect.timeoutOrElse({
+						duration: "5 minutes",
+						orElse: () => Effect.succeed(false),
+					}),
+					Effect.orElseSucceed(() => false)
+				);
+
+		const copyAudioFile = Effect.fn("ReadingCopies.copyAudioFile")(function* (
+			source: string,
+			audio: string
+		) {
+			const extension = path.extname(audio).slice(1).toLowerCase();
+
+			if (MP4.has(extension) && (yield* remuxed(source, audio))) {
+				return;
+			}
+
+			yield* fs.copyFile(source, audio);
+		});
 
 		const freshFolder = Effect.fnUntraced(function* (
 			work: string,
@@ -142,7 +185,7 @@ export class ReadingCopies extends Context.Service<
 
 				yield* freshFolder(request.work, (name) => name === heard);
 				yield* fs.makeDirectory(audioFolder, { recursive: true });
-				yield* fs.copyFile(source, audio);
+				yield* copyAudioFile(source, audio);
 				yield* fs.copyFile(
 					path.join(LIBRARY, "ebooks", request.shelfmark, request.text),
 					text
@@ -236,7 +279,7 @@ export class ReadingCopies extends Context.Service<
 			const audio = path.join(folder, "audio", file);
 
 			yield* fs.makeDirectory(path.dirname(audio), { recursive: true });
-			yield* fs.copyFile(source, audio);
+			yield* copyAudioFile(source, audio);
 
 			const marked = yield* audioFiles.chapters(audio);
 

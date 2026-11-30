@@ -69,6 +69,35 @@ const titlesIn = (ncx: string, ncxPath: string): Map<string, string> => {
 	return titles;
 };
 
+const SCHEME = /^[a-z][a-z0-9+.-]*:/iu;
+
+const navTitlesIn = (nav: string, navPath: string): Map<string, string> => {
+	const titles = new Map<string, string>();
+
+	const navs = elements(parseDocument(nav).children).filter(
+		(element) => local(element) === "nav"
+	);
+
+	const toc =
+		navs.find((element) =>
+			(element.attribs["epub:type"] ?? "").split(/\s+/u).includes("toc")
+		) ?? navs[0];
+
+	const links = toc === undefined ? [] : elements(toc.children);
+
+	for (const link of links.filter((element) => local(element) === "a")) {
+		const href = link.attribs.href ?? "";
+		const path = href === "" || SCHEME.test(href) ? "" : resolve(navPath, href);
+		const label = textOf(link);
+
+		if (label !== "" && path !== "" && !titles.has(path)) {
+			titles.set(path, label);
+		}
+	}
+
+	return titles;
+};
+
 export const resolve = (base: string, href: string): string => {
 	const parts = base.split("/").slice(0, -1);
 
@@ -103,6 +132,43 @@ export const relative = (from: string, target: string): string => {
 		.map(encodeURIComponent)
 		.join("/")
 		.replaceAll("%2E%2E", "..");
+};
+
+const titlesOf = (
+	files: ReadonlyMap<string, Uint8Array>,
+	manifest: ReadonlyMap<string, Record<string, string>>,
+	packagePath: string
+): Map<string, string> => {
+	const items = [...manifest.values()];
+
+	const ncxHref = items.find(
+		(item) => item["media-type"] === "application/x-dtbncx+xml"
+	)?.href;
+
+	const ncxPath = ncxHref === undefined ? "" : resolve(packagePath, ncxHref);
+	const ncx = files.get(ncxPath);
+
+	const navHref = items.find((item) =>
+		(item.properties ?? "").split(/\s+/u).includes("nav")
+	)?.href;
+
+	const navPath = navHref === undefined ? "" : resolve(packagePath, navHref);
+	const nav = files.get(navPath);
+
+	const titles =
+		nav === undefined
+			? new Map<string, string>()
+			: navTitlesIn(strFromU8(nav), navPath);
+
+	if (ncx !== undefined) {
+		for (const [path, title] of titlesIn(strFromU8(ncx), ncxPath)) {
+			if (!titles.has(path)) {
+				titles.set(path, title);
+			}
+		}
+	}
+
+	return titles;
 };
 
 const XHTML = new Set(["application/xhtml+xml", "text/html"]);
@@ -179,19 +245,14 @@ export const open = (bytes: Uint8Array): Book => {
 			? undefined
 			: resolve(packagePath, coverItem.href);
 
-	const ncxHref = [...manifest.values()].find(
-		(item) => item["media-type"] === "application/x-dtbncx+xml"
-	)?.href;
-
-	const ncxPath = ncxHref === undefined ? "" : resolve(packagePath, ncxHref);
-	const ncx = files.get(ncxPath);
+	const titles = titlesOf(files, manifest, packagePath);
 
 	return {
 		files,
 		packagePath,
 		packageXml,
 		cover: cover !== undefined && files.has(cover) ? cover : undefined,
-		titles: ncx === undefined ? new Map() : titlesIn(strFromU8(ncx), ncxPath),
+		titles,
 		sections: sections.map((section, index) => ({
 			...section,
 			narrated: isNarrated(

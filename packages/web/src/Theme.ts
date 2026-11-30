@@ -1,18 +1,19 @@
 export const APPEARANCE_STORE = "prosody:appearance";
 
-export type Scheme = "light" | "dark";
+export type Scheme = "light" | "sepia" | "dark";
 
 const BAR: Readonly<Record<Scheme, string>> = {
 	light: "#fafafa",
+	sepia: "#f4ecd8",
 	dark: "#2a2722",
 };
 
-const FORCED = /"theme":"(?<theme>light|dark)"/u;
+const FORCED = /"theme":"(?<theme>light|sepia|dark)"/u;
 
 export const forcedIn = (saved: string | null): Scheme | undefined => {
 	const theme = FORCED.exec(saved ?? "")?.groups?.theme;
 
-	if (theme === "light" || theme === "dark") {
+	if (theme === "light" || theme === "sepia" || theme === "dark") {
 		return theme;
 	}
 

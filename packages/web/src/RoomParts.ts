@@ -33,6 +33,7 @@ export const changed = (appearance: Appearance): Message =>
 const THEMES: ReadonlyArray<readonly [ThemeMode, string]> = [
 	["auto", "Auto"],
 	["light", "Paper"],
+	["sepia", "Sepia"],
 	["dark", "Ink"],
 ];
 

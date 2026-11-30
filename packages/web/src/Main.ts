@@ -2,7 +2,8 @@ import * as DomainFoldkit from "@alchemy.run/domain/Foldkit";
 import { SHELF } from "@prosody/domain/Library/Shelf.view";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { ReaderId } from "@prosody/domain/Reader.id";
-import { readingOf } from "@prosody/domain/Reading/Reading.id";
+import { readingOf, workOf } from "@prosody/domain/Reading/Reading.id";
+import type { ReadingId } from "@prosody/domain/Reading/Reading.id";
 import { Duration, Effect, Match, Option, Schema, Stream } from "effect";
 import { Command, Dom, Subscription } from "foldkit";
 import type { Document, HtmlBuilder } from "foldkit/html";
@@ -30,6 +31,7 @@ import {
 	updateAuth,
 } from "./AuthUpdate.ts";
 import { lostConnection, networkChanges } from "./Connection.ts";
+import { kindOf } from "./Copy.ts";
 import {
 	cancelCorrecting,
 	startCorrecting,
@@ -46,7 +48,7 @@ import {
 	withoutCopy,
 } from "./DeviceCopies.ts";
 import { sendGrab, sendGrabMove } from "./Grabs.ts";
-import { announced } from "./LockScreen.ts";
+import { announced, announceNow } from "./LockScreen.ts";
 import {
 	AuthState,
 	Book,
@@ -58,17 +60,17 @@ import {
 	Model,
 	Section,
 } from "./Model.ts";
-import type { Flags } from "./Model.ts";
+import type { Flags, Room } from "./Model.ts";
 import { Stamp, sendMove } from "./Nightstand.ts";
 import {
 	answered,
 	learnPlace,
 	keepIn,
 	placeOn,
-	WaitForPlace,
+	waitForPlace,
 } from "./Places.ts";
 import type { Kept } from "./Places.ts";
-import { Pause, Play } from "./Player.ts";
+import { Pause, Reseek, SyncPlayer } from "./Player.ts";
 import { Prosody } from "./Prosody.ts";
 import type { Reader } from "./Prosody.ts";
 import { isAdmin, isSignedIn, NO_READER_ID, readerIn } from "./Readers.ts";
@@ -77,7 +79,9 @@ import {
 	answeredRemake,
 	follow,
 	hearOwn,
+	mediaChapter,
 	played,
+	playFrom,
 	readTo,
 	realigned,
 	remake,
@@ -90,6 +94,7 @@ import {
 	turnPage,
 	unmade,
 } from "./Rooms.ts";
+import { fetchedBook } from "./RoomSearch.ts";
 import { roomSubscriptions } from "./RoomSubscriptions.ts";
 import { rateOf, updateRoom } from "./RoomUpdate.ts";
 import {
@@ -108,6 +113,7 @@ import {
 	goToPlace,
 	inRoom,
 	isElsewhere,
+	kindIn,
 	settle,
 	spotOf,
 	turnTo,
@@ -115,7 +121,13 @@ import {
 } from "./Steps.ts";
 import type { Return } from "./Steps.ts";
 import { Show } from "./Text.ts";
-import { sectionOf, sentenceOf, spanOf } from "./Timeline.ts";
+import {
+	alignedOf,
+	sectionOf,
+	sentenceAt,
+	sentenceOf,
+	spanOf,
+} from "./Timeline.ts";
 import {
 	ApplyAppearance,
 	CloseConfirmDialog,
@@ -267,16 +279,165 @@ const isSignedOutReason = (reason: string): boolean => reason === "SignedOut";
 
 const isAuthPath = (pathname: string): boolean => pathname.startsWith("/auth/");
 
-const updateAppearance = (model: Model, appearance: Appearance): Return => ({
-	model: modifyFields(model, { appearance: () => appearance }),
-	commands: [ApplyAppearance({ appearance })],
-});
+const placeShown = (room: Room): ReadonlyArray<string> =>
+	Book.match(room.book, {
+		Open: ({ contents }) =>
+			Option.match(
+				Option.filter(
+					room.sentence,
+					(sentence) =>
+						sectionOf(sentence) === contents.sections[room.shown]?.path
+				),
+				{ onNone: () => [], onSome: (sentence) => [spanOf(sentence)] }
+			),
+		Opening: () => [],
+		Unmade: () => [],
+		Failed: () => [],
+	});
+
+const updateAppearance = (model: Model, appearance: Appearance): Return => {
+	const relaid =
+		appearance.readingMode === model.appearance.readingMode
+			? []
+			: Option.match(model.room, {
+					onNone: () => [],
+					onSome: (room) =>
+						placeShown(room).map((id) => Show({ id, block: "start" })),
+				});
+
+	return {
+		model: modifyFields(model, { appearance: () => appearance }),
+		commands: [ApplyAppearance({ appearance }), ...relaid],
+	};
+};
 
 const workTitleOf = (model: Model, work: string): string =>
 	Option.match(entryOf(model, work), {
 		onNone: () => "Book",
 		onSome: (entry) => entry.title,
 	});
+
+const heardTo = (room: Room, time: number): Room =>
+	Book.match(room.book, {
+		Open: ({ contents, timeline }) => {
+			const sentence =
+				kindOf(contents) === "synced" && time > 0
+					? sentenceAt(alignedOf(timeline), time)
+					: undefined;
+
+			return sentence === undefined
+				? room
+				: { ...room, sentence: Option.some(sentence) };
+		},
+		Opening: () => room,
+		Unmade: () => room,
+		Failed: () => room,
+	});
+
+const keptOrSet = (model: Model, next: Room, at: number): Return =>
+	Option.match(
+		Option.filter(spotOf(next), () => next.knowsPlace),
+		{
+			onNone: () => inRoom(model, () => [next, []]),
+			onSome: (spot) => keepIn(model, () => Option.some([next, spot, at, []])),
+		}
+	);
+
+const pausedAt = (model: Model, time: number, at: number): Return =>
+	Option.match(model.room, {
+		onNone: () => ({ model }),
+		onSome: (room) =>
+			keptOrSet(
+				model,
+				heardTo(
+					{
+						...room,
+						isPlaying: false,
+						time,
+						pausedAt: Option.some(at),
+						audioStatus: room.audioStatus === "error" ? "error" : "idle",
+					},
+					time
+				),
+				at
+			),
+	});
+
+const withoutEnd = (model: Model, work: string): Model =>
+	modifyFields(model, {
+		room: () =>
+			Option.map(model.room, (room) =>
+				room.work === work ? { ...room, audioEnded: false } : room
+			),
+	});
+
+const hasAudio = (room: Room): boolean =>
+	Option.exists(kindIn(room), (kind) => kind === "synced" || kind === "audio");
+
+const pageHidden = (model: Model, at: number): Return =>
+	Option.match(
+		Option.filter(model.room, (room) => room.isPlaying && room.knowsPlace),
+		{
+			onNone: () => ({ model }),
+			onSome: (room) => keptOrSet(model, room, at),
+		}
+	);
+
+const pageVisible = (model: Model): Return =>
+	Option.match(Option.filter(model.room, hasAudio), {
+		onNone: () => ({ model }),
+		onSome: (room) => {
+			const shows = Option.match(
+				Option.filter(
+					room.sentence,
+					() =>
+						room.isFollowing &&
+						Option.exists(kindIn(room), (kind) => kind === "synced")
+				),
+				{
+					onNone: () => [],
+					onSome: (sentence) => [
+						Show({ id: spanOf(sentence), block: "center" }),
+					],
+				}
+			);
+
+			return {
+				model,
+				commands: [
+					SyncPlayer({ isPlaying: room.isPlaying, time: room.time }),
+					...announceNow(model),
+					...shows,
+				],
+			};
+		},
+	});
+
+const audioFailed = (model: Model): Return =>
+	Option.isNone(model.room)
+		? { model }
+		: andThen(
+				inRoom(model, (room) => [
+					{ ...room, isPlaying: false, audioStatus: "error" },
+					[],
+				]),
+				(next) => ({
+					model: showToast(
+						next,
+						"The audio could not play. Press play to try again."
+					),
+				})
+			);
+
+const reseated = (model: Model, work: string, isKept: boolean): Return =>
+	withRoom(model, work, (room) =>
+		room.isPlaying || room.isKeptHere === isKept
+			? [room, []]
+			: [
+					{ ...room, isKeptHere: isKept },
+					hasAudio(room) ? [Reseek({ time: room.time })] : [],
+				]
+	);
 
 const startingAuth = (flags: Flags): AuthState =>
 	Option.match(
@@ -391,7 +552,11 @@ const handle = (model: Model, message: Message): Return =>
 						})
 					),
 
-		ReceivedPlace: ({ state }) => {
+		ReceivedPlace: ({ work, state }) => {
+			if (!Option.exists(model.room, (room) => room.work === work)) {
+				return { model };
+			}
+
 			const place = Option.flatMap(state, (s) => Option.fromNullishOr(s.place));
 
 			const [known, saves] = Option.match(Option.product(model.room, place), {
@@ -442,10 +607,7 @@ const handle = (model: Model, message: Message): Return =>
 
 				const [turned, fetches] = turnTo(settled, settled.shown);
 
-				return [
-					turned,
-					[...fetches, WaitForPlace({ work }), ...stamps, FocusPageIfLost()],
-				];
+				return [turned, [...fetches, ...stamps, FocusPageIfLost()]];
 			}),
 		WaitedForPlace: ({ work }) =>
 			Option.exists(model.room, (room) => room.work === work)
@@ -471,10 +633,16 @@ const handle = (model: Model, message: Message): Return =>
 					),
 					{
 						onNone: () => [],
-						onSome: (sentence) => [Show({ id: spanOf(sentence) })],
+						onSome: (sentence) => [
+							Show({
+								id: spanOf(sentence),
+								block: room.isPlaying ? "center" : "start",
+							}),
+						],
 					}
 				),
 			]),
+		FetchedSections: ({ work, sections }) => fetchedBook(model, work, sections),
 		FailedFetchSection: ({ work, path, reason }) =>
 			withRoom(model, work, (room) => [
 				{
@@ -517,7 +685,7 @@ const handle = (model: Model, message: Message): Return =>
 			),
 		ReadTo: ({ id, at }) => readTo(model, id, at),
 
-		ClickedPlay: () => ({ model, commands: [Play()] }),
+		ClickedPlay: () => playFrom(model),
 		ClickedPause: () => ({ model, commands: [Pause()] }),
 		ClickedElsewhere: () =>
 			inRoom(model, (room) =>
@@ -534,7 +702,9 @@ const handle = (model: Model, message: Message): Return =>
 		ClickedFinish: () => stampIn(model, "finish"),
 		ClickedSetAside: () => stampIn(model, "setAside"),
 		Stamped: ({ work, move, at }) =>
-			andThen(sendMove(model, work, move, at), (next) => {
+			andThen(sendMove(model, work, move, at), (sent) => {
+				const next = move === "finish" ? withoutEnd(sent, work) : sent;
+
 				if (move === "open") {
 					return { model: next, commands: [] };
 				}
@@ -555,17 +725,43 @@ const handle = (model: Model, message: Message): Return =>
 				};
 			}),
 
-		Played: () => played(model),
+		Played: () =>
+			andThen(played(model), (next) => ({
+				model: next,
+				commands: announceNow(next),
+			})),
 		Paused: ({ time, at }) =>
-			keepIn(model, (room) => {
-				const paused = { ...room, isPlaying: false, time };
-
-				return Option.map(
-					spotOf(paused),
-					(spot) => [paused, spot, at, []] as const
-				);
-			}),
+			andThen(pausedAt(model, time, at), (next) => ({
+				model: next,
+				commands: next.socketStale && next.isOnline ? [FetchMe()] : [],
+			})),
 		Ticked: ({ time, at }) => follow(model, time, at),
+		AudioWaiting: () =>
+			inRoom(model, (room) => [
+				room.isPlaying ? { ...room, audioStatus: "loading" } : room,
+				[],
+			]),
+		AudioReady: () =>
+			inRoom(model, (room) => [
+				{ ...room, audioStatus: room.isPlaying ? "playing" : "idle" },
+				[],
+			]),
+		AudioFailed: () => audioFailed(model),
+		AudioEnded: () =>
+			inRoom(model, (room) => [
+				{
+					...room,
+					isPlaying: false,
+					audioEnded: true,
+					audioStatus: "idle",
+					pausedAt: Option.none(),
+				},
+				[],
+			]),
+		DismissedEnd: (msg) => updateRoom(model, msg),
+		PressedMediaChapter: ({ by }) => mediaChapter(model, by),
+		PageHidden: ({ at }) => pageHidden(model, at),
+		PageVisible: () => pageVisible(model),
 		CompletedPlayer: () => ({ model }),
 		CompletedShow: () => ({ model }),
 
@@ -618,19 +814,29 @@ const handle = (model: Model, message: Message): Return =>
 		CopiedPart: ({ work, done, of }) =>
 			changeCopying(model, work, (copying) => ({ ...copying, done, of })),
 		KeptCopy: ({ work, copy }) =>
-			andThen(keptCopy(model, work, copy), (next) => ({
-				model: showToast(next, `${copy.title} kept on this device`),
-			})),
+			andThen(
+				andThen(keptCopy(model, work, copy), (next) =>
+					reseated(next, work, true)
+				),
+				(next) => ({
+					model: showToast(next, `${copy.title} kept on this device`),
+				})
+			),
 		FailedCopy: ({ work, reason }) =>
 			changeCopying(model, work, (copying) => ({
 				...copying,
 				problem: reason,
 			})),
 		RemovedCopy: ({ work }) =>
-			andThen(withoutCopy(model, work), (next) => ({
-				model: showToast(next, "Removed from this device"),
-				commands: [FocusIfLost({ selector: `.${KEEP_BUTTON}` })],
-			})),
+			andThen(
+				andThen(withoutCopy(model, work), (next) =>
+					reseated(next, work, false)
+				),
+				(next) => ({
+					model: showToast(next, "Removed from this device"),
+					commands: [FocusIfLost({ selector: `.${KEEP_BUTTON}` })],
+				})
+			),
 
 		WentOnline: () =>
 			andThen(
@@ -720,6 +926,12 @@ const handle = (model: Model, message: Message): Return =>
 		SetSleepTimer: (msg) => updateRoom(model, msg),
 		SleepTimerFired: (msg) => updateRoom(model, msg),
 		YieldedFollow: (msg) => updateRoom(model, msg),
+		ResumedFollow: (msg) => updateRoom(model, msg),
+		TurnedTextPage: (msg) => updateRoom(model, msg),
+		MeasuredPages: (msg) => updateRoom(model, msg),
+		CountedPages: (msg) => updateRoom(model, msg),
+		ChangedSearch: (msg) => updateRoom(model, msg),
+		ClickedSearchResult: (msg) => updateRoom(model, msg),
 		ClickedBackToPlaying: (msg) => updateRoom(model, msg),
 		ClickedReturnChapter: (msg) => updateRoom(model, msg),
 		JumpedToPage: (msg) => updateRoom(model, msg),
@@ -830,6 +1042,44 @@ export const isWatching = (model: Model): boolean =>
 export const canWatchWanted = (model: Model): boolean =>
 	model.isOnline && isAdmin(model) && AppRoute.guards.Desk(model.route);
 
+const placeKeyOf = (model: Model) =>
+	readingOf(
+		readerKeyOf(model),
+		Option.match(model.room, {
+			onNone: () => NO_ROOM,
+			onSome: (room) => WorkId.make(room.work),
+		})
+	);
+
+const isPlaceWatched = (model: Model): boolean =>
+	isWatching(model) && Option.isSome(model.room);
+
+const watchPlaceOf = (work: string) =>
+	Prosody.Place.watch({
+		key: placeKeyOf,
+		isEnabled: isPlaceWatched,
+		toMessage: (snapshot): Message =>
+			Message.ReceivedPlace({ ...snapshot, work }),
+		onFailure: (error): Message =>
+			Message.FailedWatchPlace({ reason: error._tag }),
+		onDefect: (): Message =>
+			Message.FailedWatchPlace({ reason: "The connection failed" }),
+	});
+
+const placeWatch = watchPlaceOf(NO_ROOM);
+
+export const placeAwaited = (model: Model): Option.Option<string> =>
+	Option.map(
+		Option.filter(
+			model.room,
+			(room) =>
+				!room.knowsPlace &&
+				Book.guards.Open(room.book) &&
+				(isWatching(model) || !model.isOnline)
+		),
+		(room) => room.work
+	);
+
 const coreSubscriptions = Subscription.make<Model, Message, Reader>()(
 	(entry) => ({
 		network: entry(
@@ -913,23 +1163,27 @@ const coreSubscriptions = Subscription.make<Model, Message, Reader>()(
 			onDefect: (): Message =>
 				Message.FailedWatchWanted({ reason: "The connection failed" }),
 		}),
-		place: Prosody.Place.watch({
-			key: (model: Model) =>
-				readingOf(
-					readerKeyOf(model),
-					Option.match(model.room, {
-						onNone: () => NO_ROOM,
-						onSome: (room) => WorkId.make(room.work),
-					})
+		place: {
+			...placeWatch,
+			dependenciesToStream: (dependencies: {
+				readonly key: ReadingId;
+				readonly isEnabled: boolean;
+			}) =>
+				watchPlaceOf(workOf(dependencies.key)).dependenciesToStream(
+					dependencies
 				),
-			isEnabled: (model: Model) =>
-				isWatching(model) && Option.isSome(model.room),
-			toMessage: (snapshot): Message => Message.ReceivedPlace(snapshot),
-			onFailure: (error): Message =>
-				Message.FailedWatchPlace({ reason: error._tag }),
-			onDefect: (): Message =>
-				Message.FailedWatchPlace({ reason: "The connection failed" }),
-		}),
+		},
+		placeWait: entry(
+			{ work: Schema.Option(Schema.String) },
+			{
+				modelToDependencies: (model) => ({ work: placeAwaited(model) }),
+				dependenciesToStream: ({ work }) =>
+					Option.match(work, {
+						onNone: () => Stream.empty,
+						onSome: waitForPlace,
+					}),
+			}
+		),
 	})
 );
 

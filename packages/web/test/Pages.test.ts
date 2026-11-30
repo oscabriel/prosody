@@ -86,6 +86,7 @@ describe("a book of pages", () => {
 		const { model } = update(
 			inEvans(),
 			Message.ReceivedPlace({
+				work: "w-evans",
 				state: Option.some({ place: atPage(40, 1000) }),
 				cursor: 1,
 			})

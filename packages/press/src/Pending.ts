@@ -24,21 +24,28 @@ export const isCopy = Schema.is(CopyRequest);
 
 const isShelve = Schema.is(ShelveRequest);
 
-const nameOf = (request: PressRequest) => {
+export const nameOf = (request: PressRequest) => {
 	if (isShelve(request)) {
 		return `${request.grab}.shelve.json`;
 	}
 
 	return isCopy(request)
 		? `${request.work}.${request.attempt}.copy.json`
-		: `${request.work}.json`;
+		: `${request.work}.${request.attempt}.json`;
 };
+
+const inOrder = new Intl.Collator("en", { numeric: true }).compare;
 
 const decodeRequest = Schema.decodeUnknownEffect(
 	Schema.fromJsonString(PressRequest)
 );
 
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(PressRequest));
+
+export const PendingFolder = Context.Reference<string>(
+	"@prosody/press/PendingFolder",
+	{ defaultValue: () => `${COPIES}/.pending` }
+);
 
 export class Pending extends Context.Service<
 	Pending,
@@ -57,7 +64,7 @@ export class Pending extends Context.Service<
 	make: Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
-		const folder = path.join(COPIES, ".pending");
+		const folder = yield* PendingFolder;
 		const waiting = yield* Queue.unbounded<AlignRequest | CopyRequest>();
 		const shelving = yield* Queue.unbounded<ShelveRequest>();
 		const asked = yield* Ref.make(HashSet.empty<string>());
@@ -65,18 +72,16 @@ export class Pending extends Context.Service<
 		const enqueue = Effect.fn("Pending.enqueue")(function* (
 			request: PressRequest
 		) {
-			const isNew = yield* Ref.modify(asked, (seen) => {
-				const key = nameOf(request);
+			const key = nameOf(request);
 
-				return HashSet.has(seen, key)
-					? [false, seen]
-					: [true, HashSet.add(seen, key)];
-			});
+			const isNew = yield* Ref.modify(asked, (seen) =>
+				HashSet.has(seen, key) ? [false, seen] : [true, HashSet.add(seen, key)]
+			);
 
 			if (isNew) {
 				yield* fs.makeDirectory(folder, { recursive: true });
 				yield* fs.writeFileString(
-					path.join(folder, nameOf(request)),
+					path.join(folder, key),
 					yield* encodeRequest(request)
 				);
 				yield* isShelve(request)
@@ -85,22 +90,34 @@ export class Pending extends Context.Service<
 			}
 		});
 
+		const resumeFile = Effect.fn("Pending.resumeFile")(function* (
+			name: string
+		) {
+			const request = yield* decodeRequest(
+				yield* fs.readFileString(path.join(folder, name))
+			);
+
+			yield* enqueue(request);
+
+			if (name !== nameOf(request)) {
+				yield* fs.remove(path.join(folder, name), { force: true });
+			}
+		});
+
 		const resume = Effect.gen(function* () {
 			yield* fs.makeDirectory(folder, { recursive: true });
 
-			for (const name of (yield* fs.readDirectory(folder)).toSorted()) {
-				yield* fs
-					.readFileString(path.join(folder, name))
-					.pipe(
-						Effect.flatMap(decodeRequest),
-						Effect.flatMap(enqueue),
-						Effect.catchCause(Effect.logWarning)
-					);
+			for (const name of (yield* fs.readDirectory(folder)).toSorted(inOrder)) {
+				yield* resumeFile(name).pipe(Effect.catchCause(Effect.logWarning));
 			}
 		}).pipe(Effect.withSpan("Pending.resume"));
 
-		const done = (request: PressRequest) =>
-			fs.remove(path.join(folder, nameOf(request)), { force: true });
+		const done = Effect.fn("Pending.done")(function* (request: PressRequest) {
+			const key = nameOf(request);
+
+			yield* fs.remove(path.join(folder, key), { force: true });
+			yield* Ref.update(asked, HashSet.remove(key));
+		});
 
 		return { waiting, shelving, enqueue, resume, done };
 	}),

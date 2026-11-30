@@ -1,5 +1,5 @@
 import { Contents, Timeline } from "@prosody/domain/Reading/Copy";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { Command } from "foldkit";
 
@@ -109,29 +109,53 @@ export const filesOf = (html: string): ReadonlyArray<string> => {
 	);
 };
 
+const sectionOf = (work: string, path: string) =>
+	Effect.gen(function* () {
+		const client = yield* HttpClient.HttpClient;
+		const url = copyUrl(work, `text/${path}`);
+
+		const xhtml = yield* client.get(url).pipe(
+			Effect.flatMap(HttpClientResponse.filterStatusOk),
+			Effect.flatMap((response) => response.text)
+		);
+
+		return bodyOf(xhtml, new URL(url, location.origin).href);
+	});
+
 export const FetchSection = Command.define("FetchSection", {
 	args: { work: Schema.String, path: Schema.String },
 	messages: [Message.FetchedSection, Message.FailedFetchSection],
 	execute: ({ work, path }) =>
-		Effect.gen(function* () {
-			const client = yield* HttpClient.HttpClient;
-			const url = copyUrl(work, `text/${path}`);
-
-			const xhtml = yield* client.get(url).pipe(
-				Effect.flatMap(HttpClientResponse.filterStatusOk),
-				Effect.flatMap((response) => response.text)
-			);
-
-			return Message.FetchedSection({
-				work,
-				path,
-				html: bodyOf(xhtml, new URL(url, location.origin).href),
-			});
-		}).pipe(
+		sectionOf(work, path).pipe(
+			Effect.map((html) => Message.FetchedSection({ work, path, html })),
 			Effect.catchCause((cause) =>
 				Effect.succeed(
 					Message.FailedFetchSection({ work, path, reason: String(cause) })
 				)
+			)
+		),
+});
+
+const AT_ONCE = 4;
+
+export const FetchBook = Command.define("FetchBook", {
+	args: { work: Schema.String, paths: Schema.Array(Schema.String) },
+	messages: [Message.FetchedSections],
+	execute: ({ work, paths }) =>
+		Effect.forEach(
+			paths,
+			(path) =>
+				sectionOf(work, path).pipe(
+					Effect.map((html) => Option.some([path, html] as const)),
+					Effect.catchCause(() => Effect.succeedNone)
+				),
+			{ concurrency: AT_ONCE }
+		).pipe(
+			Effect.map((found) =>
+				Message.FetchedSections({
+					work,
+					sections: Object.fromEntries(found.flatMap(Option.toArray)),
+				})
 			)
 		),
 });

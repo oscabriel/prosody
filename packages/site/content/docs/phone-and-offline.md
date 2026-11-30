@@ -15,7 +15,7 @@ There is no app store listing. Open your Prosody address in the browser, sign in
 
 ## Lock-screen playback
 
-While audio is playing, Prosody publishes the book's title, author, current chapter and cover to the system media controls, along with play, pause, skip back 15 seconds, skip forward 30 seconds and scrub controls.
+While audio is playing, Prosody publishes the book's title, author, current chapter, playback state, position and cover to the system media controls, along with play, pause, skip back 15 seconds, skip forward 30 seconds, previous and next chapter, and scrub controls. When installed to a phone home screen, reopening Prosody returns to the book you were last reading. While a synced book plays on screen, Prosody requests a screen wake lock so the display stays lit while you read along.
 
 ## Reading without a network
 

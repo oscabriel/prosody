@@ -3,8 +3,9 @@ import type { Timeline } from "@prosody/domain/Reading/Copy";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
 import { Option } from "effect";
 
-import { clockOf, chapterBeside, hearingOf, leftOf } from "../src/Listening.ts";
+import { clockOf, hearingOf, leftOf } from "../src/Listening.ts";
 import { Book } from "../src/Model.ts";
+import { chapterBeside } from "../src/Rooms.ts";
 import { rateLabel, rateOf } from "../src/RoomUpdate.ts";
 import { roomOf } from "../src/Steps.ts";
 

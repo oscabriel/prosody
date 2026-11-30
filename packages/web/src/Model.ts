@@ -231,6 +231,7 @@ export const RoomPanel = Schema.Literals([
 	"speed",
 	"sleep",
 	"jump",
+	"search",
 ]);
 
 export type RoomPanel = typeof RoomPanel.Type;
@@ -252,6 +253,7 @@ export const RoomKey = Schema.Literals([
 	"Equal",
 	"Zero",
 	"G",
+	"Slash",
 ]);
 
 export type RoomKey = typeof RoomKey.Type;
@@ -349,6 +351,29 @@ export const Section = defineTaggedUnion({
 
 export type Section = typeof Section.Type;
 
+export const AudioStatus = Schema.Literals([
+	"idle",
+	"loading",
+	"playing",
+	"error",
+]);
+
+export type AudioStatus = typeof AudioStatus.Type;
+
+export const PageLanding = Schema.Literals(["start", "end"]);
+
+export type PageLanding = typeof PageLanding.Type;
+
+export const SearchHit = Schema.Struct({
+	section: Schema.Int,
+	sentence: Sentence,
+	before: Schema.String,
+	match: Schema.String,
+	after: Schema.String,
+});
+
+export type SearchHit = typeof SearchHit.Type;
+
 export const Room = Schema.Struct({
 	work: Schema.String,
 	book: Book,
@@ -393,6 +418,32 @@ export const Room = Schema.Struct({
 	),
 	sleepLeft: Schema.Option(Schema.Int).pipe(
 		Schema.withConstructorDefault(Effect.succeedNone)
+	),
+	pausedAt: Schema.Option(Schema.Finite).pipe(
+		Schema.withConstructorDefault(Effect.succeedNone)
+	),
+	audioStatus: AudioStatus.pipe(
+		Schema.withConstructorDefault(Effect.succeed("idle"))
+	),
+	audioEnded: Schema.Boolean.pipe(
+		Schema.withConstructorDefault(Effect.succeed(false))
+	),
+	pageIndex: Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
+	pageCount: Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
+	landAt: PageLanding.pipe(
+		Schema.withConstructorDefault(Effect.succeed<PageLanding>("start"))
+	),
+	found: Schema.Option(Sentence).pipe(
+		Schema.withConstructorDefault(Effect.succeedNone)
+	),
+	searchQuery: Schema.String.pipe(
+		Schema.withConstructorDefault(Effect.succeed(""))
+	),
+	searchHits: Schema.Array(SearchHit).pipe(
+		Schema.withConstructorDefault(Effect.succeed([]))
+	),
+	isSearching: Schema.Boolean.pipe(
+		Schema.withConstructorDefault(Effect.succeed(false))
 	),
 });
 
@@ -470,6 +521,7 @@ export const Message = defineMessageUnion({
 	ReceivedShelf: { state: Schema.Option(ShelfState), cursor: Schema.Finite },
 	FailedWatchShelf: { reason: Schema.String },
 	ReceivedPlace: {
+		work: Schema.String,
 		state: Schema.Option(Schema.Struct({ place: Schema.NullOr(KeptPlace) })),
 		cursor: Schema.Finite,
 	},
@@ -493,6 +545,10 @@ export const Message = defineMessageUnion({
 		path: Schema.String,
 		reason: Schema.String,
 	},
+	FetchedSections: {
+		work: Schema.String,
+		sections: Schema.Record(Schema.String, Schema.String),
+	},
 	ClickedChapter: { index: Schema.Int },
 	TurnedPage: { index: Schema.Int },
 	ShowedPage: { index: Schema.Int, at: Schema.Int },
@@ -506,9 +562,17 @@ export const Message = defineMessageUnion({
 	ClickedFinish: {},
 	ClickedSetAside: {},
 	Stamped: { work: Schema.String, move: Move, at: Schema.Int },
-	Played: {},
+	Played: { at: Schema.Int },
 	Paused: { time: Schema.Finite, at: Schema.Int },
 	Ticked: { time: Schema.Finite, at: Schema.Int },
+	AudioWaiting: {},
+	AudioReady: {},
+	AudioFailed: { reason: Schema.String },
+	AudioEnded: {},
+	DismissedEnd: {},
+	PressedMediaChapter: { by: Schema.Int },
+	PageHidden: { at: Schema.Int },
+	PageVisible: { at: Schema.Int },
 	CompletedPlayer: {},
 	CompletedShow: {},
 	ReceivedResult: { result: Prosody.Message },
@@ -568,6 +632,12 @@ export const Message = defineMessageUnion({
 	SleepTimerFired: {},
 	SleepTimerTicked: { now: Schema.Finite },
 	YieldedFollow: {},
+	ResumedFollow: {},
+	TurnedTextPage: { by: Schema.Int },
+	MeasuredPages: { count: Schema.Int, page: Schema.Int },
+	CountedPages: { count: Schema.Int },
+	ChangedSearch: { query: Schema.String },
+	ClickedSearchResult: { sentence: Sentence },
 	ClickedBackToPlaying: {},
 	ClickedReturnChapter: {},
 	JumpedToPage: { page: Schema.Int },
@@ -661,6 +731,12 @@ export type RoomMessage =
 	| typeof Message.SetSleepTimer.Type
 	| typeof Message.SleepTimerFired.Type
 	| typeof Message.YieldedFollow.Type
+	| typeof Message.ResumedFollow.Type
+	| typeof Message.TurnedTextPage.Type
+	| typeof Message.MeasuredPages.Type
+	| typeof Message.CountedPages.Type
+	| typeof Message.ChangedSearch.Type
+	| typeof Message.ClickedSearchResult.Type
 	| typeof Message.ClickedBackToPlaying.Type
 	| typeof Message.ClickedReturnChapter.Type
 	| typeof Message.JumpedToPage.Type
@@ -668,6 +744,7 @@ export type RoomMessage =
 	| typeof Message.SleepTimerTicked.Type
 	| typeof Message.PressedRoomKey.Type
 	| typeof Message.DismissedElsewhere.Type
+	| typeof Message.DismissedEnd.Type
 	| typeof Message.ClickedOpenAgain.Type;
 
 export type AuthMessage =

@@ -9,6 +9,7 @@ import { Runtime } from "foldkit";
 import {
 	applyAppearance,
 	savedAppearance,
+	savedLastRoom,
 	savedRate,
 	savedShelfLayout,
 } from "./Appearance.ts";
@@ -17,6 +18,7 @@ import { savedCopies } from "./DeviceCopies.ts";
 import { init, subscriptions, update, view } from "./Main.ts";
 import { Flags, Message, Model } from "./Model.ts";
 import { savedPlaces } from "./Places.ts";
+import { roomRouter } from "./Route.ts";
 
 const Connection = ReaderApi.layerClient.pipe(
 	Layer.provide(Domain.protocolWebSocket(`${location.origin}/api`)),
@@ -27,6 +29,24 @@ const Connection = ReaderApi.layerClient.pipe(
 if (import.meta.env.PROD) {
 	void navigator.serviceWorker.register("/worker.js");
 }
+
+const isStandalone = (): boolean =>
+	window.matchMedia("(display-mode: standalone)").matches;
+
+const resumeLastRoom = savedLastRoom.pipe(
+	Effect.map(Option.filter(() => location.pathname === "/" && isStandalone())),
+	Effect.flatMap(
+		Option.match({
+			onNone: () => Effect.void,
+			onSome: (work) =>
+				Effect.sync(() => {
+					history.replaceState(history.state, "", roomRouter({ work }));
+				}),
+		})
+	)
+);
+
+Effect.runSync(resumeLastRoom);
 
 const flags = Effect.gen(function* () {
 	const random = yield* SecureRandom.SecureRandom;

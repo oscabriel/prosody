@@ -4,6 +4,7 @@ import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
 
 import { copyUrl, kindOf } from "./Copy.ts";
 import {
+	arrowDownIcon,
 	chevUpIcon,
 	contentsIcon,
 	downloadIcon,
@@ -23,7 +24,7 @@ import { percentOf, sizeIn } from "./OnDevice.ts";
 import { Listen, PLAYER, Scrub, SKIP_AHEAD, SKIP_BACK } from "./Player.ts";
 import { isOpen, openerId, panelId, sheetOpenerId } from "./RoomPanels.ts";
 import { closeButtonView, fillOf, Flick } from "./RoomParts.ts";
-import { bookEnd } from "./Rooms.ts";
+import { bookEnd, chapterBeside, chapterStartOf } from "./Rooms.ts";
 import { SLEEP_CHOICES, sleepLabel, sleepTag } from "./RoomSleep.ts";
 import { FASTEST, rateLabel, SLOWEST } from "./RoomUpdate.ts";
 import { chapterOf, entryOf, titleOf } from "./Steps.ts";
@@ -108,6 +109,7 @@ export const hearingOf = (
 export const audioView = (
 	room: Room,
 	contents: Contents,
+	timeline: Timeline,
 	h: HtmlBuilder<Message>
 ): ReadonlyArray<Html> =>
 	contents.audio === null
@@ -124,6 +126,12 @@ export const audioView = (
 							)
 						),
 						h.Preload("metadata"),
+						h.DataAttribute("resume-time", String(room.time)),
+						h.DataAttribute("rate", String(room.rate)),
+						h.DataAttribute(
+							"floor",
+							String(chapterStartOf(room, contents, timeline))
+						),
 						h.OnMount(Listen()),
 					],
 					[]
@@ -163,6 +171,12 @@ const scrubberView = (
 	);
 };
 
+const playClassOf = (room: Room, large: boolean): string => {
+	const size = large ? "play-btn play-btn-lg" : "play-btn";
+
+	return room.audioStatus === "loading" ? `${size} is-loading` : size;
+};
+
 const playButtonView = (
 	room: Room,
 	large: boolean,
@@ -171,7 +185,8 @@ const playButtonView = (
 	h.button(
 		[
 			h.Type("button"),
-			h.Class(large ? "play-btn play-btn-lg" : "play-btn"),
+			h.Class(playClassOf(room, large)),
+			h.AriaBusy(room.audioStatus === "loading"),
 			h.AriaLabel(room.isPlaying ? "Pause" : "Play"),
 			h.OnClick(
 				room.isPlaying ? Message.ClickedPause() : Message.ClickedPlay()
@@ -225,31 +240,6 @@ const chapterButtonView = (
 		],
 		[icon]
 	);
-
-export const chapterBeside = (
-	contents: Contents,
-	timeline: Timeline,
-	from: number,
-	by: number
-): number | undefined => {
-	if (kindOf(contents) === "audio") {
-		const to = from + by;
-
-		return to >= 0 && to < contents.chapters.length ? to : undefined;
-	}
-
-	const aligned = alignedOf(timeline);
-
-	for (let to = from + by; to >= 0 && to < contents.sections.length; to += by) {
-		if (
-			sectionBounds(aligned, contents.sections[to]?.path ?? "") !== undefined
-		) {
-			return to;
-		}
-	}
-
-	return undefined;
-};
 
 const transportView = (
 	room: Room,
@@ -473,10 +463,39 @@ export const listeningView = (
 	];
 };
 
+export const offersBackToAudio = (room: Room): boolean =>
+	room.isPlaying && !room.isFollowing;
+
+export const isDockTucked = (room: Room): boolean =>
+	!room.isPlaying && room.chromeHidden;
+
+const backToAudioView = (
+	room: Room,
+	h: HtmlBuilder<Message>
+): ReadonlyArray<Html> =>
+	offersBackToAudio(room)
+		? [
+				h.button(
+					[
+						h.Type("button"),
+						h.Class("dock-follow"),
+						h.AriaLabel("Back to audio"),
+						h.Title("Back to audio (F)"),
+						h.OnClick(Message.ClickedBackToPlaying()),
+					],
+					[
+						arrowDownIcon(h, 16),
+						h.span([h.Class("dock-follow-label")], ["Back to audio"]),
+					]
+				),
+			]
+		: [];
+
 export const dockView = (
 	room: Room,
 	contents: Contents,
 	timeline: Timeline,
+	percent: string,
 	h: HtmlBuilder<Message>
 ): Html => {
 	const hearing = hearingOf(room, contents, timeline);
@@ -489,12 +508,17 @@ export const dockView = (
 
 	const times =
 		hearing.length > 0
-			? `${clockOf(hearing.within)} · ${leftOf(hearing.leftInChapter)}`
+			? `${clockOf(hearing.within)} · ${leftOf(hearing.leftInChapter)}${percent}`
 			: "No aligned audio";
 
 	return h.keyed("div")(
 		"dock",
-		[h.Class("player-dock"), h.Role("region"), h.AriaLabel("Player")],
+		[
+			h.Class(isDockTucked(room) ? "player-dock is-hidden" : "player-dock"),
+			h.Role("region"),
+			h.AriaLabel("Player"),
+			h.OnFocusEnter(Message.SetChromeHidden({ hidden: false })),
+		],
 		[
 			h.div(
 				[h.Class("player-dock-card")],
@@ -533,6 +557,7 @@ export const dockView = (
 							h.div(
 								[h.Class("dock-actions")],
 								[
+									...backToAudioView(room, h),
 									h.button(
 										[
 											h.Type("button"),

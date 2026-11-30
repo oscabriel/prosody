@@ -200,7 +200,9 @@ export default class Press extends Docker.Service<Press>()(
 				Effect.matchEffect({
 					onSuccess: (aligned) =>
 						Effect.tap(
-							press.RecordAlignment(work, { attempt, ...aligned }),
+							persistently(
+								press.RecordAlignment(work, { attempt, ...aligned })
+							),
 							() =>
 								Effect.log("aligned", {
 									shelfmark: request.shelfmark,
@@ -209,7 +211,9 @@ export default class Press extends Docker.Service<Press>()(
 						),
 					onFailure: ({ reason }) =>
 						Effect.tap(
-							press.RecordAlignmentFailed(work, { attempt, reason }),
+							persistently(
+								press.RecordAlignmentFailed(work, { attempt, reason })
+							),
 							() =>
 								Effect.logWarning("not aligned", {
 									shelfmark: request.shelfmark,

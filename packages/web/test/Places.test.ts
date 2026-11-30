@@ -106,6 +106,7 @@ describe("your places on the device", () => {
 		const { model: next, commands } = update(
 			model,
 			Message.ReceivedPlace({
+				work: "w-carl",
 				state: Option.some({
 					place: { ...place("ps-7", 3000), device: "iphone" },
 				}),

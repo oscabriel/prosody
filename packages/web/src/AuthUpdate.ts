@@ -292,11 +292,6 @@ export const guard = (model: Model): Return =>
 			}),
 	});
 
-export const recheck = (model: Model): Return => ({
-	model: modifyFields(model, { socketStale: () => true }),
-	commands: [FetchMe()],
-});
-
 const isSomeoneElse = (model: Model, user: AuthUser): boolean =>
 	[readerIn(model), model.placesReader].some((known) =>
 		Option.exists(known, (reader) => reader !== user.id)
@@ -312,14 +307,31 @@ const settleSignedIn = (model: Model, wasSignedIn: boolean): Return =>
 		? refreshAccount(model)
 		: guard(model);
 
+const isListening = (model: Model): boolean =>
+	AppRoute.guards.Room(model.route) &&
+	Option.exists(model.room, (room) => room.isPlaying);
+
+export const recheck = (model: Model): Return =>
+	model.socketStale && isListening(model)
+		? { model }
+		: {
+				model: modifyFields(model, { socketStale: () => true }),
+				commands: [FetchMe()],
+			};
+
 const signedIn = (model: Model, me: Me, user: AuthUser): Return => {
-	if (model.socketStale || isSomeoneElse(model, user)) {
+	if (
+		isSomeoneElse(model, user) ||
+		(model.socketStale && !isListening(model))
+	) {
 		return reload(model, user);
 	}
 
 	const wasSignedIn = AuthState.guards.SignedIn(model.auth);
+	const isDeferred = model.socketStale;
 
 	const next = modifyFields(model, {
+		socketStale: () => isDeferred,
 		auth: () => AuthState.SignedIn({ user, session: me.session }),
 		savedReader: () => Option.some(user),
 	});
@@ -329,9 +341,11 @@ const signedIn = (model: Model, me: Me, user: AuthUser): Return => {
 		(reader) => reader === user.id
 	);
 
-	const placesCommands = isOwnPlaces
+	const ownCommands = isOwnPlaces
 		? sendWaiting(next)
 		: [LoadPlaces({ reader: user.id })];
+
+	const placesCommands = isDeferred ? [] : ownCommands;
 
 	const settled = andThen(
 		{

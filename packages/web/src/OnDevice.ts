@@ -36,3 +36,22 @@ export const rangeOf = (
 
 	return [Number(from), to === "" ? size - 1 : Math.min(Number(to), size - 1)];
 };
+
+export const piecesOf = (from: number, to: number): ReadonlyArray<number> => {
+	const first = Math.floor(from / PIECE);
+
+	return Array.from(
+		{ length: Math.floor(to / PIECE) - first + 1 },
+		(_, offset) => first + offset
+	);
+};
+
+export const sliceOf = (
+	index: number,
+	from: number,
+	to: number
+): readonly [number, number] => {
+	const start = index * PIECE;
+
+	return [Math.max(from - start, 0), Math.min(to - start + 1, PIECE)];
+};

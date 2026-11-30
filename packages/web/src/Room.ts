@@ -2,12 +2,24 @@ import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { Match, Option } from "effect";
 import type { Document, Html, HtmlBuilder } from "foldkit/html";
 
-import { MAX_TEXT_SIZE, MIN_TEXT_SIZE, stepTextSize } from "./Appearance.ts";
-import type { Leading, Measure } from "./Appearance.ts";
+import {
+	isPaged,
+	lookOf,
+	MAX_TEXT_SIZE,
+	MIN_TEXT_SIZE,
+	readerVarsOf,
+	stepTextSize,
+} from "./Appearance.ts";
+import type {
+	Leading,
+	Measure,
+	ReaderAlign,
+	ReaderFont,
+	ReadingMode,
+} from "./Appearance.ts";
 import { kindOf } from "./Copy.ts";
 import type { Kind } from "./Copy.ts";
 import {
-	arrowDownIcon,
 	backIcon,
 	closeIcon,
 	contentsIcon,
@@ -18,6 +30,7 @@ import {
 	audioView,
 	clockOf,
 	dockView,
+	isDockTucked,
 	listeningView,
 	playerSheetView,
 	sleepView,
@@ -26,6 +39,7 @@ import {
 import { Book, Message, Section } from "./Model.ts";
 import type { Model, Room, RoomPanel } from "./Model.ts";
 import { bookMenuView } from "./Moves.ts";
+import { standingOf } from "./Nightstand.ts";
 import {
 	headingAt,
 	jumpView,
@@ -34,6 +48,8 @@ import {
 	pagesBarView,
 	pagesView,
 } from "./Pages.ts";
+import { Paginate } from "./Paginate.ts";
+import { progressOf } from "./Progress.ts";
 import { isAdmin } from "./Readers.ts";
 import { isOpen, openerId, panelId } from "./RoomPanels.ts";
 import {
@@ -43,8 +59,9 @@ import {
 	themeRowView,
 } from "./RoomParts.ts";
 import { copyFailureOf, isAlone } from "./Rooms.ts";
+import { searchButtonView, searchView } from "./RoomSearch.ts";
 import { shelfRouter } from "./Route.ts";
-import { chapterOf, entryOf, titleOf } from "./Steps.ts";
+import { chapterOf, entryOf, spotOf, titleOf } from "./Steps.ts";
 import { Read } from "./Text.ts";
 import { alignedOf, sectionDuration, sectionOf, spanOf } from "./Timeline.ts";
 import {
@@ -242,7 +259,63 @@ const bannersView = (
 		],
 	});
 
-	return [...offline, ...elsewhere];
+	const finish = canFinish(model, room)
+		? [
+				h.button(
+					[
+						h.Type("button"),
+						h.Class("btn btn-primary btn-sm"),
+						h.OnClick(Message.ClickedFinish()),
+					],
+					["Mark as finished"]
+				),
+			]
+		: [];
+
+	const ended = room.audioEnded
+		? [
+				h.div(
+					[h.Class("banner ended-banner"), h.Role("status")],
+					[
+						h.div(
+							[h.Class("banner-lead")],
+							[h.span([], ["You have heard the end of this book."])]
+						),
+						h.div(
+							[h.Class("elsewhere-actions")],
+							[
+								...finish,
+								h.button(
+									[
+										h.Type("button"),
+										h.Class("icon-btn"),
+										h.AriaLabel("Dismiss"),
+										h.OnClick(Message.DismissedEnd()),
+									],
+									[closeIcon(h)]
+								),
+							]
+						),
+					]
+				),
+			]
+		: [];
+
+	const sticky = [...elsewhere, ...ended];
+
+	return sticky.length === 0
+		? offline
+		: [
+				...offline,
+				h.div(
+					[
+						h.Class(
+							room.chromeHidden ? "room-banners is-raised" : "room-banners"
+						),
+					],
+					sticky
+				),
+			];
 };
 
 const techView = (reason: string, h: HtmlBuilder<Message>): Html =>
@@ -269,7 +342,160 @@ const skeletonView = (label: string, h: HtmlBuilder<Message>): Html =>
 		]
 	);
 
+const sectionFailedView = (
+	model: Model,
+	room: Room,
+	reason: string,
+	h: HtmlBuilder<Message>
+): Html =>
+	h.div(
+		[h.Class("state-card")],
+		[
+			h.h2([h.Class("state-title")], ["This section could not be fetched"]),
+			h.p(
+				[h.Class("state-body")],
+				[
+					model.isOnline
+						? "Something went wrong while turning the page. You can try again."
+						: "You are offline, and this section is not on this device.",
+				]
+			),
+			techView(reason, h),
+			h.div(
+				[h.Class("state-actions")],
+				[
+					h.button(
+						[
+							h.Type("button"),
+							h.Class("btn btn-primary"),
+							h.OnClick(Message.ClickedChapter({ index: room.shown })),
+						],
+						["Try again"]
+					),
+					shelfLinkView("Back to shelf", h),
+				]
+			),
+		]
+	);
+
+const markOf = (marked: Option.Option<string>, path: string): string =>
+	Option.match(
+		Option.filter(marked, (sentence) => sectionOf(sentence) === path),
+		{ onNone: () => "", onSome: spanOf }
+	);
+
+const articleView = (
+	model: Model,
+	room: Room,
+	path: string,
+	html: string,
+	isAligned: boolean,
+	paged: boolean,
+	h: HtmlBuilder<Message>
+): Html => {
+	const classes = [
+		"text prose",
+		paged ? "is-paginated" : "",
+		room.isPlaying ? "is-playing" : "",
+		room.isPlaying && isAligned && model.appearance.focusDim
+			? "is-focus-dimming"
+			: "",
+	]
+		.filter((name) => name !== "")
+		.join(" ");
+
+	return h.keyed("article")(
+		path,
+		[
+			h.Class(classes),
+			h.AriaLabel("Book text"),
+			h.Dir("auto"),
+			h.DataAttribute("sentence", markOf(room.sentence, path)),
+			h.DataAttribute("found", markOf(room.found, path)),
+			h.DataAttribute("lookup", String(Option.isSome(room.returnChapter))),
+			h.InnerHTML(html),
+			h.OnMount(Read({ paged })),
+		],
+		[]
+	);
+};
+
+const isLastSection = (room: Room, contents: Contents): boolean =>
+	room.shown + 1 >= contents.sections.length;
+
+const canFinish = (model: Model, room: Room): boolean =>
+	model.isOnline &&
+	Option.exists(
+		standingOf(model, room.work),
+		({ stage }) => stage === "reading"
+	);
+
+const endView = (model: Model, room: Room, h: HtmlBuilder<Message>): Html => {
+	const finish = canFinish(model, room)
+		? [
+				h.button(
+					[
+						h.Type("button"),
+						h.Class("btn btn-primary"),
+						h.OnClick(Message.ClickedFinish()),
+					],
+					["Mark as finished"]
+				),
+			]
+		: [];
+
+	return h.keyed("section")(
+		"book-end",
+		[h.Class("book-end"), h.AriaLabel("End of the book")],
+		[
+			h.p([h.Class("book-end-kicker")], ["The end"]),
+			h.h2([h.Class("book-end-title"), h.Dir("auto")], [titleIn(model, room)]),
+			h.p(
+				[h.Class("book-end-body")],
+				[
+					finish.length > 0
+						? "You have reached the end. Mark it finished, or go back to your shelf."
+						: "You have reached the end of this book.",
+				]
+			),
+			h.div(
+				[h.Class("book-end-actions")],
+				[...finish, shelfLinkView("Back to shelf", h)]
+			),
+		]
+	);
+};
+
+const endsView = (
+	model: Model,
+	room: Room,
+	contents: Contents,
+	h: HtmlBuilder<Message>
+): ReadonlyArray<Html> =>
+	isLastSection(room, contents) ? [endView(model, room, h)] : [];
+
 const textView = (
+	model: Model,
+	room: Room,
+	contents: Contents,
+	h: HtmlBuilder<Message>
+): ReadonlyArray<Html> => {
+	const path = contents.sections[room.shown]?.path ?? "";
+	const section = room.sections[path] ?? Section.Fetching();
+	const isAligned = contents.audio !== null;
+
+	return Section.match(section, {
+		Fetching: () => [skeletonView("Turning the page", h)],
+		Failed: ({ reason }) => [sectionFailedView(model, room, reason, h)],
+		Fetched: ({ html }) => [
+			articleView(model, room, path, html, isAligned, false, h),
+			...turnsView(room, contents, h),
+			...endsView(model, room, contents, h),
+		],
+	});
+};
+
+const pagedView = (
 	model: Model,
 	room: Room,
 	contents: Contents,
@@ -279,69 +505,38 @@ const textView = (
 	const section = room.sections[path] ?? Section.Fetching();
 	const isAligned = contents.audio !== null;
 
-	const classes = [
-		"text prose",
-		room.isPlaying ? "is-playing" : "",
-		room.isPlaying && isAligned && model.appearance.focusDim
-			? "is-focus-dimming"
-			: "",
-	]
-		.filter((name) => name !== "")
-		.join(" ");
-
-	return Section.match(section, {
-		Fetching: () => skeletonView("Turning the page", h),
-		Failed: ({ reason }) =>
-			h.div(
-				[h.Class("state-card")],
+	const inside = Section.match(section, {
+		Fetching: () => [skeletonView("Turning the page", h)],
+		Failed: ({ reason }) => [sectionFailedView(model, room, reason, h)],
+		Fetched: ({ html }) => [
+			h.keyed("div")(
+				`pages-${path}`,
+				[h.Class("reader-pages")],
 				[
-					h.h2([h.Class("state-title")], ["This section could not be fetched"]),
-					h.p(
-						[h.Class("state-body")],
-						[
-							model.isOnline
-								? "Something went wrong while turning the page. You can try again."
-								: "You are offline, and this section is not on this device.",
-						]
-					),
-					techView(reason, h),
-					h.div(
-						[h.Class("state-actions")],
-						[
-							h.button(
-								[
-									h.Type("button"),
-									h.Class("btn btn-primary"),
-									h.OnClick(Message.ClickedChapter({ index: room.shown })),
-								],
-								["Try again"]
-							),
-							shelfLinkView("Back to shelf", h),
-						]
-					),
+					articleView(model, room, path, html, isAligned, true, h),
+					...endsView(model, room, contents, h),
 				]
 			),
-		Fetched: ({ html }) =>
-			h.keyed("article")(
-				path,
-				[
-					h.Class(classes),
-					h.AriaLabel("Book text"),
-					h.Dir("auto"),
-					h.DataAttribute(
-						"sentence",
-						Option.match(
-							Option.filter(room.sentence, (s) => sectionOf(s) === path),
-							{ onNone: () => "", onSome: spanOf }
-						)
-					),
-					h.DataAttribute("lookup", String(Option.isSome(room.returnChapter))),
-					h.InnerHTML(html),
-					h.OnMount(Read()),
-				],
-				[]
-			),
+		],
 	});
+
+	return h.keyed("div")(
+		"viewport",
+		[
+			h.Class("reader-pager-viewport"),
+			h.DataAttribute("page", String(room.pageIndex)),
+			h.DataAttribute("count", String(room.pageCount)),
+			h.DataAttribute("land", room.landAt),
+			h.DataAttribute("look", lookOf(model.appearance)),
+			h.DataAttribute("playing", String(room.isPlaying)),
+			h.DataAttribute("following", String(room.isFollowing)),
+			h.Style({
+				...readerVarsOf(model.appearance),
+				"--page": String(room.pageIndex),
+			}),
+		],
+		inside
+	);
 };
 
 const turnsView = (
@@ -408,6 +603,9 @@ const pillView = (
 		[icon, h.span([h.Dir("auto")], [label])]
 	);
 
+export const returnPillOf = (room: Room): Option.Option<number> =>
+	Option.filter(room.returnChapter, () => !room.isPlaying);
+
 const pillsView = (
 	room: Room,
 	contents: Contents,
@@ -415,22 +613,7 @@ const pillsView = (
 ): ReadonlyArray<Html> => {
 	const hasPlayer = contents.audio !== null;
 
-	if (room.isPlaying) {
-		return room.isFollowing
-			? []
-			: [
-					pillView(
-						"pill-playing",
-						Message.ClickedBackToPlaying(),
-						arrowDownIcon(h),
-						"Back to playing",
-						hasPlayer,
-						h
-					),
-				];
-	}
-
-	return Option.match(room.returnChapter, {
+	return Option.match(returnPillOf(room), {
 		onNone: () => [],
 		onSome: (index) => [
 			pillView(
@@ -572,6 +755,42 @@ const MEASURES: ReadonlyArray<readonly [Measure, string]> = [
 	["74ch", "Wide"],
 ];
 
+const LAYOUTS: ReadonlyArray<readonly [ReadingMode, string]> = [
+	["pages", "Pages"],
+	["scroll", "Scroll"],
+];
+
+const FONTS: ReadonlyArray<readonly [ReaderFont, string]> = [
+	["serif", "Serif"],
+	["sans", "Sans"],
+];
+
+const ALIGNS: ReadonlyArray<readonly [ReaderAlign, string]> = [
+	["left", "Left"],
+	["justify", "Justify"],
+];
+
+const choiceRowView = <A extends string>(
+	name: string,
+	label: string,
+	choices: ReadonlyArray<readonly [A, string]>,
+	chosen: A,
+	choose: (choice: A) => Message,
+	h: HtmlBuilder<Message>
+): Html =>
+	h.div(
+		[h.Class("setting-row")],
+		[
+			h.span([h.Class("setting-name")], [name]),
+			h.div(
+				[h.Class("segmented"), h.Role("group"), h.AriaLabel(label)],
+				choices.map(([choice, text]) =>
+					segmentView(text, chosen === choice, choose(choice), h)
+				)
+			),
+		]
+	);
+
 const appearanceView = (
 	model: Model,
 	hasFocus: boolean,
@@ -625,7 +844,31 @@ const appearanceView = (
 					),
 				]
 			),
+			choiceRowView(
+				"Layout",
+				"Reading layout",
+				LAYOUTS,
+				appearance.readingMode,
+				(readingMode) => changed({ ...appearance, readingMode }),
+				h
+			),
 			themeRowView(appearance, h),
+			choiceRowView(
+				"Font",
+				"Typeface",
+				FONTS,
+				appearance.font,
+				(font) => changed({ ...appearance, font }),
+				h
+			),
+			choiceRowView(
+				"Align",
+				"Text alignment",
+				ALIGNS,
+				appearance.align,
+				(align) => changed({ ...appearance, align }),
+				h
+			),
 			h.div(
 				[h.Class("setting-row")],
 				[
@@ -743,11 +986,12 @@ const panelView = (
 			sleepView(room, kind === "audio" || room.returnToPlayerSheet, h)
 		),
 		Match.when("jump", () => jumpView(room, contents, h)),
+		Match.when("search", () => searchView(room, contents, model.isOnline, h)),
 		Match.exhaustive
 	);
 };
 
-const SHEETS = new Set<RoomPanel>(["toc", "player"]);
+const SHEETS = new Set<RoomPanel>(["toc", "player", "search"]);
 
 const backdropView = (panel: RoomPanel, h: HtmlBuilder<Message>): Html =>
 	h.keyed("div")(
@@ -771,7 +1015,26 @@ const mainView = (
 		[h.h1([h.Class("sr-only")], [title]), ...children]
 	);
 
-const subOf = (room: Room, contents: Contents, kind: Kind): string => {
+const percentIn = (room: Room): string =>
+	Option.match(
+		Option.flatMap(spotOf(room), (spot) =>
+			Option.fromNullishOr(progressOf(room, spot))
+		),
+		{
+			onNone: () => "",
+			onSome: (part) => ` · ${Math.round(part * 100)}%`,
+		}
+	);
+
+const textPageOf = (room: Room): string =>
+	pageLabel(room.pageIndex, room.pageCount);
+
+const subOf = (
+	model: Model,
+	room: Room,
+	contents: Contents,
+	kind: Kind
+): string => {
 	if (kind === "audio") {
 		return "Audio alone";
 	}
@@ -784,7 +1047,9 @@ const subOf = (room: Room, contents: Contents, kind: Kind): string => {
 			: heading.title;
 	}
 
-	return titleOf(contents, room.shown);
+	return kind === "synced" && isPaged(model.appearance)
+		? `${textPageOf(room)} · ${titleOf(contents, room.shown)}`
+		: titleOf(contents, room.shown);
 };
 
 const openView = (
@@ -806,7 +1071,7 @@ const openView = (
 		],
 	});
 
-	const audio = audioView(room, contents, h);
+	const audio = audioView(room, contents, timeline, h);
 
 	if (kind === "audio") {
 		return [
@@ -814,7 +1079,7 @@ const openView = (
 			barView(
 				model,
 				room,
-				subOf(room, contents, kind),
+				subOf(model, room, contents, kind),
 				[],
 				[themeButtonView(model, h)],
 				h
@@ -835,7 +1100,7 @@ const openView = (
 			barView(
 				model,
 				room,
-				subOf(room, contents, kind),
+				subOf(model, room, contents, kind),
 				contents.headings.length > 0 ? [tocButtonView(room, h)] : [],
 				[displayButtonView(room, "Page", "Page display options", h)],
 				h
@@ -851,39 +1116,71 @@ const openView = (
 		];
 	}
 
-	const reading = mainView(
-		kind === "synced" ? "reader-canvas" : "reader-canvas no-player",
-		title,
-		[
-			...banners,
-			textView(model, room, contents, h),
-			...turnsView(room, contents, h),
-		],
-		h
-	);
+	const paged = isPaged(model.appearance);
+	const isSynced = kind === "synced";
 
-	const below =
-		kind === "synced"
-			? [dockView(room, contents, timeline, h)]
-			: [
-					h.keyed("div")(
-						"footer",
-						[h.Class("text-footer-bar")],
-						[
-							h.button(
-								[
-									h.Type("button"),
-									h.Class("text-footer-btn tabular"),
-									h.AriaLabel(
-										`Section ${room.shown + 1} of ${contents.sections.length}. Show or hide reading controls`
-									),
-									h.OnClick(Message.ToggledChrome()),
-								],
-								[`Section ${room.shown + 1} of ${contents.sections.length}`]
-							),
-						]
+	const reading = paged
+		? h.keyed("main")(
+				"main-paged",
+				[
+					h.Class(
+						isSynced
+							? "reader-canvas is-paginated"
+							: "reader-canvas is-paginated no-player"
 					),
-				];
+					h.Id(MAIN),
+					h.OnMount(Paginate({ isSynced })),
+				],
+				[
+					h.h1([h.Class("sr-only")], [title]),
+					...banners,
+					pagedView(model, room, contents, h),
+				]
+			)
+		: mainView(
+				isSynced ? "reader-canvas" : "reader-canvas no-player",
+				title,
+				[...banners, ...textView(model, room, contents, h)],
+				h
+			);
+
+	const pageLine =
+		paged && isSynced
+			? [
+					h.keyed("div")(
+						"page-line",
+						[
+							h.Class(isDockTucked(room) ? "page-line" : "page-line is-hidden"),
+							h.AriaHidden(true),
+						],
+						[`${textPageOf(room)}${percentIn(room)}`]
+					),
+				]
+			: [];
+
+	const footerLabel = paged
+		? `${textPageOf(room)}${percentIn(room)}`
+		: `Section ${room.shown + 1} of ${contents.sections.length}`;
+
+	const below = isSynced
+		? [...pageLine, dockView(room, contents, timeline, percentIn(room), h)]
+		: [
+				h.keyed("div")(
+					"footer",
+					[h.Class("text-footer-bar")],
+					[
+						h.button(
+							[
+								h.Type("button"),
+								h.Class("text-footer-btn tabular"),
+								h.AriaLabel(`${footerLabel}. Show or hide reading controls`),
+								h.OnClick(Message.ToggledChrome()),
+							],
+							[footerLabel]
+						),
+					]
+				),
+			];
 
 	return [
 		...audio,
@@ -891,9 +1188,12 @@ const openView = (
 		barView(
 			model,
 			room,
-			subOf(room, contents, kind),
+			subOf(model, room, contents, kind),
 			[tocButtonView(room, h)],
-			[displayButtonView(room, "Aa", "Reading appearance", h)],
+			[
+				searchButtonView(room, h),
+				displayButtonView(room, "Aa", "Reading appearance", h),
+			],
 			h
 		),
 		reading,

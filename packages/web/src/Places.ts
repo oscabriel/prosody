@@ -3,7 +3,7 @@ import { WorkId } from "@prosody/domain/Library/Work.id";
 import { ReaderId } from "@prosody/domain/Reader.id";
 import { readingOf } from "@prosody/domain/Reading/Reading.id";
 import type { PlaceAt } from "@prosody/domain/Reading/Sentence";
-import { Duration, Effect, Option, Schema } from "effect";
+import { Duration, Effect, Option, Schema, Stream } from "effect";
 import { Command } from "foldkit";
 import { modifyFields } from "foldkit/struct";
 
@@ -167,6 +167,7 @@ export const keepIn = (
 
 export const isDue = (room: Room, at: number): boolean =>
 	room.isPlaying &&
+	room.knowsPlace &&
 	Option.match(room.kept, {
 		onNone: () => true,
 		onSome: (kept) => at - kept.at >= KEEP_EVERY,
@@ -191,12 +192,10 @@ export const answered = (model: Model, commandId: string): Return => {
 	return { model: next, commands };
 };
 
-export const WaitForPlace = Command.define("WaitForPlace", {
-	args: { work: Schema.String },
-	messages: [Message.WaitedForPlace],
-	execute: ({ work }) =>
-		Effect.sleep(PLACE_WAIT).pipe(Effect.as(Message.WaitedForPlace({ work }))),
-});
+export const waitForPlace = (work: string): Stream.Stream<Message> =>
+	Stream.fromEffect(
+		Effect.sleep(PLACE_WAIT).pipe(Effect.as(Message.WaitedForPlace({ work })))
+	);
 
 export const placeOn = (model: Model, work: string): Option.Option<PlaceAt> =>
 	Option.map(Option.fromUndefinedOr(model.places[work]), placeAtOf);

@@ -250,6 +250,7 @@ export const themeButtonView = (
 		),
 		Match.when("dark", () => "Theme: Ink"),
 		Match.when("light", () => "Theme: Paper"),
+		Match.when("sepia", () => "Theme: Sepia"),
 		Match.exhaustive
 	);
 
@@ -503,11 +504,13 @@ const beneathIn = (room: Room): Beneath =>
 				return room.chromeHidden ? "nothing" : "pages";
 			}
 
-			const hasPill = room.isPlaying
-				? !room.isFollowing
-				: Option.isSome(room.returnChapter);
+			const hasPill = !room.isPlaying && Option.isSome(room.returnChapter);
 
 			if (kind === "synced") {
+				if (!room.isPlaying && room.chromeHidden) {
+					return "nothing";
+				}
+
 				return hasPill ? "dock-pill" : "dock";
 			}
 

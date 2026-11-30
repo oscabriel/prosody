@@ -1,6 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { rangeOf, sizeIn, workOfCache } from "../src/OnDevice.ts";
+import {
+	PIECE,
+	piecesOf,
+	rangeOf,
+	sizeIn,
+	sliceOf,
+	workOfCache,
+} from "../src/OnDevice.ts";
 
 describe("a copy on the device", () => {
 	it("answers each range a media element asks for", () => {
@@ -9,6 +16,47 @@ describe("a copy on the device", () => {
 		expect(rangeOf("bytes=90-200", 100)).toStrictEqual([90, 99]);
 		expect(rangeOf("bytes=-10", 100)).toStrictEqual([90, 99]);
 		expect(rangeOf(null, 100)).toStrictEqual([0, 99]);
+	});
+
+	it("honours an explicit range in full, a piece at a time", () => {
+		const book = 400 * 1024 * 1024;
+
+		expect(rangeOf("bytes=0-", book)).toStrictEqual([0, book - 1]);
+		expect(rangeOf(`bytes=10-${3 * PIECE}`, book)).toStrictEqual([
+			10,
+			3 * PIECE,
+		]);
+		expect(piecesOf(10, 3 * PIECE)).toStrictEqual([0, 1, 2, 3]);
+		expect(piecesOf(10, 19)).toStrictEqual([0]);
+		expect(piecesOf(0, book - 1)).toHaveLength(50);
+	});
+
+	it("cuts each piece to the bytes the range asks of it", () => {
+		const from = 10;
+		const to = 2 * PIECE + 4;
+
+		expect(sliceOf(0, from, to)).toStrictEqual([10, PIECE]);
+		expect(sliceOf(1, from, to)).toStrictEqual([0, PIECE]);
+		expect(sliceOf(2, from, to)).toStrictEqual([0, 5]);
+		expect(sliceOf(0, 10, 19)).toStrictEqual([10, 20]);
+
+		const served = piecesOf(from, to)
+			.map((index) => sliceOf(index, from, to))
+			.reduce((total, [start, end]) => total + end - start, 0);
+
+		expect(served).toBe(to - from + 1);
+	});
+
+	it("serves the end of the audio as it is asked", () => {
+		const book = 400 * 1024 * 1024;
+
+		expect(rangeOf("bytes=-10", book)).toStrictEqual([book - 10, book - 1]);
+		expect(rangeOf(`bytes=${book - 5}-`, book)).toStrictEqual([
+			book - 5,
+			book - 1,
+		]);
+		expect(piecesOf(book - 10, book - 1)).toStrictEqual([49]);
+		expect(sliceOf(49, book - 10, book - 1)).toStrictEqual([PIECE - 10, PIECE]);
 	});
 
 	it("is found by its cache, and said in megabytes or gigabytes", () => {

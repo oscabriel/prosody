@@ -4,30 +4,30 @@ import { modifyFields } from "foldkit/struct";
 import {
 	clampTextSize,
 	DEFAULT_APPEARANCE,
+	isPaged,
 	stepTextSize,
 } from "./Appearance.ts";
 import { kindOf } from "./Copy.ts";
 import type { Kind } from "./Copy.ts";
 import { Book } from "./Model.ts";
 import type { Model, Room, RoomKey, RoomMessage } from "./Model.ts";
-import {
-	Pause,
-	Play,
-	SaveRate,
-	SetRate,
-	SKIP_AHEAD,
-	SKIP_BACK,
-} from "./Player.ts";
+import { Pause, SaveRate, SetRate, SKIP_AHEAD, SKIP_BACK } from "./Player.ts";
 import { closed, opened } from "./RoomPanels.ts";
 import {
 	backToPlaying,
+	countedPages,
+	measuredPages,
 	openAgain,
+	playFrom,
+	resumedFollow,
 	returnToChapter,
 	scrubbed,
 	skip,
 	stepChapter,
 	turnPage,
+	turnTextPage,
 } from "./Rooms.ts";
+import { changeSearch, openSearch, searchResult } from "./RoomSearch.ts";
 import {
 	awake,
 	fallAsleep,
@@ -153,27 +153,37 @@ const leafOrSkip = (
 		return turnPage(model, room.shown + by);
 	}
 
-	return hasAudio(kind)
-		? skip(model, by > 0 ? SKIP_AHEAD : -SKIP_BACK)
+	if (hasAudio(kind)) {
+		return skip(model, by > 0 ? SKIP_AHEAD : -SKIP_BACK);
+	}
+
+	return isPaged(model.appearance) ? turnTextPage(model, by) : { model };
+};
+
+const leaf = (model: Model, room: Room, kind: Kind, by: number): Return => {
+	if (kind === "pages") {
+		return turnPage(model, room.shown + by);
+	}
+
+	return hasText(kind) && isPaged(model.appearance)
+		? turnTextPage(model, by)
 		: { model };
 };
 
 const keyIn = (model: Model, room: Room, kind: Kind, key: RoomKey): Return =>
 	Match.value(key).pipe(
 		Match.when("Escape", () => ({ model })),
-		Match.when("Space", () =>
-			hasAudio(kind)
-				? { model, commands: [room.isPlaying ? Pause() : Play()] }
-				: { model }
-		),
+		Match.when("Space", () => {
+			if (!hasAudio(kind)) {
+				return { model };
+			}
+
+			return room.isPlaying ? { model, commands: [Pause()] } : playFrom(model);
+		}),
 		Match.when("ArrowLeft", () => leafOrSkip(model, room, kind, -1)),
 		Match.when("ArrowRight", () => leafOrSkip(model, room, kind, 1)),
-		Match.when("PageUp", () =>
-			kind === "pages" ? turnPage(model, room.shown - 1) : { model }
-		),
-		Match.when("PageDown", () =>
-			kind === "pages" ? turnPage(model, room.shown + 1) : { model }
-		),
+		Match.when("PageUp", () => leaf(model, room, kind, -1)),
+		Match.when("PageDown", () => leaf(model, room, kind, 1)),
 		Match.when("T", () =>
 			hasContents(room)
 				? inRoom(model, (open) => opened(open, "toc", false))
@@ -206,6 +216,11 @@ const keyIn = (model: Model, room: Room, kind: Kind, key: RoomKey): Return =>
 		Match.when("G", () =>
 			kind === "pages"
 				? inRoom(model, (open) => opened(open, "jump", false))
+				: { model }
+		),
+		Match.when("Slash", () =>
+			hasText(kind)
+				? inRoom(model, (open) => openSearch(open, false))
 				: { model }
 		),
 		Match.exhaustive
@@ -250,7 +265,11 @@ export const updateRoom = (model: Model, message: RoomMessage): Return =>
 					[],
 				]),
 			OpenedPanel: ({ panel, fromPlayerSheet }) =>
-				inRoom(model, (room) => opened(room, panel, fromPlayerSheet)),
+				inRoom(model, (room) =>
+					panel === "search"
+						? openSearch(room, fromPlayerSheet)
+						: opened(room, panel, fromPlayerSheet)
+				),
 			ClosedPanels: () => inRoom(model, closed),
 			ScrubbedAudio: ({ time }) =>
 				inRoom(model, (room) => [
@@ -265,6 +284,12 @@ export const updateRoom = (model: Model, message: RoomMessage): Return =>
 			SleepTimerTicked: ({ now }) => sleepClocked(model, now),
 			YieldedFollow: () =>
 				inRoom(model, (room) => [{ ...room, isFollowing: false }, []]),
+			ResumedFollow: () => resumedFollow(model),
+			TurnedTextPage: ({ by }) => turnTextPage(model, by),
+			MeasuredPages: ({ count, page }) => measuredPages(model, count, page),
+			CountedPages: ({ count }) => countedPages(model, count),
+			ChangedSearch: ({ query }) => changeSearch(model, query),
+			ClickedSearchResult: ({ sentence }) => searchResult(model, sentence),
 			ClickedBackToPlaying: () => backToPlaying(model),
 			ClickedReturnChapter: () => returnToChapter(model),
 			JumpedToPage: ({ page }) => jumpToPage(model, page),
@@ -272,6 +297,8 @@ export const updateRoom = (model: Model, message: RoomMessage): Return =>
 			PressedRoomKey: ({ key }) => pressKey(model, key),
 			DismissedElsewhere: () =>
 				inRoom(model, (room) => [{ ...room, elsewhere: Option.none() }, []]),
+			DismissedEnd: () =>
+				inRoom(model, (room) => [{ ...room, audioEnded: false }, []]),
 			ClickedOpenAgain: () => openAgain(model),
 		})
 	);

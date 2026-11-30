@@ -394,6 +394,48 @@ describe("a socket that no longer counts as signed in", () => {
 		}
 	);
 
+	it("keep the audio playing instead of reloading while a book is heard", () => {
+		const denied = update(
+			as(readerBea, {
+				places: waiting,
+				route: AppRoute.Room({ work: "w-carl" }),
+				room: Option.some({ ...openCarl, isPlaying: true }),
+			}),
+			deniedKeep
+		);
+
+		const { model, commands } = update(denied.model, signedInMe(readerBea));
+
+		expect(names(commands ?? [])).not.toContain("Reload");
+		expect(names(commands ?? [])).not.toContain("KeepPlace");
+		expect(model.socketStale).toBeTruthy();
+		expect(Option.exists(model.room, (room) => room.isPlaying)).toBeTruthy();
+	});
+
+	it("wait for the pause to reload instead of asking again while a book is heard", () => {
+		const playing = as(readerBea, {
+			places: waiting,
+			route: AppRoute.Room({ work: "w-carl" }),
+			room: Option.some({ ...openCarl, isPlaying: true }),
+		});
+
+		const denied = update(playing, deniedKeep);
+		const signed = update(denied.model, signedInMe(readerBea));
+		const again = update(signed.model, deniedKeep);
+
+		expect(names(signed.commands ?? [])).not.toContain("KeepPlace");
+		expect(again.model.socketStale).toBeTruthy();
+		expect(names(again.commands ?? [])).not.toContain("FetchMe");
+
+		const paused = update(again.model, Message.Paused({ time: 12, at: 9000 }));
+
+		expect(names(paused.commands ?? [])).toContain("FetchMe");
+
+		const { commands } = update(paused.model, signedInMe(readerBea));
+
+		expect(names(commands ?? [])).toStrictEqual(["Reload"]);
+	});
+
 	it("send the reader to sign in when Prosody agrees they are signed out", () => {
 		const failed = update(
 			as(readerBea),

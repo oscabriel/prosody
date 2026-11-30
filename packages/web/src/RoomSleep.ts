@@ -10,7 +10,7 @@ import { showToast } from "./Ui.ts";
 
 const MINUTE = 60_000;
 
-const NATURAL = 5;
+const NATURAL = 12;
 
 export const SLEEP_CHOICES: ReadonlyArray<number> = [15, 30, 45, 60];
 

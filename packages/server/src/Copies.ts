@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Option } from "effect";
+import { Data, Effect, FileSystem, Option } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 
 export const COPIES = "/copies";
@@ -17,16 +17,28 @@ const TYPES = new Map([
 
 const notFound = HttpServerResponse.text("Not Found", { status: 404 });
 
+export type Requested = Data.TaggedEnum<{
+	Whole: { readonly size: number };
+	Part: {
+		readonly offset: number;
+		readonly length: number;
+		readonly size: number;
+	};
+	Unsatisfiable: { readonly size: number };
+}>;
+
+export const Requested = Data.taggedEnum<Requested>();
+
 export const rangeOf = (
 	header: string | undefined,
 	size: number
-): Option.Option<{ readonly offset: number; readonly length: number }> => {
+): Requested => {
 	const match = /^bytes=(?<from>\d*)-(?<to>\d*)$/u.exec(header ?? "");
 	const from = match?.groups?.from ?? "";
 	const to = match?.groups?.to ?? "";
 
 	if (match === null || (from === "" && to === "")) {
-		return Option.none();
+		return Requested.Whole({ size });
 	}
 
 	const offset = from === "" ? Math.max(0, size - Number(to)) : Number(from);
@@ -35,8 +47,8 @@ export const rangeOf = (
 		from === "" || to === "" ? size - 1 : Math.min(Number(to), size - 1);
 
 	return offset > last
-		? Option.none()
-		: Option.some({ offset, length: last - offset + 1 });
+		? Requested.Unsatisfiable({ size })
+		: Requested.Part({ offset, length: last - offset + 1, size });
 };
 
 export const serveCopy = Effect.gen(function* () {
@@ -71,22 +83,26 @@ export const serveCopy = Effect.gen(function* () {
 	const size = Number(info.value.size);
 	const contentType = TYPES.get(file.split(".").at(-1) ?? "");
 	const headers = { "accept-ranges": "bytes", "cache-control": "no-cache" };
-	const range = rangeOf(request.headers.range, size);
 
-	if (Option.isNone(range)) {
-		return yield* HttpServerResponse.file(path, { contentType, headers });
-	}
-
-	const { offset, length } = range.value;
-
-	return yield* HttpServerResponse.file(path, {
-		contentType,
-		status: 206,
-		offset,
-		bytesToRead: length,
-		headers: {
-			...headers,
-			"content-range": `bytes ${offset}-${offset + length - 1}/${size}`,
-		},
+	return yield* Requested.$match(rangeOf(request.headers.range, size), {
+		Whole: () => HttpServerResponse.file(path, { contentType, headers }),
+		Unsatisfiable: ({ size: whole }) =>
+			Effect.succeed(
+				HttpServerResponse.empty({
+					status: 416,
+					headers: { ...headers, "content-range": `bytes */${whole}` },
+				})
+			),
+		Part: ({ offset, length, size: whole }) =>
+			HttpServerResponse.file(path, {
+				contentType,
+				status: 206,
+				offset,
+				bytesToRead: length,
+				headers: {
+					...headers,
+					"content-range": `bytes ${offset}-${offset + length - 1}/${whole}`,
+				},
+			}),
 	});
 }).pipe(Effect.catchCause(() => Effect.succeed(notFound)));

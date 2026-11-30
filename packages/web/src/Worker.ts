@@ -1,4 +1,4 @@
-import { PIECE, pieceOf, rangeOf } from "./OnDevice.ts";
+import { pieceOf, piecesOf, rangeOf, sliceOf } from "./OnDevice.ts";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -55,6 +55,43 @@ const copyFile = async (request: Request): Promise<Response> => {
 	}
 };
 
+const piecesFrom = (
+	path: string,
+	from: number,
+	to: number
+): ReadableStream<Uint8Array> => {
+	const indexes = piecesOf(from, to);
+	let next = 0;
+
+	return new ReadableStream<Uint8Array>({
+		pull: async (controller) => {
+			const index = indexes[next];
+
+			if (index === undefined) {
+				controller.close();
+
+				return;
+			}
+
+			next += 1;
+
+			const piece = await caches.match(pieceOf(path, index));
+
+			if (piece === undefined) {
+				controller.error(new Error("A piece of the kept audio is missing"));
+
+				return;
+			}
+
+			const [start, end] = sliceOf(index, from, to);
+			const blob = await piece.blob();
+			const slice = blob.slice(start, end);
+
+			controller.enqueue(new Uint8Array(await slice.arrayBuffer()));
+		},
+	});
+};
+
 const keptAudio = async (request: Request, path: string): Promise<Response> => {
 	const first = await caches.match(pieceOf(path, 0));
 	const size = Number(first?.headers.get("content-range")?.split("/")[1]);
@@ -73,28 +110,7 @@ const keptAudio = async (request: Request, path: string): Promise<Response> => {
 		});
 	}
 
-	const indexes = Array.from(
-		{ length: Math.floor(to / PIECE) - Math.floor(from / PIECE) + 1 },
-		(_, offset) => Math.floor(from / PIECE) + offset
-	);
-
-	const parts = await Promise.all(
-		indexes.map(async (index) => {
-			const piece = await caches.match(pieceOf(path, index));
-			const blob = await piece?.blob();
-			const start = index * PIECE;
-
-			return blob?.slice(Math.max(from - start, 0), to - start + 1);
-		})
-	);
-
-	const found = parts.filter((part) => part !== undefined);
-
-	if (found.length < parts.length) {
-		return Response.error();
-	}
-
-	return new Response(new Blob(found), {
+	return new Response(piecesFrom(path, from, to), {
 		status: header === null ? 200 : 206,
 		headers: {
 			"accept-ranges": "bytes",

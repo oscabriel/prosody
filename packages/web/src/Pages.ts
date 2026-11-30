@@ -131,7 +131,18 @@ export const Leaf = Mount.defineStream("Leaf", {
 			)
 		);
 
-		return Stream.merge(shown, Stream.merge(clicks, touches));
+		const atTop = Stream.fromEffect(
+			Effect.sync(() => {
+				if (window.scrollY > 0) {
+					window.scrollTo({ top: 0 });
+				}
+			})
+		).pipe(Stream.drain);
+
+		return Stream.merge(
+			Stream.merge(atTop, shown),
+			Stream.merge(clicks, touches)
+		);
 	},
 });
 
