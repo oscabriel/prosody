@@ -1,9 +1,12 @@
-import { Effect, Option, Schema } from "effect";
-import { Command, Dom, Render } from "foldkit";
+import { Command, Component } from "@effect/ui";
+import { Effect, Option } from "effect";
 
-import { Message, RoomPanel } from "./Model.ts";
-import type { Room } from "./Model.ts";
+import { afterPaint, FocusOn } from "./Dom.ts";
+import { RoomPanel } from "./Model.ts";
+import type { Room } from "./RoomContract.ts";
 import type { Step } from "./Steps.ts";
+
+export { FocusOn } from "./Dom.ts";
 
 const WITHIN =
 	'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
@@ -19,6 +22,10 @@ export const isOpen = (room: Room, panel: RoomPanel): boolean =>
 	Option.exists(room.openPanel, (open) => open === panel);
 
 const enter = (panel: RoomPanel): void => {
+	if (!("document" in globalThis)) {
+		return;
+	}
+
 	const within = document.querySelector(`#${panelId(panel)}`);
 
 	if (!(within instanceof HTMLElement)) {
@@ -42,28 +49,20 @@ const enter = (panel: RoomPanel): void => {
 		?.scrollIntoView({ block: "center" });
 };
 
-export const EnterPanel = Command.define("EnterPanel", {
-	args: { panel: RoomPanel },
-	messages: [Message.CompletedRoomDom],
-	execute: ({ panel }) =>
-		Render.afterCommit.pipe(
-			Effect.map(() => {
-				enter(panel);
-
-				return Message.CompletedRoomDom();
-			})
-		),
-});
-
-export const FocusOn = Command.define("FocusOn", {
-	args: { id: Schema.String },
-	messages: [Message.CompletedRoomDom],
-	execute: ({ id }) =>
-		Dom.focus(`#${id}`, { preventScroll: true }).pipe(
+export const EnterPanel = Command.make(
+	"EnterPanel",
+	{ args: { panel: RoomPanel } },
+	({ panel }) =>
+		afterPaint.pipe(
+			Effect.andThen(
+				Effect.sync(() => {
+					enter(panel);
+				})
+			),
 			Effect.ignore,
-			Effect.as(Message.CompletedRoomDom())
-		),
-});
+			Effect.as(Component.noop)
+		)
+);
 
 const shut = (room: Room): Room => ({
 	...room,
@@ -76,16 +75,16 @@ export const withoutPanels = shut;
 
 export const closed = (room: Room): Step =>
 	Option.match(room.openPanel, {
-		onNone: () => [room, []],
-		onSome: (panel) =>
+		onNone: (): Step => [room, []],
+		onSome: (panel): Step =>
 			room.returnToPlayerSheet && panel !== "player"
 				? [
 						{ ...shut(room), openPanel: Option.some("player") },
-						[FocusOn({ id: sheetOpenerId(panel) })],
+						[FocusOn.make({ id: sheetOpenerId(panel) })],
 					]
 				: [
 						{ ...shut(room), chromeHidden: false },
-						[FocusOn({ id: openerId(panel) })],
+						[FocusOn.make({ id: openerId(panel) })],
 					],
 	});
 
@@ -103,5 +102,5 @@ export const opened = (
 					returnToPlayerSheet: fromPlayerSheet,
 					chromeHidden: false,
 				},
-				[EnterPanel({ panel })],
+				[EnterPanel.make({ panel })],
 			];

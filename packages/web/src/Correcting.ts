@@ -1,17 +1,21 @@
-import * as DomainFoldkit from "@alchemy.run/domain/Foldkit";
+import { Command } from "@effect/ui";
+import type { Html } from "@effect/ui/html";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Option } from "effect";
-import { Command } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
-import { modifyFields } from "foldkit/struct";
 
-import { FocusOnDesk } from "./DeskUpdate.ts";
-import { Message } from "./Model.ts";
-import type { Correction, Model } from "./Model.ts";
-import { Prosody } from "./Prosody.ts";
-import type { Return } from "./Steps.ts";
-import { showToast } from "./Ui.ts";
-import { changeDesk } from "./Wants.ts";
+import {
+	changeDesk,
+	DeskPageDef,
+	DeskPageMessage,
+	FocusOnDesk,
+	withProblem,
+} from "./DeskUpdate.ts";
+import { HubKey } from "./HubContract.ts";
+import type { Correction } from "./Model.ts";
+import { CorrectTitle } from "./Prosody.ts";
+import { toastOf, toOutcome } from "./Wants.ts";
+
+type H = Html.H<DeskPageMessage>;
 
 const titleFieldOf = (work: string): string => `correct-title-${work}`;
 
@@ -20,169 +24,162 @@ const authorFieldOf = (work: string): string => `correct-author-${work}`;
 const correctButtonOf = (work: string): string => `correct-${work}`;
 
 export const correctionView = (
+	h: H,
 	correction: Correction,
-	isOnline: boolean,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.form(
-		[
-			h.Class("inline-edit"),
-			h.Novalidate(true),
-			h.AriaLabel("Correct the title"),
-			h.OnSubmit(Message.SubmittedCorrection()),
-		],
-		[
-			h.div(
-				[h.Class("field-group")],
-				[
-					h.label(
-						[h.Class("field-label"), h.For(titleFieldOf(correction.work))],
-						["Title"]
-					),
-					h.input([
-						h.Id(titleFieldOf(correction.work)),
-						h.Class("input input-compact"),
-						h.Name("title"),
-						h.Value(correction.title),
-						h.Required(true),
-						h.Autocomplete("off"),
-						h.OnInput((value) => Message.ChangedCorrectTitle({ value })),
-					]),
-				]
+	isOnline: boolean
+) =>
+	h.form
+		.class("inline-edit")
+		.attrs({ novalidate: "", "aria-label": "Correct the title" })
+		.on("submit", DeskPageMessage.SubmittedCorrection())
+		.children(
+			h.div.class("field-group").children(
+				h.label
+					.class("field-label")
+					.attr("for", titleFieldOf(correction.work))
+					.children("Title"),
+				h.input
+					.id(titleFieldOf(correction.work))
+					.class("input input-compact")
+					.attrs({ name: "title", required: "", autocomplete: "off" })
+					.value(correction.title)
+					.on("input", ({ value }) =>
+						DeskPageMessage.ChangedCorrectTitle({ value })
+					)
 			),
-			h.div(
-				[h.Class("field-group")],
-				[
-					h.label(
-						[h.Class("field-label"), h.For(authorFieldOf(correction.work))],
-						["Author"]
-					),
-					h.input([
-						h.Id(authorFieldOf(correction.work)),
-						h.Class("input input-compact"),
-						h.Name("author"),
-						h.Value(correction.author),
-						h.Required(true),
-						h.Autocomplete("off"),
-						h.OnInput((value) => Message.ChangedCorrectAuthor({ value })),
-					]),
-				]
+			h.div.class("field-group").children(
+				h.label
+					.class("field-label")
+					.attr("for", authorFieldOf(correction.work))
+					.children("Author"),
+				h.input
+					.id(authorFieldOf(correction.work))
+					.class("input input-compact")
+					.attrs({ name: "author", required: "", autocomplete: "off" })
+					.value(correction.author)
+					.on("input", ({ value }) =>
+						DeskPageMessage.ChangedCorrectAuthor({ value })
+					)
 			),
-			h.button(
-				[
-					h.Type("submit"),
-					h.Class("btn btn-primary btn-sm"),
-					h.Disabled(!isOnline),
-				],
-				["Save"]
-			),
-			h.button(
-				[
-					h.Type("button"),
-					h.Class("btn btn-ghost btn-sm"),
-					h.OnClick(Message.ClickedCancelCorrection()),
-				],
-				["Cancel"]
-			),
-		]
-	);
+			h.button
+				.attr("type", "submit")
+				.class("btn btn-primary btn-sm")
+				.disabled(!isOnline)
+				.children("Save"),
+			h.button
+				.attr("type", "button")
+				.class("btn btn-ghost btn-sm")
+				.on("click", DeskPageMessage.ClickedCancelCorrection())
+				.children("Cancel")
+		);
 
 export const correctView = (
+	h: H,
 	work: string,
 	isFixed: boolean,
-	isOnline: boolean,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	isFixed
-		? []
-		: [
-				h.button(
-					[
-						h.Type("button"),
-						h.Id(correctButtonOf(work)),
-						h.Class("btn btn-ghost btn-sm"),
-						h.Disabled(!isOnline),
-						h.OnClick(Message.ClickedCorrect({ work })),
-					],
-					["Correct the title"]
-				),
-			];
+	isOnline: boolean
+) =>
+	!isFixed &&
+	h.button
+		.attr("type", "button")
+		.id(correctButtonOf(work))
+		.class("btn btn-ghost btn-sm")
+		.disabled(!isOnline)
+		.on("click", DeskPageMessage.ClickedCorrect({ work }))
+		.children("Correct the title");
 
-export const startCorrecting = (model: Model, work: string): Return => {
-	const named = Option.flatMap(model.wanted, ({ wants, catalogue }) =>
-		Option.fromUndefinedOr(catalogue[work] ?? wants[work])
-	);
+export const clickedCorrect = DeskPageDef.update(
+	"ClickedCorrect",
+	($, { work }) => {
+		const named = Option.flatMap($.reads.hub.wanted, ({ wants, catalogue }) =>
+			Option.fromUndefinedOr(catalogue[work] ?? wants[work])
+		);
 
-	return {
-		model: changeDesk(model, (desk) => ({
+		return $.set(
+			changeDesk($.model, (desk) => ({
+				...desk,
+				correcting: Option.map(named, ({ title, author }) => ({
+					work,
+					title,
+					author,
+				})),
+			}))
+		).run(FocusOnDesk.make({ id: titleFieldOf(work) }));
+	}
+);
+
+export const clickedCancelCorrection = DeskPageDef.update(
+	"ClickedCancelCorrection",
+	($) => {
+		const cleared = changeDesk($.model, (desk) => ({
 			...desk,
-			correcting: Option.map(named, ({ title, author }) => ({
-				work,
-				title,
-				author,
+			correcting: Option.none(),
+		}));
+
+		return Option.match($.model.desk.correcting, {
+			onNone: () => cleared,
+			onSome: ({ work }) =>
+				$.set(cleared).run(FocusOnDesk.make({ id: correctButtonOf(work) })),
+		});
+	}
+);
+
+export const changedCorrectTitle = DeskPageDef.update(
+	"ChangedCorrectTitle",
+	($, { value }) =>
+		changeDesk($.model, (desk) => ({
+			...desk,
+			correcting: Option.map(desk.correcting, (correction) => ({
+				...correction,
+				title: value,
 			})),
-		})),
-		commands: [FocusOnDesk({ id: titleFieldOf(work) })],
-	};
-};
+		}))
+);
 
-export const cancelCorrecting = (model: Model): Return => ({
-	model: changeDesk(model, (desk) => ({
-		...desk,
-		correcting: Option.none(),
-	})),
-	commands: Option.match(model.desk.correcting, {
-		onNone: () => [],
-		onSome: ({ work }) => [FocusOnDesk({ id: correctButtonOf(work) })],
-	}),
-});
+export const changedCorrectAuthor = DeskPageDef.update(
+	"ChangedCorrectAuthor",
+	($, { value }) =>
+		changeDesk($.model, (desk) => ({
+			...desk,
+			correcting: Option.map(desk.correcting, (correction) => ({
+				...correction,
+				author: value,
+			})),
+		}))
+);
 
-const notSent = (model: Model, problem: string): Return => ({
-	model: changeDesk(model, (desk) => ({
-		...desk,
-		problem: Option.some(problem),
-	})),
-});
+export const submittedCorrection = DeskPageDef.update(
+	"SubmittedCorrection",
+	($) =>
+		Option.match($.model.desk.correcting, {
+			onNone: () => $.model,
+			onSome: ({ work, title, author }) => {
+				if (title.trim() === "" || author.trim() === "") {
+					return withProblem($.model, "Give both a title and an author.");
+				}
 
-export const submitCorrection = (model: Model): Return =>
-	Option.match(model.desk.correcting, {
-		onNone: () => ({ model }),
-		onSome: ({ work, title, author }) => {
-			if (title.trim() === "" || author.trim() === "") {
-				return notSent(model, "Give both a title and an author.");
-			}
+				if (!$.reads.hub.isOnline) {
+					return withProblem(
+						$.model,
+						"Can't reach the desk. Your correction is still in the form."
+					);
+				}
 
-			if (!model.isOnline) {
-				return notSent(
-					model,
-					"Can't reach the desk. Your correction is still in the form."
-				);
-			}
-
-			const allocation = DomainFoldkit.next(model.commandIds);
-
-			const sent = modifyFields(model, {
-				commandIds: () => allocation.commandIds,
-				desk: (desk) => ({
-					...desk,
-					correcting: Option.none(),
-					problem: Option.none(),
-				}),
-			});
-
-			return {
-				model: showToast(sent, "Title updated"),
-				commands: [
-					Command.mapMessage(
-						Prosody.CorrectTitle({
+				return $.set(
+					changeDesk($.model, (desk) => ({
+						...desk,
+						correcting: Option.none(),
+						problem: Option.none(),
+					}))
+				)
+					.run(
+						CorrectTitle.make({
 							target: WorkId.make(work),
 							input: { title: title.trim(), author: author.trim() },
-							commandId: allocation.commandId,
-						}),
-						(result) => Message.ReceivedResult({ result })
-					),
-					FocusOnDesk({ id: correctButtonOf(work) }),
-				],
-			};
-		},
-	});
+						}).pipe(Command.map(toOutcome)),
+						FocusOnDesk.make({ id: correctButtonOf(work) })
+					)
+					.send(HubKey, toastOf("Title updated"));
+			},
+		})
+);

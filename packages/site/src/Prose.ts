@@ -1,9 +1,8 @@
-import * as Markdown from "@foldkit/markdown";
-import type { Inline, MarkdownDocument } from "@foldkit/markdown";
+import { Markdown } from "@effect/ui/html";
+import type { Html } from "@effect/ui/html";
 import { Predicate } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
 
-import type { Message } from "./Model.ts";
+import type { SiteMessage } from "./Model.ts";
 
 export interface Anchor {
 	readonly id: string;
@@ -12,7 +11,7 @@ export interface Anchor {
 
 const isHeading = Predicate.isTagged("Heading");
 
-const plain = (inline: Inline): string => {
+const plain = (inline: Markdown.Inline): string => {
 	if ("value" in inline) {
 		return inline.value;
 	}
@@ -20,7 +19,7 @@ const plain = (inline: Inline): string => {
 	return "content" in inline ? inline.content.map(plain).join("") : "";
 };
 
-const anchorOf = (content: ReadonlyArray<Inline>): Anchor => {
+const anchorOf = (content: ReadonlyArray<Markdown.Inline>): Anchor => {
 	const text = content.map(plain).join("");
 
 	return {
@@ -32,28 +31,29 @@ const anchorOf = (content: ReadonlyArray<Inline>): Anchor => {
 	};
 };
 
-export const anchorsOf = (document: MarkdownDocument): Array<Anchor> =>
+export const anchorsOf = (document: Markdown.Document): Array<Anchor> =>
 	document.blocks.flatMap((block) =>
 		isHeading(block) && block.level === 2 ? [anchorOf(block.content)] : []
 	);
 
 export const proseView = (
-	document: MarkdownDocument,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.div(
-		[h.Class("prose")],
-		Markdown.viewBlocks(document, {
-			views: {
-				Heading: ({ level, content }, children) =>
-					level <= 2
-						? h.h2([h.Id(anchorOf(content).id)], children)
-						: h.h3([h.Id(anchorOf(content).id)], children),
-				Table: (_table, headerRow, bodyRows) =>
-					h.div(
-						[h.Class("table")],
-						[h.table([], [h.thead([], [headerRow]), h.tbody([], bodyRows)])]
+	h: Html.H<SiteMessage>,
+	document: Markdown.Document
+) =>
+	Markdown.view(h, document, {
+		views: {
+			Heading: (_tags, { level, content }, children) =>
+				level <= 2
+					? h.h2.id(anchorOf(content).id).children(children)
+					: h.h3.id(anchorOf(content).id).children(children),
+			Table: (_tags, _table, headerRow, bodyRows) =>
+				h.div
+					.class("table")
+					.children(
+						h.table.children(
+							h.thead.children(headerRow),
+							h.tbody.children(bodyRows)
+						)
 					),
-			},
-		})
-	);
+		},
+	}).class("prose");

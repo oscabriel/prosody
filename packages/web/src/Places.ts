@@ -1,22 +1,28 @@
-import * as DomainFoldkit from "@alchemy.run/domain/Foldkit";
+import { Command, Component } from "@effect/ui";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { ReaderId } from "@prosody/domain/Reader.id";
 import { readingOf } from "@prosody/domain/Reading/Reading.id";
 import type { PlaceAt } from "@prosody/domain/Reading/Sentence";
 import { Duration, Effect, Option, Schema, Stream } from "effect";
-import { Command } from "foldkit";
-import { modifyFields } from "foldkit/struct";
 
-import { Message, Places } from "./Model.ts";
-import type { DevicePlace, Model, Room } from "./Model.ts";
-import { progressOf } from "./Progress.ts";
-import { Prosody } from "./Prosody.ts";
+import { doing, stay } from "./Connection.ts";
+import type { HubCommand, HubNext } from "./Connection.ts";
+import { HubMessage } from "./HubContract.ts";
+import type { HubModel } from "./HubContract.ts";
+import { Places } from "./Model.ts";
+import type { DevicePlace } from "./Model.ts";
+import { KeepPlace, next as nextIds } from "./Prosody.ts";
 import { placesReaderIn } from "./Readers.ts";
-import type { Commands, Return, Spot } from "./Steps.ts";
+import { RoomMessage } from "./RoomContract.ts";
+import type { Room } from "./RoomContract.ts";
 
 const KEEP_EVERY = 15_000;
 
 const PLACE_WAIT = Duration.seconds(3);
+
+export interface PlacesHeld {
+	readonly places: Places;
+}
 
 export const placesStoreOf = (reader: ReaderId): string =>
 	`prosody:places:${reader}`;
@@ -37,10 +43,10 @@ export const savedPlaces = (reader: Option.Option<ReaderId>) =>
 		})
 	);
 
-const SavePlaces = Command.define("SavePlaces", {
-	args: { reader: ReaderId, places: Places },
-	messages: [Message.SavedPlaces],
-	execute: ({ reader, places }) =>
+export const SavePlaces = Command.make(
+	"SavePlaces",
+	{ args: { reader: ReaderId, places: Places } },
+	({ reader, places }) =>
 		Effect.sync(() => {
 			const json = Schema.encodeOption(PlacesJson)(places);
 
@@ -48,18 +54,18 @@ const SavePlaces = Command.define("SavePlaces", {
 				localStorage.setItem(placesStoreOf(reader), json.value);
 			}
 
-			return Message.SavedPlaces();
-		}),
-});
+			return Component.noop;
+		})
+);
 
-export const LoadPlaces = Command.define("LoadPlaces", {
-	args: { reader: ReaderId },
-	messages: [Message.LoadedPlaces],
-	execute: ({ reader }) =>
+export const LoadPlaces = Command.make(
+	"LoadPlaces",
+	{ args: { reader: ReaderId } },
+	({ reader }) =>
 		Effect.map(savedPlaces(Option.some(reader)), (places) =>
-			Message.LoadedPlaces({ reader, places })
-		),
-});
+			HubMessage.LoadedPlaces({ reader, places })
+		)
+);
 
 const placeAtOf = ({
 	sentence,
@@ -77,93 +83,63 @@ const placeAtOf = ({
 
 const send = (
 	reader: ReaderId,
-	work: string,
+	work: WorkId,
 	commandId: string,
 	place: PlaceAt
-) =>
-	Command.mapMessage(
-		Prosody.KeepPlace({
-			target: readingOf(reader, WorkId.make(work)),
-			input: place,
-			commandId,
-		}),
-		(result) => Message.ReceivedResult({ result })
-	);
+): HubCommand =>
+	KeepPlace.make({
+		target: readingOf(reader, work),
+		input: place,
+		commandId,
+	}).pipe(Command.map((outcome) => HubMessage.ReceivedKeepPlace({ outcome })));
 
-export const sendWaiting = (model: Model): Commands =>
+const isWorkId = Schema.is(WorkId);
+
+export const sendWaiting = (model: HubModel): ReadonlyArray<HubCommand> =>
 	Option.match(placesReaderIn(model), {
 		onNone: () => [],
 		onSome: (reader) =>
 			Object.entries(model.places).flatMap(([work, place]) =>
-				place.commandId === null
+				place.commandId === null || !isWorkId(work)
 					? []
 					: [send(reader, work, place.commandId, placeAtOf(place))]
 			),
 	});
 
-const withPlaces = (
-	model: Model,
-	places: Places
-): readonly [Model, Commands] => [
-	modifyFields(model, { places: () => places }),
-	Option.match(model.placesReader, {
-		onNone: () => [],
-		onSome: (reader) => [SavePlaces({ reader, places })],
-	}),
-];
+const withPlaces = (model: HubModel, places: Places): HubNext =>
+	doing(
+		{ ...model, places },
+		...Option.match(model.placesReader, {
+			onNone: (): ReadonlyArray<HubCommand> => [],
+			onSome: (reader) => [SavePlaces.make({ reader, places })],
+		})
+	);
 
-const keep = (
-	model: Model,
-	room: Room,
-	spot: Spot,
-	at: number
-): readonly [Model, Room, Commands] => {
-	const allocation = DomainFoldkit.next(model.commandIds);
-	const place: PlaceAt = { ...spot, progress: progressOf(room, spot), at };
+export const keepIn = (
+	model: HubModel,
+	work: WorkId,
+	place: PlaceAt
+): HubNext => {
+	const allocation = nextIds(model.commandIds);
 
-	const [saved, saves] = withPlaces(
-		modifyFields(model, { commandIds: () => allocation.commandIds }),
+	const saved = withPlaces(
+		{ ...model, commandIds: allocation.commandIds },
 		{
 			...model.places,
-			[room.work]: { ...place, commandId: allocation.commandId },
+			[work]: { ...place, commandId: allocation.commandId },
 		}
 	);
 
 	const sends = Option.match(
 		Option.filter(placesReaderIn(model), () => model.isOnline),
 		{
-			onNone: () => [],
-			onSome: (reader) => [
-				send(reader, room.work, allocation.commandId, place),
-			],
+			onNone: (): ReadonlyArray<HubCommand> => [],
+			onSome: (reader) => [send(reader, work, allocation.commandId, place)],
 		}
 	);
 
-	return [saved, { ...room, kept: Option.some(place) }, [...saves, ...sends]];
+	return { model: saved.model, commands: [...saved.commands, ...sends] };
 };
-
-export type Kept = readonly [Room, Spot, number, Commands];
-
-export const keepIn = (
-	model: Model,
-	change: (room: Room) => Option.Option<Kept>
-): Return =>
-	Option.match(
-		Option.flatMap(model.room, (room) =>
-			Option.map(change(room), ([next, spot, at, commands]) => {
-				const [kept, room2, sends] = keep(model, next, spot, at);
-
-				return { kept, room: room2, commands: [...sends, ...commands] };
-			})
-		),
-		{
-			onNone: () => ({ model }),
-			onSome: ({ kept, room, commands }) => ({
-				model: modifyFields(kept, { room: () => Option.some(room) }),
-				commands,
-			}),
-		}
-	);
 
 export const isDue = (room: Room, at: number): boolean =>
 	room.isPlaying &&
@@ -173,42 +149,45 @@ export const isDue = (room: Room, at: number): boolean =>
 		onSome: (kept) => at - kept.at >= KEEP_EVERY,
 	});
 
-export const answered = (model: Model, commandId: string): Return => {
+export const answered = (model: HubModel, commandId: string): HubNext => {
 	const found = Object.entries(model.places).find(
 		([, place]) => place.commandId === commandId
 	);
 
 	if (found === undefined) {
-		return { model };
+		return stay(model);
 	}
 
 	const [work, place] = found;
 
-	const [next, commands] = withPlaces(model, {
+	return withPlaces(model, {
 		...model.places,
 		[work]: { ...place, commandId: null },
 	});
-
-	return { model: next, commands };
 };
 
-export const waitForPlace = (work: string): Stream.Stream<Message> =>
+export const waitForPlace = (work: WorkId): Stream.Stream<RoomMessage> =>
 	Stream.fromEffect(
-		Effect.sleep(PLACE_WAIT).pipe(Effect.as(Message.WaitedForPlace({ work })))
+		Effect.sleep(PLACE_WAIT).pipe(
+			Effect.as(RoomMessage.WaitedForPlace({ work }))
+		)
 	);
 
-export const placeOn = (model: Model, work: string): Option.Option<PlaceAt> =>
-	Option.map(Option.fromUndefinedOr(model.places[work]), placeAtOf);
+export const placeOn = (
+	held: PlacesHeld,
+	work: string
+): Option.Option<PlaceAt> =>
+	Option.map(Option.fromUndefinedOr(held.places[work]), placeAtOf);
 
 export const learnPlace = (
-	model: Model,
+	model: HubModel,
 	work: string,
 	place: PlaceAt
-): readonly [Model, Commands] => {
+): HubNext => {
 	const own = model.places[work];
 
 	if (own !== undefined && own.at >= place.at) {
-		return [model, []];
+		return stay(model);
 	}
 
 	return withPlaces(model, {

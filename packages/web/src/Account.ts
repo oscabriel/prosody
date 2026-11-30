@@ -1,12 +1,42 @@
+import { Head } from "@effect/ui";
+import type { View } from "@effect/ui";
+import { Html } from "@effect/ui/html";
 import type { Role } from "@prosody/domain/Reader.id";
-import { Option } from "effect";
-import type { Document, Html, HtmlBuilder } from "foldkit/html";
+import { Option, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
 
-import { deviceNameIn } from "./AccountUpdate.ts";
-import { ConfirmAction, Message } from "./Model.ts";
-import type { AuthSession, AuthUser, Invite, Model } from "./Model.ts";
-import { isAdmin, userOf } from "./Readers.ts";
-import { badgeView } from "./Ui.ts";
+import {
+	AccountSectionsDef,
+	AccountSectionsMessage,
+	clickedChangeRole,
+	confirmedAction,
+	copiedToastOf,
+	CopyInviteLink,
+	deviceNameIn,
+	failedAccountQuery,
+	INITIAL_ACCOUNT_SECTIONS,
+	renamedDevice,
+	revokedSession,
+	roleToastOf,
+	sessionsIn,
+	ShareInviteLink,
+	submittedDeviceName,
+	submittedInvite,
+} from "./AccountUpdate.ts";
+import type { AccountSectionsModel } from "./AccountUpdate.ts";
+import { HubKey, HubRequest } from "./HubContract.ts";
+import type { HubShared } from "./HubContract.ts";
+import { ConfirmAction } from "./Model.ts";
+import type { AuthSession, AuthUser, Invite } from "./Model.ts";
+import { badgeView, confirmDialogView, isAdminIn, userIn } from "./Ui.ts";
+
+export {
+	AccountSectionsMessage,
+	AccountSectionsModel,
+	AccountSectionsProps,
+} from "./AccountUpdate.ts";
+
+type H = Html.H<AccountSectionsMessage>;
 
 const dateOf = (at: number): string =>
 	new Date(at).toLocaleDateString("en-GB", {
@@ -18,583 +48,528 @@ const dateOf = (at: number): string =>
 const roleLabel = (role: Role): string =>
 	role === "admin" ? "Admin" : "Reader";
 
-const roleBadge = (role: Role, h: HtmlBuilder<Message>): Html =>
-	badgeView(roleLabel(role), role === "admin" ? "ink" : "neutral", false, h);
+const roleBadge = (h: H, role: Role) =>
+	badgeView(h, roleLabel(role), role === "admin" ? "ink" : "neutral", false);
 
-const sectionView = (
-	id: string,
-	title: string,
-	lede: string,
-	children: ReadonlyArray<Html>,
-	h: HtmlBuilder<Message>
-): Html => {
-	const ledes =
-		lede === "" ? [] : [h.p([h.Class("account-section-lede")], [lede])];
+const pressedOf = (isPressed: boolean) => (isPressed ? "true" : "false");
 
-	return h.section(
-		[h.Class("account-section"), h.AriaLabelledBy(id)],
-		[
-			h.h2([h.Class("account-section-title"), h.Id(id)], [title]),
-			...ledes,
-			...children,
-		]
+const sectionView = <C extends View.Children<AccountSectionsMessage>>(
+	h: H,
+	options: {
+		readonly id: string;
+		readonly title: string;
+		readonly lede: string;
+		readonly content: C;
+	}
+) =>
+	h.section
+		.class("account-section")
+		.attr("aria-labelledby", options.id)
+		.children(
+			h.h2
+				.class("account-section-title")
+				.id(options.id)
+				.children(options.title),
+			options.lede !== "" &&
+				h.p.class("account-section-lede").children(options.lede),
+			options.content
+		);
+
+const loadingView = (h: H, label: string) =>
+	h.p.class("account-quiet").attr("role", "status").children(label);
+
+const headerView = (h: H, hub: HubShared, user: AuthUser) =>
+	h.div
+		.class("page-header account-header")
+		.children(
+			h.div
+				.class("account-header-text")
+				.children(
+					h.h1.class("page-title").children("Account"),
+					h.p
+						.class("account-identity")
+						.children(
+							h.span.class("account-identity-name").children(user.displayName),
+							h.span
+								.class("account-identity-handle")
+								.children(`@${user.username}`),
+							roleBadge(h, user.role)
+						)
+				),
+			h.button
+				.attr("type", "button")
+				.class("btn btn-secondary")
+				.disabled(!hub.isOnline)
+				.on("click", AccountSectionsMessage.ClickedSignOut())
+				.children("Sign out")
+		);
+
+const problemView = (h: H, model: AccountSectionsModel) =>
+	Option.getOrUndefined(
+		Option.map(model.problem, (problem) =>
+			h.div
+				.class("banner banner-danger")
+				.attr("role", "alert")
+				.children(h.span.children(problem))
+		)
 	);
-};
 
-const loadingView = (label: string, h: HtmlBuilder<Message>): Html =>
-	h.p([h.Class("account-quiet"), h.Role("status")], [label]);
+const offlineView = (h: H, hub: HubShared) =>
+	!hub.isOnline &&
+	h.div
+		.class("banner banner-warn")
+		.attr("role", "status")
+		.children(
+			h.div
+				.class("banner-lead")
+				.children(
+					h.span.class("dot").attr("aria-hidden", "true"),
+					h.span.children(
+						"Offline. Your account can be changed once Prosody answers."
+					)
+				)
+		);
 
-const headerView = (
-	model: Model,
-	user: AuthUser,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.div(
-		[h.Class("page-header account-header")],
-		[
-			h.div(
-				[h.Class("account-header-text")],
-				[
-					h.h1([h.Class("page-title")], ["Account"]),
-					h.p(
-						[h.Class("account-identity")],
-						[
-							h.span([h.Class("account-identity-name")], [user.displayName]),
-							h.span(
-								[h.Class("account-identity-handle")],
-								[`@${user.username}`]
-							),
-							roleBadge(user.role, h),
-						]
+const deviceView = (h: H, hub: HubShared, deviceName: string) =>
+	sectionView(h, {
+		id: "account-device",
+		title: "This device",
+		lede: "The name your other devices see in their list.",
+		content: [
+			h.form
+				.class("account-form")
+				.attrs({ novalidate: "", "aria-label": "Rename this device" })
+				.on("submit", AccountSectionsMessage.SubmittedDeviceName())
+				.children(
+					h.div.class("field-group").children(
+						h.label
+							.class("field-label")
+							.attr("for", "device-name")
+							.children("Device name"),
+						h.input
+							.id("device-name")
+							.class("input")
+							.attrs({
+								name: "deviceName",
+								maxlength: "64",
+								autocomplete: "off",
+							})
+							.value(deviceName)
+							.disabled(!hub.isOnline)
+							.on("input", ({ value }) =>
+								AccountSectionsMessage.ChangedDeviceName({ value })
+							)
 					),
-				]
-			),
-			h.button(
-				[
-					h.Type("button"),
-					h.Class("btn btn-secondary"),
-					h.Disabled(!model.isOnline),
-					h.OnClick(Message.ClickedSignOut()),
-				],
-				["Sign out"]
-			),
-		]
-	);
+					h.button
+						.attr("type", "submit")
+						.class("btn btn-primary")
+						.disabled(!hub.isOnline)
+						.children("Save")
+				),
+		],
+	});
 
-const problemView = (model: Model, h: HtmlBuilder<Message>) =>
-	Option.match(model.account.problem, {
-		onNone: () => [],
-		onSome: (problem) => [
-			h.div(
-				[h.Class("banner banner-danger"), h.Role("alert")],
-				[h.span([], [problem])]
+const sessionView = (h: H, hub: HubShared, session: AuthSession) =>
+	h.li
+		.key(session.id)
+		.class("account-row")
+		.children(
+			h.div
+				.class("account-row-main")
+				.children(
+					h.div
+						.class("account-row-title")
+						.children(
+							h.span.children(session.deviceName),
+							session.current && badgeView(h, "This device", "ok", true)
+						),
+					h.p
+						.class("account-row-meta tabular")
+						.children(
+							`Last seen ${dateOf(session.lastSeenAt)} · Signed in ${dateOf(session.createdAt)}`
+						)
+				),
+			!session.current &&
+				h.button
+					.attr("type", "button")
+					.class("btn btn-danger-ghost btn-sm")
+					.disabled(!hub.isOnline)
+					.on(
+						"click",
+						AccountSectionsMessage.RequestedConfirm({
+							action: ConfirmAction.RevokeSession({
+								id: session.id,
+								deviceName: session.deviceName,
+							}),
+						})
+					)
+					.children("Sign out")
+		);
+
+const sessionsView = (
+	h: H,
+	hub: HubShared,
+	sessions: Option.Option<ReadonlyArray<AuthSession>>
+) =>
+	sectionView(h, {
+		id: "account-sessions",
+		title: "Signed-in devices",
+		lede: "Sign out of a device you no longer use. Books kept on it stay there.",
+		content: [
+			Option.match(sessions, {
+				onNone: () =>
+					loadingView(
+						h,
+						hub.isOnline
+							? "Loading devices…"
+							: "Devices show here once Prosody answers."
+					),
+				onSome: (listed) =>
+					h.ul
+						.class("account-list")
+						.children(listed.map((session) => sessionView(h, hub, session))),
+			}),
+		],
+	});
+
+const roleOptionView = (h: H, model: AccountSectionsModel, role: Role) =>
+	h.button
+		.attrs({
+			type: "button",
+			"aria-pressed": pressedOf(model.inviteRole === role),
+		})
+		.class("segmented-btn")
+		.on("click", AccountSectionsMessage.SelectedInviteRole({ role }))
+		.children(roleLabel(role));
+
+const createdView = (h: H, hub: HubShared, url: string) =>
+	h.div
+		.class("invite-link")
+		.attr("role", "status")
+		.children(
+			h.label
+				.class("field-label")
+				.attr("for", "invite-url")
+				.children("Invite link"),
+			h.div
+				.class("invite-link-row")
+				.children(
+					h.input
+						.id("invite-url")
+						.class("input invite-link-url")
+						.attrs({ readonly: "", spellcheck: "false" })
+						.value(url),
+					h.button
+						.attr("type", "button")
+						.class("btn btn-secondary")
+						.on("click", AccountSectionsMessage.ClickedCopyInvite({ url }))
+						.children("Copy link"),
+					hub.canShare &&
+						h.button
+							.attr("type", "button")
+							.class("btn btn-secondary")
+							.on("click", AccountSectionsMessage.ClickedShareInvite({ url }))
+							.children("Share…")
+				),
+			h.p
+				.class("field-hint")
+				.children(
+					"Anyone with this link can make one account, so send it privately. Prosody shows it only this once."
+				)
+		);
+
+const inviteFormView = (h: H, hub: HubShared, model: AccountSectionsModel) =>
+	sectionView(h, {
+		id: "account-invite",
+		title: "Invite someone",
+		lede: "Readers have their own places and nightstand. Admins can also run the desk and manage accounts.",
+		content: [
+			h.form
+				.class("account-form invite-form")
+				.attrs({ novalidate: "", "aria-label": "Create an invite" })
+				.on("submit", AccountSectionsMessage.SubmittedInvite())
+				.children(
+					h.div.class("field-group invite-role").children(
+						h.span.class("field-label").id("invite-role").children("Role"),
+						h.div
+							.class("segmented")
+							.attrs({ role: "group", "aria-labelledby": "invite-role" })
+							.children(
+								roleOptionView(h, model, "reader"),
+								roleOptionView(h, model, "admin")
+							)
+					),
+					h.div.class("field-group").children(
+						h.label
+							.class("field-label")
+							.attr("for", "invite-note")
+							.children("Note (optional)"),
+						h.input
+							.id("invite-note")
+							.class("input")
+							.attrs({
+								name: "note",
+								placeholder: "e.g. For Sam",
+								maxlength: "200",
+								autocomplete: "off",
+							})
+							.value(model.inviteNote)
+							.disabled(!hub.isOnline)
+							.on("input", ({ value }) =>
+								AccountSectionsMessage.ChangedInviteNote({ value })
+							)
+					),
+					h.button
+						.attrs({
+							type: "submit",
+							"aria-busy": model.isCreating ? "true" : "false",
+						})
+						.class("btn btn-primary")
+						.disabled(!hub.isOnline || model.isCreating)
+						.children(model.isCreating ? "Creating…" : "Create invite")
+				),
+			Option.getOrUndefined(
+				Option.map(model.created, (url) => createdView(h, hub, url))
 			),
 		],
 	});
 
-const offlineView = (model: Model, h: HtmlBuilder<Message>) =>
-	model.isOnline
-		? []
-		: [
-				h.div(
-					[h.Class("banner banner-warn"), h.Role("status")],
-					[
-						h.div(
-							[h.Class("banner-lead")],
-							[
-								h.span([h.Class("dot"), h.AriaHidden(true)], []),
-								h.span(
-									[],
-									["Offline. Your account can be changed once Prosody answers."]
+const inviteRowView = (h: H, hub: HubShared, invite: Invite) =>
+	h.li
+		.key(invite.id)
+		.class("account-row")
+		.children(
+			h.div
+				.class("account-row-main")
+				.children(
+					h.div
+						.class("account-row-title")
+						.children(
+							roleBadge(h, invite.role),
+							h.span
+								.class(invite.note === "" ? "account-quiet" : "")
+								.children(invite.note === "" ? "No note" : invite.note)
+						),
+					h.p
+						.class("account-row-meta tabular")
+						.children(
+							`Made ${dateOf(invite.createdAt)} · Expires ${dateOf(invite.expiresAt)}`
+						)
+				),
+			h.button
+				.attr("type", "button")
+				.class("btn btn-danger-ghost btn-sm")
+				.disabled(!hub.isOnline)
+				.on(
+					"click",
+					AccountSectionsMessage.RequestedConfirm({
+						action: ConfirmAction.RevokeInvite({
+							id: invite.id,
+							role: invite.role,
+						}),
+					})
+				)
+				.children("Revoke")
+		);
+
+const invitesView = (
+	h: H,
+	hub: HubShared,
+	invites: Option.Option<ReadonlyArray<Invite>>
+) =>
+	sectionView(h, {
+		id: "account-invites",
+		title: "Pending invites",
+		lede: "",
+		content: [
+			Option.match(invites, {
+				onNone: () => loadingView(h, "Loading invites…"),
+				onSome: (listed) =>
+					listed.length === 0
+						? loadingView(h, "No invites are waiting.")
+						: h.ul
+								.class("account-list")
+								.children(
+									listed.map((invite) => inviteRowView(h, hub, invite))
 								),
-							]
-						),
-					]
-				),
-			];
-
-const deviceView = (model: Model, h: HtmlBuilder<Message>): Html =>
-	sectionView(
-		"account-device",
-		"This device",
-		"The name your other devices see in their list.",
-		[
-			h.form(
-				[
-					h.Class("account-form"),
-					h.Novalidate(true),
-					h.AriaLabel("Rename this device"),
-					h.OnSubmit(Message.SubmittedDeviceName()),
-				],
-				[
-					h.div(
-						[h.Class("field-group")],
-						[
-							h.label(
-								[h.Class("field-label"), h.For("device-name")],
-								["Device name"]
-							),
-							h.input([
-								h.Id("device-name"),
-								h.Class("input"),
-								h.Name("deviceName"),
-								h.Value(deviceNameIn(model)),
-								h.Maxlength(64),
-								h.Autocomplete("off"),
-								h.Disabled(!model.isOnline),
-								h.OnInput((value) => Message.ChangedDeviceName({ value })),
-							]),
-						]
-					),
-					h.button(
-						[
-							h.Type("submit"),
-							h.Class("btn btn-primary"),
-							h.Disabled(!model.isOnline),
-						],
-						["Save"]
-					),
-				]
-			),
-		],
-		h
-	);
-
-const signOutButtonsOf = (
-	model: Model,
-	session: AuthSession,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	session.current
-		? []
-		: [
-				h.button(
-					[
-						h.Type("button"),
-						h.Class("btn btn-danger-ghost btn-sm"),
-						h.Disabled(!model.isOnline),
-						h.OnClick(
-							Message.RequestedConfirm({
-								action: ConfirmAction.RevokeSession({
-									id: session.id,
-									deviceName: session.deviceName,
-								}),
-							})
-						),
-					],
-					["Sign out"]
-				),
-			];
-
-const sessionView = (
-	model: Model,
-	session: AuthSession,
-	h: HtmlBuilder<Message>
-): Html => {
-	const hereBadge = session.current
-		? [badgeView("This device", "ok", true, h)]
-		: [];
-
-	const signOutButtons = signOutButtonsOf(model, session, h);
-
-	return h.keyed("li")(
-		session.id,
-		[h.Class("account-row")],
-		[
-			h.div(
-				[h.Class("account-row-main")],
-				[
-					h.div(
-						[h.Class("account-row-title")],
-						[h.span([], [session.deviceName]), ...hereBadge]
-					),
-					h.p(
-						[h.Class("account-row-meta tabular")],
-						[
-							`Last seen ${dateOf(session.lastSeenAt)} · Signed in ${dateOf(session.createdAt)}`,
-						]
-					),
-				]
-			),
-			...signOutButtons,
-		]
-	);
-};
-
-const sessionsView = (model: Model, h: HtmlBuilder<Message>): Html =>
-	sectionView(
-		"account-sessions",
-		"Signed-in devices",
-		"Sign out of a device you no longer use. Books kept on it stay there.",
-		[
-			Option.match(model.account.sessions, {
-				onNone: () =>
-					loadingView(
-						model.isOnline
-							? "Loading devices…"
-							: "Devices show here once Prosody answers.",
-						h
-					),
-				onSome: (sessions) =>
-					h.ul(
-						[h.Class("account-list")],
-						sessions.map((session) => sessionView(model, session, h))
-					),
 			}),
 		],
-		h
-	);
+	});
 
-const roleOptionView = (
-	model: Model,
-	role: Role,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.button(
-		[
-			h.Type("button"),
-			h.Class("segmented-btn"),
-			h.AriaPressed(String(model.account.inviteRole === role)),
-			h.OnClick(Message.SelectedInviteRole({ role })),
-		],
-		[roleLabel(role)]
-	);
-
-const shareButtonsOf = (
-	model: Model,
-	url: string,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	model.canShare
-		? [
-				h.button(
-					[
-						h.Type("button"),
-						h.Class("btn btn-secondary"),
-						h.OnClick(Message.ClickedShareInvite({ url })),
-					],
-					["Share…"]
-				),
-			]
-		: [];
-
-const createdView = (
-	model: Model,
-	url: string,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.div(
-		[h.Class("invite-link"), h.Role("status")],
-		[
-			h.label([h.Class("field-label"), h.For("invite-url")], ["Invite link"]),
-			h.div(
-				[h.Class("invite-link-row")],
-				[
-					h.input([
-						h.Id("invite-url"),
-						h.Class("input invite-link-url"),
-						h.Value(url),
-						h.Readonly(true),
-						h.Spellcheck(false),
-					]),
-					h.button(
-						[
-							h.Type("button"),
-							h.Class("btn btn-secondary"),
-							h.OnClick(Message.ClickedCopyInvite({ url })),
-						],
-						["Copy link"]
-					),
-					...shareButtonsOf(model, url, h),
-				]
-			),
-			h.p(
-				[h.Class("field-hint")],
-				[
-					"Anyone with this link can make one account, so send it privately. Prosody shows it only this once.",
-				]
-			),
-		]
-	);
-
-const inviteFormView = (model: Model, h: HtmlBuilder<Message>): Html =>
-	sectionView(
-		"account-invite",
-		"Invite someone",
-		"Readers have their own places and nightstand. Admins can also run the desk and manage accounts.",
-		[
-			h.form(
-				[
-					h.Class("account-form invite-form"),
-					h.Novalidate(true),
-					h.AriaLabel("Create an invite"),
-					h.OnSubmit(Message.SubmittedInvite()),
-				],
-				[
-					h.div(
-						[h.Class("field-group invite-role")],
-						[
-							h.span([h.Class("field-label"), h.Id("invite-role")], ["Role"]),
-							h.div(
-								[
-									h.Class("segmented"),
-									h.Role("group"),
-									h.AriaLabelledBy("invite-role"),
-								],
-								[
-									roleOptionView(model, "reader", h),
-									roleOptionView(model, "admin", h),
-								]
-							),
-						]
-					),
-					h.div(
-						[h.Class("field-group")],
-						[
-							h.label(
-								[h.Class("field-label"), h.For("invite-note")],
-								["Note (optional)"]
-							),
-							h.input([
-								h.Id("invite-note"),
-								h.Class("input"),
-								h.Name("note"),
-								h.Value(model.account.inviteNote),
-								h.Placeholder("e.g. For Sam"),
-								h.Maxlength(200),
-								h.Autocomplete("off"),
-								h.Disabled(!model.isOnline),
-								h.OnInput((value) => Message.ChangedInviteNote({ value })),
-							]),
-						]
-					),
-					h.button(
-						[
-							h.Type("submit"),
-							h.Class("btn btn-primary"),
-							h.Disabled(!model.isOnline || model.account.isCreating),
-							h.AriaBusy(model.account.isCreating),
-						],
-						[model.account.isCreating ? "Creating…" : "Create invite"]
-					),
-				]
-			),
-			...Option.match(model.account.created, {
-				onNone: () => [],
-				onSome: (url) => [createdView(model, url, h)],
-			}),
-		],
-		h
-	);
-
-const inviteRowView = (
-	model: Model,
-	invite: Invite,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.keyed("li")(
-		invite.id,
-		[h.Class("account-row")],
-		[
-			h.div(
-				[h.Class("account-row-main")],
-				[
-					h.div(
-						[h.Class("account-row-title")],
-						[
-							roleBadge(invite.role, h),
-							h.span(
-								[h.Class(invite.note === "" ? "account-quiet" : "")],
-								[invite.note === "" ? "No note" : invite.note]
-							),
-						]
-					),
-					h.p(
-						[h.Class("account-row-meta tabular")],
-						[
-							`Made ${dateOf(invite.createdAt)} · Expires ${dateOf(invite.expiresAt)}`,
-						]
-					),
-				]
-			),
-			h.button(
-				[
-					h.Type("button"),
-					h.Class("btn btn-danger-ghost btn-sm"),
-					h.Disabled(!model.isOnline),
-					h.OnClick(
-						Message.RequestedConfirm({
-							action: ConfirmAction.RevokeInvite({
-								id: invite.id,
-								role: invite.role,
-							}),
-						})
-					),
-				],
-				["Revoke"]
-			),
-		]
-	);
-
-const invitesView = (model: Model, h: HtmlBuilder<Message>): Html =>
-	sectionView(
-		"account-invites",
-		"Pending invites",
-		"",
-		[
-			Option.match(model.account.invites, {
-				onNone: () => loadingView("Loading invites…", h),
-				onSome: (invites) =>
-					invites.length === 0
-						? loadingView("No invites are waiting.", h)
-						: h.ul(
-								[h.Class("account-list")],
-								invites.map((invite) => inviteRowView(model, invite, h))
-							),
-			}),
-		],
-		h
-	);
-
-const removeButtonsOf = (
-	model: Model,
+const readerRowView = (
+	h: H,
+	hub: HubShared,
 	reader: AuthUser,
-	isSelf: boolean,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	isSelf
-		? []
-		: [
-				h.button(
-					[
-						h.Type("button"),
-						h.Class("btn btn-danger-ghost btn-sm"),
-						h.Disabled(!model.isOnline),
-						h.OnClick(
-							Message.RequestedConfirm({
+	self: AuthUser
+) => {
+	const isSelf = reader.id === self.id;
+	const next: Role = reader.role === "admin" ? "reader" : "admin";
+
+	return h.li
+		.key(reader.id)
+		.class("account-row")
+		.children(
+			h.div
+				.class("account-row-main")
+				.children(
+					h.div
+						.class("account-row-title")
+						.children(
+							h.span.children(reader.displayName),
+							roleBadge(h, reader.role),
+							isSelf && badgeView(h, "You", "ok", false)
+						),
+					h.p
+						.class("account-row-meta")
+						.children(
+							`@${reader.username} · Joined ${dateOf(reader.createdAt)}`
+						)
+				),
+			!isSelf &&
+				h.div.class("account-row-actions").children(
+					h.button
+						.attr("type", "button")
+						.class("btn btn-secondary btn-sm")
+						.disabled(!hub.isOnline)
+						.on(
+							"click",
+							AccountSectionsMessage.ClickedChangeRole({
+								id: reader.id,
+								role: next,
+							})
+						)
+						.children(next === "admin" ? "Make admin" : "Make reader"),
+					h.button
+						.attr("type", "button")
+						.class("btn btn-danger-ghost btn-sm")
+						.disabled(!hub.isOnline)
+						.on(
+							"click",
+							AccountSectionsMessage.RequestedConfirm({
 								action: ConfirmAction.RemoveReader({
 									id: reader.id,
 									displayName: reader.displayName,
 								}),
 							})
-						),
-					],
-					["Remove"]
-				),
-			];
-
-const readerRowView = (
-	model: Model,
-	reader: AuthUser,
-	self: AuthUser,
-	h: HtmlBuilder<Message>
-): Html => {
-	const isSelf = reader.id === self.id;
-	const next: Role = reader.role === "admin" ? "reader" : "admin";
-	const selfBadge = isSelf ? [badgeView("You", "ok", false, h)] : [];
-	const removeButtons = removeButtonsOf(model, reader, isSelf, h);
-
-	const actions = isSelf
-		? []
-		: [
-				h.div(
-					[h.Class("account-row-actions")],
-					[
-						h.button(
-							[
-								h.Type("button"),
-								h.Class("btn btn-secondary btn-sm"),
-								h.Disabled(!model.isOnline),
-								h.OnClick(
-									Message.ClickedChangeRole({ id: reader.id, role: next })
-								),
-							],
-							[next === "admin" ? "Make admin" : "Make reader"]
-						),
-						...removeButtons,
-					]
-				),
-			];
-
-	return h.keyed("li")(
-		reader.id,
-		[h.Class("account-row")],
-		[
-			h.div(
-				[h.Class("account-row-main")],
-				[
-					h.div(
-						[h.Class("account-row-title")],
-						[
-							h.span([], [reader.displayName]),
-							roleBadge(reader.role, h),
-							...selfBadge,
-						]
-					),
-					h.p(
-						[h.Class("account-row-meta")],
-						[`@${reader.username} · Joined ${dateOf(reader.createdAt)}`]
-					),
-				]
-			),
-			...actions,
-		]
-	);
+						)
+						.children("Remove")
+				)
+		);
 };
 
 const readersView = (
-	model: Model,
-	self: AuthUser,
-	h: HtmlBuilder<Message>
-): Html =>
-	sectionView(
-		"account-readers",
-		"Readers",
-		"Everyone who can open this Prosody.",
-		[
-			Option.match(model.account.users, {
-				onNone: () => loadingView("Loading readers…", h),
-				onSome: (users) =>
-					h.ul(
-						[h.Class("account-list")],
-						users.map((reader) => readerRowView(model, reader, self, h))
-					),
+	h: H,
+	hub: HubShared,
+	users: Option.Option<ReadonlyArray<AuthUser>>,
+	self: AuthUser
+) =>
+	sectionView(h, {
+		id: "account-readers",
+		title: "Readers",
+		lede: "Everyone who can open this Prosody.",
+		content: [
+			Option.match(users, {
+				onNone: () => loadingView(h, "Loading readers…"),
+				onSome: (listed) =>
+					h.ul
+						.class("account-list")
+						.children(
+							listed.map((reader) => readerRowView(h, hub, reader, self))
+						),
 			}),
 		],
-		h
-	);
+	});
 
-const adminSectionsOf = (
-	model: Model,
-	user: AuthUser,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	isAdmin(model)
-		? [
-				inviteFormView(model, h),
-				invitesView(model, h),
-				readersView(model, user, h),
-			]
-		: [];
+const toastOf = (message: string) =>
+	HubRequest.RequestedToast({ message, action: Option.none() });
 
-export const accountView = (
-	model: Model,
-	h: HtmlBuilder<Message>
-): Document => ({
-	title: "Account · Prosody",
-	body: Option.match(userOf(model), {
-		onNone: () => h.div([], []),
-		onSome: (user) =>
-			h.div(
-				[h.Class("account-page")],
-				[
-					headerView(model, user, h),
-					...offlineView(model, h),
-					...problemView(model, h),
-					deviceView(model, h),
-					sessionsView(model, h),
-					...adminSectionsOf(model, user, h),
-				]
-			),
-	}),
+export const AccountSections = AccountSectionsDef.make({
+	init: () => INITIAL_ACCOUNT_SECTIONS,
+	update: {
+		LoadedAccount: ($) =>
+			$.model.hasAnswered ? $.model : $.evolve({ hasAnswered: true }),
+		FailedAccountQuery: failedAccountQuery,
+		FailedAccount: ($, { reason }) =>
+			$.evolve({ isCreating: false, problem: Option.some(reason) }),
+		ChangedDeviceName: ($, { value }) =>
+			$.evolve({ deviceName: Option.some(value), problem: Option.none() }),
+		SubmittedDeviceName: submittedDeviceName,
+		RenamedDevice: renamedDevice,
+		SelectedInviteRole: ($, { role }) => $.evolve({ inviteRole: role }),
+		ChangedInviteNote: ($, { value }) => $.evolve({ inviteNote: value }),
+		SubmittedInvite: submittedInvite,
+		CreatedInvite: ($, { created }) =>
+			$.evolve({
+				isCreating: false,
+				inviteNote: "",
+				created: Option.some(created.url),
+			}),
+		ClickedCopyInvite: ($, { url }) => $.run(CopyInviteLink.make({ url })),
+		CopiedInvite: ($, { isCopied }) =>
+			$.send(HubKey, toastOf(copiedToastOf(isCopied))),
+		ClickedShareInvite: ($, { url }) => $.run(ShareInviteLink.make({ url })),
+		ClickedChangeRole: clickedChangeRole,
+		ChangedRole: ($, { user }) => $.send(HubKey, toastOf(roleToastOf(user))),
+		RevokedSession: revokedSession,
+		RevokedInvite: ($) => $.send(HubKey, toastOf("Invite revoked")),
+		RemovedReader: ($) => $.send(HubKey, toastOf("Reader removed")),
+		ClickedSignOut: ($) => $.send(HubKey, HubRequest.RequestedSignOut()),
+		RequestedConfirm: ($, { action }) =>
+			$.evolve({ confirm: Option.some(action) }),
+		ConfirmedAction: confirmedAction,
+		CancelledConfirm: ($) => $.evolve({ confirm: Option.none() }),
+	},
+	view: (h, model) => {
+		const { hub } = h.reads;
+		const sessions = sessionsIn(h.queries.sessions);
+
+		return Option.match(userIn(hub), {
+			onNone: () => h.div,
+			onSome: (user) =>
+				h.div.class("account-page").children(
+					headerView(h, hub, user),
+					offlineView(h, hub),
+					problemView(h, model),
+					deviceView(h, hub, deviceNameIn(model, sessions, hub.auth)),
+					sessionsView(h, hub, sessions),
+					h.props.isAdmin && [
+						inviteFormView(h, hub, model),
+						invitesView(h, hub, AsyncResult.value(h.queries.invites)),
+						readersView(h, hub, AsyncResult.value(h.queries.users), user),
+					],
+					confirmDialogView(h, {
+						action: model.confirm,
+						onConfirm: AccountSectionsMessage.ConfirmedAction(),
+						onCancel: AccountSectionsMessage.CancelledConfirm(),
+					})
+				),
+		});
+	},
+});
+
+export const AccountPageProps = Schema.Struct({});
+
+export type AccountPageProps = typeof AccountPageProps.Type;
+
+export const AccountPageEvents = Schema.Never;
+
+export const AccountPage = Html.component({
+	name: "AccountPage",
+	props: AccountPageProps,
+	model: Schema.Null,
+	message: Schema.Never,
+	events: AccountPageEvents,
+	reads: { hub: HubKey },
+	restore: false,
+}).make({
+	init: () => null,
+	update: ($) => $.model,
+	head: () => [Head.title("Account · Prosody")],
+	view: (h) =>
+		AccountSections(h, {
+			props: {
+				isOnline: h.reads.hub.isOnline,
+				isAdmin: isAdminIn(h.reads.hub),
+			},
+		}),
 });

@@ -1,7 +1,5 @@
+import { UiSchema } from "@effect/ui";
 import { Schema } from "effect";
-import { defineMessageUnion } from "foldkit/message";
-import { UrlRequest } from "foldkit/navigation";
-import { Url } from "foldkit/url";
 
 import { AppRoute } from "./Route.ts";
 
@@ -13,23 +11,26 @@ export const Listening = Schema.Struct({
 
 export type Listening = typeof Listening.Type;
 
-export const Model = Schema.Struct({
+export const QUIET: Listening = { isPlaying: false, time: 0, sentence: null };
+
+export const SiteProps = Schema.Struct({ route: AppRoute });
+
+export type SiteProps = typeof SiteProps.Type;
+
+export const SiteModel = Schema.Struct({
 	route: AppRoute,
 	listening: Listening,
 });
 
-export type Model = typeof Model.Type;
+export type SiteModel = typeof SiteModel.Type;
 
-export const Message = defineMessageUnion({
-	ClickedLink: { request: UrlRequest },
-	ChangedUrl: { url: Url },
-	CompletedNavigate: {},
+export const SiteMessage = UiSchema.TaggedEnum({
+	ChangedRoute: { route: AppRoute },
 	ClickedPlay: {},
 	ClickedSentence: { index: Schema.Int },
 	Played: {},
 	Paused: {},
 	Ticked: { time: Schema.Finite },
-	CompletedPlayer: {},
 });
 
-export type Message = typeof Message.Type;
+export type SiteMessage = typeof SiteMessage.Type;

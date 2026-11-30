@@ -1,10 +1,9 @@
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "@effect/ui/html";
 
-import { POSTS, postHref } from "./Content.ts";
 import type { Page } from "./Content.ts";
-import type { Message } from "./Model.ts";
+import type { SiteMessage } from "./Model.ts";
 import { proseView } from "./Prose.ts";
-import { blogRouter } from "./Route.ts";
+import { blogHref, postHref } from "./Route.ts";
 
 const MONTHS = [
 	"January",
@@ -27,44 +26,38 @@ export const dayOf = (date: string): string => {
 	return `${day ?? 1} ${MONTHS[(month ?? 1) - 1] ?? ""} ${year ?? ""}`;
 };
 
-export const blogView = (h: HtmlBuilder<Message>): ReadonlyArray<Html> => [
-	h.div(
-		[h.Class("column")],
-		[
-			h.h1([], ["Blog"]),
-			h.p(
-				[h.Class("lede")],
-				["Notes on building Prosody, and what changes in each release."]
-			),
-			h.ol(
-				[h.Class("posts")],
-				POSTS.map((post) =>
-					h.li(
-						[],
-						[
-							h.p([h.Class("label")], [dayOf(post.date)]),
-							h.h2([], [h.a([h.Href(postHref(post))], [post.title])]),
-							h.p([], [post.summary]),
-						]
+export const blogView = (h: Html.H<SiteMessage>, posts: ReadonlyArray<Page>) =>
+	h.div
+		.class("column")
+		.children(
+			h.h1("Blog"),
+			h.p
+				.class("lede")
+				.children(
+					"Notes on building Prosody, and what changes in each release."
+				),
+			h.ol
+				.class("posts")
+				.children(
+					posts.map((post) =>
+						h.li(
+							h.p.class("label").children(dayOf(post.date)),
+							h.h2(h.a.attr("href", postHref(post)).children(post.title)),
+							h.p(post.summary)
+						)
 					)
 				)
-			),
-		]
-	),
-];
+		);
 
-export const postView = (
-	post: Page,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => [
-	h.article(
-		[h.Class("column")],
-		[
-			h.p([h.Class("label")], [dayOf(post.date)]),
-			h.h1([], [post.title]),
-			h.p([h.Class("lede")], [post.summary]),
-			proseView(post.document, h),
-			h.p([h.Class("turns")], [h.a([h.Href(blogRouter())], ["← All posts"])]),
-		]
-	),
-];
+export const postView = (h: Html.H<SiteMessage>, post: Page) =>
+	h.article
+		.class("column")
+		.children(
+			h.p.class("label").children(dayOf(post.date)),
+			h.h1(post.title),
+			h.p.class("lede").children(post.summary),
+			proseView(h, post.document),
+			h.p
+				.class("turns")
+				.children(h.a.attr("href", blogHref).children("← All posts"))
+		);

@@ -1,14 +1,16 @@
+import type { View } from "@effect/ui";
+import { Mount } from "@effect/ui";
+import type { Html } from "@effect/ui/html";
 import type { Contents } from "@prosody/domain/Reading/Copy";
 import { Clock, Effect, Option, Schema, Stream } from "effect";
-import { Dom, Mount } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
 
 import { effectiveTheme } from "./Appearance.ts";
-import type { PageFit, PageTone } from "./Appearance.ts";
+import type { Appearance, PageFit, PageTone } from "./Appearance.ts";
 import { copyUrl } from "./Copy.ts";
+import type { HubShared } from "./HubContract.ts";
 import { backIcon, chevRightIcon } from "./Icons.ts";
-import { Message } from "./Model.ts";
-import type { Model, Room } from "./Model.ts";
+import { RoomMessage } from "./RoomContract.ts";
+import type { Room } from "./RoomContract.ts";
 import { isOpen, openerId, panelId } from "./RoomPanels.ts";
 import { changed, fillOf, segmentView, themeRowView } from "./RoomParts.ts";
 
@@ -22,12 +24,12 @@ const EDGE = 0.25;
 
 export type Turn = "prev" | "next" | "toggle" | "none";
 
-interface Point {
+export interface Point {
 	readonly x: number;
 	readonly y: number;
 }
 
-interface Sheet {
+export interface Sheet {
 	readonly left: number;
 	readonly width: number;
 }
@@ -60,75 +62,97 @@ const pointOf = (touch: Touch | undefined): Point => ({
 	y: touch?.clientY ?? 0,
 });
 
-type Leafed =
-	| typeof Message.TurnedPage.Type
-	| typeof Message.ToggledChrome.Type;
+interface Leafing {
+	index: number;
+}
 
-export const Leaf = Mount.defineStream("Leaf", {
-	args: { index: Schema.Int },
-	messages: [Message.ShowedPage, Message.TurnedPage, Message.ToggledChrome],
-	execute: ({ element, index }) => {
-		const turn = (from: Point, to: Point): Stream.Stream<Leafed> => {
-			const turned = turnOf(from, to, element.getBoundingClientRect());
+const turnFrom = (
+	figure: HTMLElement,
+	leafing: Leafing,
+	from: Point,
+	to: Point
+): Stream.Stream<RoomMessage> => {
+	const turned = turnOf(from, to, figure.getBoundingClientRect());
 
-			if (turned === "none") {
-				return Stream.empty;
-			}
+	if (turned === "none") {
+		return Stream.empty;
+	}
 
-			if (turned === "toggle") {
-				return Stream.succeed(Message.ToggledChrome());
-			}
+	if (turned === "toggle") {
+		return Stream.succeed(RoomMessage.ToggledChrome());
+	}
 
-			return Stream.succeed(
-				Message.TurnedPage({ index: turned === "next" ? index + 1 : index - 1 })
-			);
-		};
+	return Stream.succeed(
+		RoomMessage.TurnedPage({
+			index: turned === "next" ? leafing.index + 1 : leafing.index - 1,
+		})
+	);
+};
+
+const clicksOn = (
+	figure: HTMLElement,
+	leafing: Leafing
+): Stream.Stream<RoomMessage> =>
+	Stream.fromEventListener<PointerEvent>(figure, "pointerdown").pipe(
+		Stream.filter((down) => down.pointerType === "mouse" && down.button === 0),
+		Stream.switchMap((down) =>
+			Stream.fromEventListener<PointerEvent>(figure, "pointerup").pipe(
+				Stream.take(1),
+				Stream.flatMap((up) =>
+					up.pointerType === "mouse"
+						? turnFrom(
+								figure,
+								leafing,
+								{ x: down.clientX, y: down.clientY },
+								{ x: up.clientX, y: up.clientY }
+							)
+						: Stream.empty
+				)
+			)
+		)
+	);
+
+const touchesOn = (
+	figure: HTMLElement,
+	leafing: Leafing
+): Stream.Stream<RoomMessage> =>
+	Stream.fromEventListener<TouchEvent>(figure, "touchstart").pipe(
+		Stream.switchMap((start) =>
+			start.touches.length > 1 || isZoomed()
+				? Stream.empty
+				: Stream.fromEventListener<TouchEvent>(figure, "touchend").pipe(
+						Stream.take(1),
+						Stream.flatMap((end) =>
+							turnFrom(
+								figure,
+								leafing,
+								pointOf(start.changedTouches[0]),
+								pointOf(end.changedTouches[0])
+							)
+						)
+					)
+		)
+	);
+
+export const Leaf = Mount.makeStream(
+	"Leaf",
+	{ args: { index: Schema.Int } },
+	(figure: HTMLElement, args, changes): Stream.Stream<RoomMessage> => {
+		const leafing: Leafing = { index: args.index };
+
+		const followed = changes.pipe(
+			Stream.tap(({ index }) =>
+				Effect.sync(() => {
+					leafing.index = index;
+				})
+			),
+			Stream.drain
+		);
 
 		const shown = Stream.fromEffect(
 			Effect.map(Clock.currentTimeMillis, (at) =>
-				Message.ShowedPage({ index, at })
+				RoomMessage.ShowedPage({ index: args.index, at })
 			).pipe(Effect.delay("1 second"))
-		);
-
-		const clicks = Stream.fromEventListener<PointerEvent>(
-			element,
-			"pointerdown"
-		).pipe(
-			Stream.filter(
-				(down) => down.pointerType === "mouse" && down.button === 0
-			),
-			Stream.switchMap((down) =>
-				Stream.fromEventListener<PointerEvent>(element, "pointerup").pipe(
-					Stream.take(1),
-					Stream.flatMap((up) =>
-						up.pointerType === "mouse"
-							? turn(
-									{ x: down.clientX, y: down.clientY },
-									{ x: up.clientX, y: up.clientY }
-								)
-							: Stream.empty
-					)
-				)
-			)
-		);
-
-		const touches = Stream.fromEventListener<TouchEvent>(
-			element,
-			"touchstart"
-		).pipe(
-			Stream.switchMap((start) =>
-				start.touches.length > 1 || isZoomed()
-					? Stream.empty
-					: Stream.fromEventListener<TouchEvent>(element, "touchend").pipe(
-							Stream.take(1),
-							Stream.flatMap((end) =>
-								turn(
-									pointOf(start.changedTouches[0]),
-									pointOf(end.changedTouches[0])
-								)
-							)
-						)
-			)
 		);
 
 		const atTop = Stream.fromEffect(
@@ -139,33 +163,18 @@ export const Leaf = Mount.defineStream("Leaf", {
 			})
 		).pipe(Stream.drain);
 
-		return Stream.merge(
-			Stream.merge(atTop, shown),
-			Stream.merge(clicks, touches)
+		return Stream.mergeAll(
+			[
+				atTop,
+				shown,
+				clicksOn(figure, leafing),
+				touchesOn(figure, leafing),
+				followed,
+			],
+			{ concurrency: "unbounded" }
 		);
-	},
-});
-
-export const GoTo = Mount.defineStream("GoTo", {
-	messages: [Message.JumpedToPage],
-	execute: ({ element }) =>
-		Dom.streamFromEventFilterMapPreventDefault({
-			target: element,
-			type: "submit",
-			filterMapEvent: () => {
-				const field = element.querySelector("input");
-
-				const page =
-					field instanceof HTMLInputElement
-						? Math.round(Number(field.value))
-						: 0;
-
-				return Option.some(
-					Message.JumpedToPage({ page: Number.isFinite(page) ? page : 0 })
-				);
-			},
-		}),
-});
+	}
+);
 
 export const headingAt = (contents: Contents, shown: number): number =>
 	contents.headings.findLastIndex(({ page }) => page <= shown + 1);
@@ -184,57 +193,50 @@ const FIGURE_TONE: Readonly<Record<PageTone, string>> = {
 	inverted: " is-inverted",
 };
 
-const isInk = (model: Model): boolean =>
-	effectiveTheme(model.appearance.theme, model.systemDark) === "dark";
+const isInk = (hub: HubShared): boolean =>
+	effectiveTheme(hub.appearance.theme, hub.systemDark) === "dark";
 
 export const pagesView = (
-	model: Model,
+	h: Html.H<RoomMessage>,
+	hub: HubShared,
 	room: Room,
-	contents: Contents,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
+	contents: Contents
+): View.Children<RoomMessage, never> => {
 	const { shown } = room;
 	const count = contents.pictures.length;
 
 	const picture = (index: number) =>
 		copyUrl(room.work, `pictures/${contents.pictures[index] ?? ""}`);
 
-	const tone = isInk(model) ? FIGURE_TONE[model.appearance.pageTone] : "";
-
-	const ahead =
-		shown + 1 < count
-			? [
-					h.img([
-						h.Class("pages-ahead"),
-						h.Src(picture(shown + 1)),
-						h.Alt(""),
-						h.AriaHidden(true),
-					]),
-				]
-			: [];
+	const tone = isInk(hub) ? FIGURE_TONE[hub.appearance.pageTone] : "";
 
 	return [
-		h.keyed("figure")(
-			String(shown),
-			[
-				h.Id(PRINTED),
-				h.Class(`pages-figure${FIGURE_FIT[model.appearance.pageFit]}${tone}`),
-				h.Title(
-					"Tap the left or right edge to turn the page; tap the middle to show or hide the controls"
-				),
-				h.OnMount(Leaf({ index: shown })),
-			],
-			[h.img([h.Src(picture(shown)), h.Alt(pageLabel(shown, count))])]
-		),
-		...ahead,
+		h.figure
+			.key(String(shown))
+			.id(PRINTED)
+			.class(`pages-figure${FIGURE_FIT[hub.appearance.pageFit]}${tone}`)
+			.attr(
+				"title",
+				"Tap the left or right edge to turn the page; tap the middle to show or hide the controls"
+			)
+			.onMount(Leaf({ index: shown }))
+			.children(
+				h.img.attrs({ src: picture(shown), alt: pageLabel(shown, count) })
+			),
+		shown + 1 < count &&
+			h.img.class("pages-ahead").attrs({
+				src: picture(shown + 1),
+				alt: "",
+				"aria-hidden": "true",
+			}),
 	];
 };
 
 export const pagesBarView = (
+	h: Html.H<RoomMessage>,
 	room: Room,
-	contents: Contents,
-	h: HtmlBuilder<Message>
-): Html => {
+	contents: Contents
+): View.Content<RoomMessage> => {
 	const count = contents.pictures.length;
 
 	const page = Math.round(
@@ -244,210 +246,192 @@ export const pagesBarView = (
 	const label = `Page ${page} of ${count}`;
 	const read = Math.round((page / Math.max(1, count)) * 100);
 
-	return h.nav(
-		[
-			h.Class(room.chromeHidden ? "pages-bar is-hidden" : "pages-bar"),
-			h.AriaLabel("Page navigation"),
-			h.OnFocusEnter(Message.SetChromeHidden({ hidden: false })),
-		],
-		[
-			h.div(
-				[h.Class("pages-bar-inner")],
-				[
-					h.button(
-						[
-							h.Type("button"),
-							h.Class("icon-btn"),
-							h.AriaLabel("Previous page"),
-							h.Disabled(room.shown <= 0),
-							h.OnClick(Message.TurnedPage({ index: room.shown - 1 })),
-						],
-						[backIcon(h)]
+	return h.nav
+		.class(room.chromeHidden ? "pages-bar is-hidden" : "pages-bar")
+		.attr("aria-label", "Page navigation")
+		.on("focusin", ({ within }) =>
+			within ? undefined : RoomMessage.SetChromeHidden({ hidden: false })
+		)
+		.children(
+			h.div.class("pages-bar-inner").children(
+				h.button
+					.attr("type", "button")
+					.class("icon-btn")
+					.attr("aria-label", "Previous page")
+					.disabled(room.shown <= 0)
+					.on("click", () => RoomMessage.TurnedPage({ index: room.shown - 1 }))
+					.children(backIcon(h)),
+				h.div.class("pages-bar-mid").children(
+					h.div.class("scrubber-wrap").children(
+						h.label
+							.class("sr-only")
+							.attr("for", "page-range")
+							.children("Page number"),
+						h.input
+							.id("page-range")
+							.class("scrubber")
+							.attrs({
+								type: "range",
+								min: "1",
+								max: String(Math.max(1, count)),
+								step: "1",
+								"aria-valuetext": label,
+							})
+							.value(String(page))
+							.style({ "--val": fillOf(page - 1, count - 1) })
+							.on("input", ({ value }) =>
+								RoomMessage.ScrubbedAudio({ time: Number(value) })
+							)
+							.on("change", ({ value }) =>
+								RoomMessage.TurnedPage({
+									index: Math.round(Number(value)) - 1,
+								})
+							)
 					),
-					h.div(
-						[h.Class("pages-bar-mid")],
-						[
-							h.div(
-								[h.Class("scrubber-wrap")],
-								[
-									h.label(
-										[h.Class("sr-only"), h.For("page-range")],
-										["Page number"]
-									),
-									h.input([
-										h.Id("page-range"),
-										h.Class("scrubber"),
-										h.Type("range"),
-										h.Min("1"),
-										h.Max(String(Math.max(1, count))),
-										h.Step("1"),
-										h.Value(String(page)),
-										h.AriaValuetext(label),
-										h.Style({ "--val": fillOf(page - 1, count - 1) }),
-										h.OnInput((value) =>
-											Message.ScrubbedAudio({ time: Number(value) })
-										),
-										h.OnChange((value) =>
-											Message.TurnedPage({
-												index: Math.round(Number(value)) - 1,
-											})
-										),
-									]),
-								]
-							),
-							h.button(
-								[
-									h.Type("button"),
-									h.Id(openerId("jump")),
-									h.Class("page-jump-btn tabular"),
-									h.AriaLabel(`${label}. Go to a page`),
-									h.AriaExpanded(isOpen(room, "jump")),
-									h.OnClick(
-										Message.OpenedPanel({
-											panel: "jump",
-											fromPlayerSheet: false,
-										})
-									),
-								],
-								[`${label} · ${read}%`]
-							),
-						]
-					),
-					h.button(
-						[
-							h.Type("button"),
-							h.Class("icon-btn"),
-							h.AriaLabel("Next page"),
-							h.Disabled(room.shown + 1 >= count),
-							h.OnClick(Message.TurnedPage({ index: room.shown + 1 })),
-						],
-						[chevRightIcon(h)]
-					),
-				]
-			),
-		]
-	);
+					h.button
+						.attr("type", "button")
+						.id(openerId("jump"))
+						.class("page-jump-btn tabular")
+						.attrs({
+							"aria-label": `${label}. Go to a page`,
+							"aria-expanded": isOpen(room, "jump") ? "true" : "false",
+						})
+						.on("click", () =>
+							RoomMessage.OpenedPanel({
+								panel: "jump",
+								fromPlayerSheet: false,
+							})
+						)
+						.children(`${label} · ${read}%`)
+				),
+				h.button
+					.attr("type", "button")
+					.class("icon-btn")
+					.attr("aria-label", "Next page")
+					.disabled(room.shown + 1 >= count)
+					.on("click", () => RoomMessage.TurnedPage({ index: room.shown + 1 }))
+					.children(chevRightIcon(h))
+			)
+		);
 };
+
+const toneRowView = (h: Html.H<RoomMessage>, appearance: Appearance) =>
+	h.div.class("setting-row").children(
+		h.span.class("setting-name").children("Bright pages"),
+		h.div
+			.class("segmented")
+			.attrs({ role: "group", "aria-label": "Page brightness in dark mode" })
+			.children(
+				segmentView(
+					h,
+					"Original",
+					appearance.pageTone === "original",
+					changed({ ...appearance, pageTone: "original" })
+				),
+				segmentView(
+					h,
+					"Dimmed",
+					appearance.pageTone === "dimmed",
+					changed({ ...appearance, pageTone: "dimmed" })
+				),
+				segmentView(
+					h,
+					"Inverted",
+					appearance.pageTone === "inverted",
+					changed({ ...appearance, pageTone: "inverted" })
+				)
+			)
+	);
 
 export const pageDisplayView = (
-	model: Model,
-	h: HtmlBuilder<Message>
-): Html => {
-	const { appearance } = model;
+	h: Html.H<RoomMessage>,
+	hub: HubShared
+): View.Content<RoomMessage> => {
+	const { appearance } = hub;
 
-	const tones = isInk(model)
-		? [
-				h.div(
-					[h.Class("setting-row")],
-					[
-						h.span([h.Class("setting-name")], ["Bright pages"]),
-						h.div(
-							[
-								h.Class("segmented"),
-								h.Role("group"),
-								h.AriaLabel("Page brightness in dark mode"),
-							],
-							[
-								segmentView(
-									"Original",
-									appearance.pageTone === "original",
-									changed({ ...appearance, pageTone: "original" }),
-									h
-								),
-								segmentView(
-									"Dimmed",
-									appearance.pageTone === "dimmed",
-									changed({ ...appearance, pageTone: "dimmed" }),
-									h
-								),
-								segmentView(
-									"Inverted",
-									appearance.pageTone === "inverted",
-									changed({ ...appearance, pageTone: "inverted" }),
-									h
-								),
-							]
+	return h.div
+		.key("aa")
+		.id(panelId("aa"))
+		.class("popover")
+		.attrs({ role: "dialog", "aria-label": "Page display options" })
+		.children(
+			h.h2.class("popover-title popover-title-spaced").children("Page display"),
+			themeRowView(h, appearance),
+			h.div.class("setting-row").children(
+				h.span.class("setting-name").children("Fit"),
+				h.div
+					.class("segmented")
+					.attrs({ role: "group", "aria-label": "Page fit" })
+					.children(
+						segmentView(
+							h,
+							"Fit page",
+							appearance.pageFit === "page",
+							changed({ ...appearance, pageFit: "page" })
 						),
-					]
-				),
-			]
-		: [];
-
-	return h.keyed("div")(
-		"aa",
-		[
-			h.Id(panelId("aa")),
-			h.Class("popover"),
-			h.Role("dialog"),
-			h.AriaLabel("Page display options"),
-		],
-		[
-			h.h2([h.Class("popover-title popover-title-spaced")], ["Page display"]),
-			themeRowView(appearance, h),
-			h.div(
-				[h.Class("setting-row")],
-				[
-					h.span([h.Class("setting-name")], ["Fit"]),
-					h.div(
-						[h.Class("segmented"), h.Role("group"), h.AriaLabel("Page fit")],
-						[
-							segmentView(
-								"Fit page",
-								appearance.pageFit === "page",
-								changed({ ...appearance, pageFit: "page" }),
-								h
-							),
-							segmentView(
-								"Fit width",
-								appearance.pageFit === "width",
-								changed({ ...appearance, pageFit: "width" }),
-								h
-							),
-						]
-					),
-				]
+						segmentView(
+							h,
+							"Fit width",
+							appearance.pageFit === "width",
+							changed({ ...appearance, pageFit: "width" })
+						)
+					)
 			),
-			...tones,
-		]
-	);
+			isInk(hub) && toneRowView(h, appearance)
+		);
 };
 
+const PAGE_FIELD = "page";
+
+const pageNumberOf = Schema.decodeUnknownOption(Schema.FiniteFromString);
+
+const jumpedTo = (fields: Readonly<Record<string, string>>): RoomMessage =>
+	RoomMessage.JumpedToPage({
+		page: Option.getOrElse(
+			Option.map(pageNumberOf(fields[PAGE_FIELD] ?? ""), Math.round),
+			() => 0
+		),
+	});
+
 export const jumpView = (
+	h: Html.H<RoomMessage>,
 	room: Room,
-	contents: Contents,
-	h: HtmlBuilder<Message>
-): Html => {
+	contents: Contents
+): View.Content<RoomMessage> => {
 	const count = contents.pictures.length;
 
-	return h.keyed("div")(
-		"jump",
-		[
-			h.Id(panelId("jump")),
-			h.Class("popover from-bottom is-centered"),
-			h.Role("dialog"),
-			h.AriaLabel("Go to page"),
-		],
-		[
-			h.h2([h.Class("popover-title")], ["Go to page"]),
-			h.form(
-				[h.Class("goto-form"), h.OnMount(GoTo())],
-				[
-					h.label(
-						[h.Class("sr-only"), h.For("goto-input")],
-						[`Page number (1 to ${count})`]
-					),
-					h.input([
-						h.Id("goto-input"),
-						h.Class("input"),
-						h.Type("number"),
-						h.Min("1"),
-						h.Max(String(count)),
-						h.InputMode("numeric"),
-						h.Attribute("value", String(room.shown + 1)),
-					]),
-					h.button([h.Type("submit"), h.Class("btn btn-primary")], ["Go"]),
-				]
-			),
-		]
-	);
+	return h.div
+		.key("jump")
+		.id(panelId("jump"))
+		.class("popover from-bottom is-centered")
+		.attrs({ role: "dialog", "aria-label": "Go to page" })
+		.children(
+			h.h2.class("popover-title").children("Go to page"),
+			h.form
+				.class("goto-form")
+				.on("submit", ({ fields }) => jumpedTo(fields), {
+					preventDefault: true,
+				})
+				.children(
+					h.label
+						.class("sr-only")
+						.attr("for", "goto-input")
+						.children(`Page number (1 to ${count})`),
+					h.input
+						.id("goto-input")
+						.class("input")
+						.attrs({
+							name: PAGE_FIELD,
+							type: "number",
+							min: "1",
+							max: String(count),
+							inputmode: "numeric",
+							value: String(room.shown + 1),
+						}),
+					h.button
+						.attr("type", "submit")
+						.class("btn btn-primary")
+						.children("Go")
+				)
+		);
 };

@@ -2,7 +2,7 @@
 
 ## Decision
 
-The reading room (`packages/web/src/Timeline.ts`, `packages/web/src/Rooms.ts`, `packages/web/src/Pages.ts`, `packages/web/src/Main.ts`, `packages/web/src/Places.ts`, `packages/web/src/RoomSubscriptions.ts`) follows six rules:
+The reading room (`packages/web/src/Timeline.ts`, `packages/web/src/Rooms.ts`, `packages/web/src/Pages.ts`, `packages/web/src/Room.ts`, `packages/web/src/RoomUpdate.ts`, `packages/web/src/Places.ts`, `packages/web/src/RoomSubscriptions.ts`) follows six rules:
 
 - **Steady highlight**: `sentenceAt` picks the last aligned sentence whose `start <= time`, ignoring `end`, so the highlight holds through pauses.
 - **Unaligned text seek**: `startOf` plays from the first aligned sentence at or after the clicked sentence.

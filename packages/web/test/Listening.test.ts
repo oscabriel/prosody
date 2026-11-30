@@ -8,6 +8,7 @@ import { Book } from "../src/Model.ts";
 import { chapterBeside } from "../src/Rooms.ts";
 import { rateLabel, rateOf } from "../src/RoomUpdate.ts";
 import { roomOf } from "../src/Steps.ts";
+import { ALICE, CARL } from "./Fixtures.ts";
 
 describe("a length of audio", () => {
 	it("reads as a clock does", () => {
@@ -52,7 +53,7 @@ const alice = {
 
 describe("what a room with audio alone is hearing", () => {
 	const room = {
-		...roomOf("w-alice", false, 1),
+		...roomOf(ALICE, false, 1),
 		book: Book.Open({ contents: alice, timeline: [] }),
 		time: 700,
 	};
@@ -138,7 +139,7 @@ const carlTimeline: Timeline = [
 
 describe("what a paired room is hearing", () => {
 	const room = {
-		...roomOf("w-carl", false, 1),
+		...roomOf(CARL, false, 1),
 		book: Book.Open({ contents: carl, timeline: carlTimeline }),
 		sentence: Option.some(inSection("ch1.xhtml", "ps-2")),
 		time: 16,

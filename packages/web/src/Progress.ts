@@ -1,8 +1,7 @@
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 
 import { Book } from "./Model.ts";
-import type { Room } from "./Model.ts";
-import type { Spot } from "./Steps.ts";
+import type { Room, Spot } from "./RoomContract.ts";
 import {
 	alignedOf,
 	bookDuration,

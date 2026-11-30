@@ -1,4 +1,4 @@
-import { foldkit } from "@foldkit/vite-plugin";
+import { DevToolsVite } from "@effect/ui-devtools/node";
 import type { Plugin, ServerOptions } from "vite";
 import { build, defineConfig, loadEnv } from "vite";
 
@@ -100,7 +100,11 @@ export default defineConfig(({ mode }) => {
 	}
 
 	return {
-		plugins: [foldkit(), themeBoot(), worker()],
+		plugins: [
+			themeBoot(),
+			worker(),
+			DevToolsVite.plugin({ port: 4774, overlay: { position: "BottomRight" } }),
+		],
 		optimizeDeps: { entries: ["src/entry.ts"] },
 		server,
 	};

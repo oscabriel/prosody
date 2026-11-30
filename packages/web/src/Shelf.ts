@@ -1,6 +1,9 @@
+import { Head } from "@effect/ui";
+import type { Html } from "@effect/ui/html";
+import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Match, Option, Schema } from "effect";
-import type { Document, Html, HtmlBuilder } from "foldkit/html";
 
+import type { HubShared } from "./HubContract.ts";
 import {
 	alertIcon,
 	audioIcon,
@@ -13,11 +16,10 @@ import {
 	syncedIcon,
 	textIcon,
 } from "./Icons.ts";
-import { Message, ShelfSort } from "./Model.ts";
-import type { Model } from "./Model.ts";
+import { ShelfSort } from "./Model.ts";
 import { lastReadOf } from "./Nightstand.ts";
 import { sizeIn } from "./OnDevice.ts";
-import { deskRouter, roomRouter } from "./Route.ts";
+import { deskPath, roomHref } from "./Route.ts";
 import {
 	booksOf,
 	chipsOf,
@@ -34,8 +36,25 @@ import {
 	rowStatusOf,
 	statusOf,
 } from "./ShelfBooks.ts";
-import type { BookKind, BookStatus, ShelfBook } from "./ShelfBooks.ts";
-import { SHELF_SEARCH_ID } from "./ShelfUpdate.ts";
+import type {
+	BookKind,
+	BookStatus,
+	ShelfBook,
+	ShelfSift,
+} from "./ShelfBooks.ts";
+import {
+	clearedShelfFilters,
+	clearedShelfQuery,
+	FocusShelfSearch,
+	INITIAL_SHELF_PAGE,
+	SHELF_SEARCH_ID,
+	selectedShelfLayout,
+	shelfShortcuts,
+	ShelfPageDef,
+	ShelfPageMessage,
+	wentOnline,
+} from "./ShelfUpdate.ts";
+import type { ShelfPageModel } from "./ShelfUpdate.ts";
 import {
 	badgeView,
 	coverView,
@@ -43,36 +62,41 @@ import {
 	offlineBannerView,
 } from "./Ui.ts";
 
-const kindIconView = (
-	kind: BookKind,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
+export {
+	ShelfPageEvents,
+	ShelfPageMessage,
+	ShelfPageModel,
+	ShelfPageProps,
+} from "./ShelfUpdate.ts";
+
+type H = Html.H<ShelfPageMessage>;
+
+const siftOf = (hub: HubShared, model: ShelfPageModel): ShelfSift => ({
+	isOnline: hub.isOnline,
+	shelfUi: model,
+});
+
+const kindIconView = (h: H, kind: BookKind) =>
 	Match.value(kind).pipe(
-		Match.when("synced", () => [syncedIcon(h)]),
-		Match.when("audio", () => [audioIcon(h)]),
-		Match.when("pages", () => [pagesIcon(h)]),
-		Match.when("text", () => [textIcon(h)]),
+		Match.when("synced", () => syncedIcon(h)),
+		Match.when("audio", () => audioIcon(h)),
+		Match.when("pages", () => pagesIcon(h)),
+		Match.when("text", () => textIcon(h)),
 		Match.orElse(() => [])
 	);
 
-const kindNoteView = (
-	kind: BookKind,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	kind === "unknown" || kind === "none"
-		? []
-		: [h.span([h.Class("sr-only")], [KIND_LABEL[kind]])];
+const kindNoteView = (h: H, kind: BookKind) =>
+	kind !== "unknown" &&
+	kind !== "none" &&
+	h.span.class("sr-only").children(KIND_LABEL[kind]);
 
-const coverChipsView = (
-	book: ShelfBook,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
+const coverChipsView = (h: H, book: ShelfBook) => {
 	if (book.state === "failed") {
 		return [
-			h.span(
-				[h.Class("cover-chip is-danger"), h.Title("Needs attention")],
-				[alertIcon(h)]
-			),
+			h.span
+				.class("cover-chip is-danger")
+				.attr("title", "Needs attention")
+				.children(alertIcon(h)),
 		];
 	}
 
@@ -80,10 +104,10 @@ const coverChipsView = (
 		book.kind === "audio" ||
 		book.kind === "pages"
 		? [
-				h.span(
-					[h.Class("cover-chip"), h.Title(KIND_LABEL[book.kind])],
-					kindIconView(book.kind, h)
-				),
+				h.span
+					.class("cover-chip")
+					.attr("title", KIND_LABEL[book.kind])
+					.children(kindIconView(h, book.kind)),
 			]
 		: [];
 };
@@ -96,53 +120,51 @@ const STATE_CLASS = {
 	danger: "book-card-state is-danger",
 };
 
-const cardStatusView = (
-	status: Option.Option<BookStatus>,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	Option.match(status, {
-		onNone: () => [],
-		onSome: ({ text, tone, isKept: hasKeptMark }) => [
-			h.span(
-				[h.Class(STATE_CLASS[tone])],
-				hasKeptMark ? [keptIcon(h), h.span([], [text])] : [h.span([], [text])]
-			),
-		],
-	});
+const cardStatusView = (h: H, status: Option.Option<BookStatus>) =>
+	Option.getOrUndefined(
+		Option.map(status, ({ text, tone, isKept: hasKeptMark }) =>
+			h.span
+				.class(STATE_CLASS[tone])
+				.children(hasKeptMark && keptIcon(h), h.span.children(text))
+		)
+	);
 
-const cardView = (
-	book: ShelfBook,
-	isOnline: boolean,
-	h: HtmlBuilder<Message>
-): Html => {
+const cardView = (h: H, book: ShelfBook, isOnline: boolean) => {
 	const isOpenable = isAvailable(book, isOnline);
 
 	const inner = [
-		coverView(book.id, book.title, hasCover(book), coverChipsView(book, h), h),
-		h.p(
-			[h.Class("book-card-title"), h.Dir("auto"), h.Title(book.title)],
-			[book.title]
-		),
-		h.p(
-			[h.Class("book-card-author"), h.Dir("auto"), h.Title(book.author)],
-			[book.author]
-		),
-		...kindNoteView(book.kind, h),
-		...cardStatusView(statusOf(book, isOnline), h),
+		coverView(h, {
+			work: book.id,
+			title: book.title,
+			hasCopy: hasCover(book),
+			badges: coverChipsView(h, book),
+		}),
+		h.p
+			.class("book-card-title")
+			.attrs({ dir: "auto", title: book.title })
+			.children(book.title),
+		h.p
+			.class("book-card-author")
+			.attrs({ dir: "auto", title: book.author })
+			.children(book.author),
+		kindNoteView(h, book.kind),
+		cardStatusView(h, statusOf(book, isOnline)),
 	];
 
-	return h.keyed("li")(
-		book.id,
-		[h.Class(isOpenable ? "book-card" : "book-card is-inert")],
-		[
+	return h.li
+		.key(book.id)
+		.class(isOpenable ? "book-card" : "book-card is-inert")
+		.children(
 			isOpenable
-				? h.a(
-						[h.Class("book-card-link"), h.Href(roomRouter({ work: book.id }))],
-						inner
-					)
-				: h.div([h.Class("book-card-link"), h.AriaDisabled(true)], inner),
-		]
-	);
+				? h.a
+						.class("book-card-link")
+						.attr("href", roomHrefOf(book))
+						.children(inner)
+				: h.div
+						.class("book-card-link")
+						.attr("aria-disabled", "true")
+						.children(inner)
+		);
 };
 
 const TONE_BADGE = {
@@ -151,205 +173,165 @@ const TONE_BADGE = {
 	danger: "danger",
 } as const;
 
-const rowBadgesView = (
-	book: ShelfBook,
-	isOnline: boolean,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
-	const kept = isKept(book)
-		? [
-				h.span(
-					[h.Class("badge badge-ok"), h.Title("Kept on this device")],
-					[
-						keptIcon(h),
-						h.span([h.Class("sr-only")], ["Kept on this device, "]),
-						h.span([], [sizeIn(book.keptBytes)]),
-					]
-				),
-			]
-		: [];
-
+const rowBadgesView = (h: H, book: ShelfBook, isOnline: boolean) => {
 	const { text, tone } = rowStatusOf(book, isOnline);
 
-	return text === ""
-		? kept
-		: [...kept, badgeView(text, TONE_BADGE[tone], false, h)];
+	return [
+		isKept(book) &&
+			h.span
+				.class("badge badge-ok")
+				.attr("title", "Kept on this device")
+				.children(
+					keptIcon(h),
+					h.span.class("sr-only").children("Kept on this device, "),
+					h.span.children(sizeIn(book.keptBytes))
+				),
+		text !== "" && badgeView(h, text, TONE_BADGE[tone], false),
+	];
 };
 
-const rowView = (
-	book: ShelfBook,
-	isOnline: boolean,
-	h: HtmlBuilder<Message>
-): Html => {
+const rowView = (h: H, book: ShelfBook, isOnline: boolean) => {
 	const isOpenable = isAvailable(book, isOnline);
 
 	const inner = [
-		coverView(book.id, book.title, hasCover(book), [], h),
-		h.div(
-			[h.Class("book-row-main")],
-			[
-				h.p(
-					[h.Class("book-row-title"), h.Dir("auto"), h.Title(book.title)],
-					[book.title]
-				),
-				h.p(
-					[h.Class("book-row-author"), h.Dir("auto"), h.Title(book.author)],
-					[book.author]
-				),
-			]
-		),
-		h.div([h.Class("book-row-end")], rowBadgesView(book, isOnline, h)),
+		coverView(h, {
+			work: book.id,
+			title: book.title,
+			hasCopy: hasCover(book),
+			badges: [],
+		}),
+		h.div
+			.class("book-row-main")
+			.children(
+				h.p
+					.class("book-row-title")
+					.attrs({ dir: "auto", title: book.title })
+					.children(book.title),
+				h.p
+					.class("book-row-author")
+					.attrs({ dir: "auto", title: book.author })
+					.children(book.author)
+			),
+		h.div.class("book-row-end").children(rowBadgesView(h, book, isOnline)),
 	];
 
-	return h.keyed("li")(
-		book.id,
-		[h.Class(isOpenable ? "book-row" : "book-row is-inert")],
-		[
+	return h.li
+		.key(book.id)
+		.class(isOpenable ? "book-row" : "book-row is-inert")
+		.children(
 			isOpenable
-				? h.a(
-						[
-							h.Class("book-row-inner book-row-link"),
-							h.Href(roomRouter({ work: book.id })),
-						],
-						inner
-					)
-				: h.div([h.Class("book-row-inner"), h.AriaDisabled(true)], inner),
-		]
-	);
+				? h.a
+						.class("book-row-inner book-row-link")
+						.attr("href", roomHrefOf(book))
+						.children(inner)
+				: h.div
+						.class("book-row-inner")
+						.attr("aria-disabled", "true")
+						.children(inner)
+		);
 };
 
-const readBarView = (
-	book: ShelfBook,
-	isMissing: boolean,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	Option.match(
-		Option.filter(readOf(book), () => !isMissing),
-		{
-			onNone: () => [],
-			onSome: (percent) => [
-				h.div(
-					[h.Class("read-bar")],
-					[
-						h.span(
-							[h.Class("read-bar-track"), h.AriaHidden(true)],
-							[
-								h.span(
-									[
-										h.Class("read-bar-fill"),
-										h.Style({ "--read": `${percent}%` }),
-									],
-									[]
-								),
-							]
+const readBarView = (h: H, book: ShelfBook, isMissing: boolean) =>
+	Option.getOrUndefined(
+		Option.map(
+			Option.filter(readOf(book), () => !isMissing),
+			(percent) =>
+				h.div.class("read-bar").children(
+					h.span
+						.class("read-bar-track")
+						.attr("aria-hidden", "true")
+						.children(
+							h.span.class("read-bar-fill").style({ "--read": `${percent}%` })
 						),
-						h.span([h.Class("read-bar-label tabular")], [`${percent}% read`]),
-					]
-				),
-			],
-		}
+					h.span.class("read-bar-label tabular").children(`${percent}% read`)
+				)
+		)
 	);
 
-const nightstandCardView = (
-	book: ShelfBook,
-	isOnline: boolean,
-	h: HtmlBuilder<Message>
-): Html => {
+const nightstandCardView = (h: H, book: ShelfBook, isOnline: boolean) => {
 	const isOpenable = isAvailable(book, isOnline);
 	const isMissing = !isOnline && !isKept(book);
 
-	const kept = isKept(book)
-		? [
-				h.span(
-					[
-						h.Class("kept-mark"),
-						h.Title(`Kept on this device (${sizeIn(book.keptBytes)})`),
-					],
-					[keptIcon(h), h.span([h.Class("sr-only")], ["Kept on this device"])]
-				),
-			]
-		: [];
-
 	const inner = [
-		coverView(book.id, book.title, hasCover(book), [], h),
-		h.div(
-			[h.Class("nightstand-meta")],
-			[
-				h.p(
-					[h.Class("nightstand-title"), h.Dir("auto"), h.Title(book.title)],
-					[book.title]
-				),
-				h.p(
-					[h.Class("nightstand-author"), h.Dir("auto"), h.Title(book.author)],
-					[book.author]
-				),
-				h.div(
-					[h.Class("nightstand-foot")],
-					[
-						...kindIconView(book.kind, h),
-						...kindNoteView(book.kind, h),
-						h.span(
-							[h.Class("nightstand-foot-text")],
-							[
-								isMissing
-									? "Not on this device"
-									: lastReadOf(book.device, book.at),
-							]
-						),
-						...kept,
-					]
-				),
-				...readBarView(book, isMissing, h),
-			]
+		coverView(h, {
+			work: book.id,
+			title: book.title,
+			hasCopy: hasCover(book),
+			badges: [],
+		}),
+		h.div.class("nightstand-meta").children(
+			h.p
+				.class("nightstand-title")
+				.attrs({ dir: "auto", title: book.title })
+				.children(book.title),
+			h.p
+				.class("nightstand-author")
+				.attrs({ dir: "auto", title: book.author })
+				.children(book.author),
+			h.div.class("nightstand-foot").children(
+				kindIconView(h, book.kind),
+				kindNoteView(h, book.kind),
+				h.span
+					.class("nightstand-foot-text")
+					.children(
+						isMissing ? "Not on this device" : lastReadOf(book.device, book.at)
+					),
+				isKept(book) &&
+					h.span
+						.class("kept-mark")
+						.attr("title", `Kept on this device (${sizeIn(book.keptBytes)})`)
+						.children(
+							keptIcon(h),
+							h.span.class("sr-only").children("Kept on this device")
+						)
+			),
+			readBarView(h, book, isMissing)
 		),
 	];
 
 	return isOpenable
-		? h.keyed("a")(
-				book.id,
-				[h.Class("nightstand-card"), h.Href(roomRouter({ work: book.id }))],
-				inner
-			)
-		: h.keyed("div")(
-				book.id,
-				[h.Class("nightstand-card is-inert"), h.AriaDisabled(true)],
-				inner
-			);
+		? h.a
+				.key(book.id)
+				.class("nightstand-card")
+				.attr("href", roomHrefOf(book))
+				.children(inner)
+		: h.div
+				.key(book.id)
+				.class("nightstand-card is-inert")
+				.attr("aria-disabled", "true")
+				.children(inner);
 };
 
 const nightstandView = (
-	model: Model,
-	books: ReadonlyArray<ShelfBook>,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
-	const reading = nightstandBooks(model, books);
+	h: H,
+	sift: ShelfSift,
+	books: ReadonlyArray<ShelfBook>
+) => {
+	const reading = nightstandBooks(sift, books);
 
-	return reading.length === 0
-		? []
-		: [
-				h.section(
-					[h.AriaLabelledBy("nightstand-heading")],
-					[
-						h.div(
-							[h.Class("section-head first")],
-							[
-								h.h2(
-									[h.Class("section-title"), h.Id("nightstand-heading")],
-									["On the nightstand"]
-								),
-								h.span(
-									[h.Class("page-count tabular")],
-									[`${reading.length} reading`]
-								),
-							]
-						),
-						h.div(
-							[h.Class("nightstand-rail")],
-							reading.map((book) => nightstandCardView(book, model.isOnline, h))
-						),
-					]
-				),
-			];
+	return (
+		reading.length > 0 &&
+		h.section
+			.attr("aria-labelledby", "nightstand-heading")
+			.children(
+				h.div
+					.class("section-head first")
+					.children(
+						h.h2
+							.class("section-title")
+							.id("nightstand-heading")
+							.children("On the nightstand"),
+						h.span
+							.class("page-count tabular")
+							.children(`${reading.length} reading`)
+					),
+				h.div
+					.class("nightstand-rail")
+					.children(
+						reading.map((book) => nightstandCardView(h, book, sift.isOnline))
+					)
+			)
+	);
 };
 
 const sortOf = (value: string): ShelfSort =>
@@ -361,357 +343,314 @@ const SORTS = [
 	["title", "Sort: Title"],
 ] as const;
 
-const controlsView = (
-	model: Model,
-	books: ReadonlyArray<ShelfBook>,
-	h: HtmlBuilder<Message>
-): Html => {
-	const { query, sort, filter, layout } = model.shelfUi;
+const pressedOf = (isPressed: boolean) => (isPressed ? "true" : "false");
 
-	return h.div(
-		[h.Class("shelf-controls")],
-		[
-			h.div(
-				[h.Class("shelf-toolbar")],
-				[
-					h.div(
-						[h.Class("search-wrap")],
-						[
-							h.span([h.Class("search-icon")], [searchIcon(h)]),
-							h.label(
-								[h.Class("sr-only"), h.For(SHELF_SEARCH_ID)],
-								["Search books by title or author"]
-							),
-							h.input([
-								h.Id(SHELF_SEARCH_ID),
-								h.Class("input input-compact"),
-								h.Type("search"),
-								h.Placeholder("Search title or author…"),
-								h.Autocomplete("off"),
-								h.AriaKeyshortcuts("/"),
-								h.Value(query),
-								h.OnInput((value) => Message.ChangedShelfQuery({ value })),
-							]),
-							h.button(
-								[
-									h.Type("button"),
-									h.Class("search-clear"),
-									h.AriaLabel("Clear search"),
-									h.Hidden(query === ""),
-									h.OnClick(Message.ClearedShelfQuery()),
-								],
-								[closeIcon(h)]
-							),
-						]
+const controlsView = (
+	h: H,
+	hub: HubShared,
+	model: ShelfPageModel,
+	books: ReadonlyArray<ShelfBook>
+) => {
+	const { query, sort, filter } = model;
+	const layout = hub.shelfLayout;
+
+	return h.div.class("shelf-controls").children(
+		h.div.class("shelf-toolbar").children(
+			h.div.class("search-wrap").children(
+				h.span.class("search-icon").children(searchIcon(h)),
+				h.label
+					.class("sr-only")
+					.attr("for", SHELF_SEARCH_ID)
+					.children("Search books by title or author"),
+				h.input
+					.id(SHELF_SEARCH_ID)
+					.class("input input-compact")
+					.attrs({
+						type: "search",
+						placeholder: "Search title or author…",
+						autocomplete: "off",
+						"aria-keyshortcuts": "/",
+					})
+					.value(query)
+					.on("input", ({ value }) =>
+						ShelfPageMessage.ChangedShelfQuery({ value })
 					),
-					h.div(
-						[h.Class("shelf-toolbar-right")],
-						[
-							h.select(
-								[
-									h.Id("shelf-sort"),
-									h.Class("select select-compact"),
-									h.AriaLabel("Sort books"),
-									h.OnChange((value) =>
-										Message.ChangedShelfSort({ sort: sortOf(value) })
-									),
-								],
-								SORTS.map(([value, label]) =>
-									h.option(
-										[h.Value(value), h.Selected(sort === value)],
-										[label]
-									)
-								)
-							),
-							h.div(
-								[
-									h.Class("segmented"),
-									h.Role("group"),
-									h.AriaLabel("Library view"),
-								],
-								[
-									h.button(
-										[
-											h.Type("button"),
-											h.Class("segmented-btn"),
-											h.AriaLabel("Grid view"),
-											h.AriaKeyshortcuts("G"),
-											h.AriaPressed(String(layout === "grid")),
-											h.OnClick(
-												Message.SelectedShelfLayout({ layout: "grid" })
-											),
-										],
-										[gridIcon(h)]
-									),
-									h.button(
-										[
-											h.Type("button"),
-											h.Class("segmented-btn"),
-											h.AriaLabel("List view"),
-											h.AriaKeyshortcuts("L"),
-											h.AriaPressed(String(layout === "list")),
-											h.OnClick(
-												Message.SelectedShelfLayout({ layout: "list" })
-											),
-										],
-										[listIcon(h)]
-									),
-								]
-							),
-						]
-					),
-				]
+				h.button
+					.attrs({
+						type: "button",
+						"aria-label": "Clear search",
+						hidden: query === "" ? "" : undefined,
+					})
+					.class("search-clear")
+					.on("click", ShelfPageMessage.ClearedShelfQuery())
+					.children(closeIcon(h))
 			),
-			h.div(
-				[h.Class("chips"), h.Role("group"), h.AriaLabel("Filter library")],
-				chipsOf(books, filter).map((chip) =>
-					h.keyed("button")(
-						chip.filter,
-						[
-							h.Type("button"),
-							h.Class("chip"),
-							h.AriaPressed(String(filter === chip.filter)),
-							h.OnClick(Message.SelectedShelfFilter({ filter: chip.filter })),
-						],
-						[chip.label]
+			h.div.class("shelf-toolbar-right").children(
+				h.select
+					.id("shelf-sort")
+					.class("select select-compact")
+					.attr("aria-label", "Sort books")
+					.on("change", ({ value }) =>
+						ShelfPageMessage.ChangedShelfSort({ sort: sortOf(value) })
 					)
+					.children(
+						SORTS.map(([value, label]) =>
+							h.option
+								.attr("value", value)
+								.selected(sort === value)
+								.children(label)
+						)
+					),
+				h.div
+					.class("segmented")
+					.attrs({ role: "group", "aria-label": "Library view" })
+					.children(
+						h.button
+							.attrs({
+								type: "button",
+								"aria-label": "Grid view",
+								"aria-keyshortcuts": "G",
+								"aria-pressed": pressedOf(layout === "grid"),
+							})
+							.class("segmented-btn")
+							.on(
+								"click",
+								ShelfPageMessage.SelectedShelfLayout({ layout: "grid" })
+							)
+							.children(gridIcon(h)),
+						h.button
+							.attrs({
+								type: "button",
+								"aria-label": "List view",
+								"aria-keyshortcuts": "L",
+								"aria-pressed": pressedOf(layout === "list"),
+							})
+							.class("segmented-btn")
+							.on(
+								"click",
+								ShelfPageMessage.SelectedShelfLayout({ layout: "list" })
+							)
+							.children(listIcon(h))
+					)
+			)
+		),
+		h.div
+			.class("chips")
+			.attrs({ role: "group", "aria-label": "Filter library" })
+			.children(
+				chipsOf(books, filter).map((chip) =>
+					h.button
+						.key(chip.filter)
+						.attrs({
+							type: "button",
+							"aria-pressed": pressedOf(filter === chip.filter),
+						})
+						.class("chip")
+						.on(
+							"click",
+							ShelfPageMessage.SelectedShelfFilter({ filter: chip.filter })
+						)
+						.children(chip.label)
 				)
-			),
-		]
+			)
 	);
 };
 
 const listingView = (
-	model: Model,
+	h: H,
+	hub: HubShared,
+	sift: ShelfSift,
 	books: ReadonlyArray<ShelfBook>,
-	listed: ReadonlyArray<ShelfBook>,
-	h: HtmlBuilder<Message>
-): Html => {
+	listed: ReadonlyArray<ShelfBook>
+) => {
 	if (listed.length > 0) {
-		return model.shelfUi.layout === "grid"
-			? h.ol(
-					[h.Class("book-grid")],
-					listed.map((book) => cardView(book, model.isOnline, h))
-				)
-			: h.ol(
-					[h.Class("book-list")],
-					listed.map((book) => rowView(book, model.isOnline, h))
-				);
+		return hub.shelfLayout === "grid"
+			? h.ol
+					.class("book-grid")
+					.children(listed.map((book) => cardView(h, book, hub.isOnline)))
+			: h.ol
+					.class("book-list")
+					.children(listed.map((book) => rowView(h, book, hub.isOnline)));
 	}
 
-	if (isKeptOnly(model) && !isSifted(model) && books.length > 0) {
-		return emptyStateView(
-			3,
-			"Nothing kept on this device",
-			"Books you keep on this device open here while you are offline.",
-			[
-				h.button(
-					[
-						h.Type("button"),
-						h.Class("btn btn-secondary"),
-						h.OnClick(Message.ToggledOfflineAll()),
-					],
-					["Show all titles"]
-				),
+	if (isKeptOnly(sift) && !isSifted(sift) && books.length > 0) {
+		return emptyStateView(h, {
+			level: 3,
+			title: "Nothing kept on this device",
+			body: "Books you keep on this device open here while you are offline.",
+			action: [
+				h.button
+					.attr("type", "button")
+					.class("btn btn-secondary")
+					.on("click", ShelfPageMessage.ToggledOfflineAll())
+					.children("Show all titles"),
 			],
-			h
-		);
+		});
 	}
 
-	return emptyStateView(
-		3,
-		"No matching books",
-		"Nothing on the shelf matches your current search or filter.",
-		[
-			h.button(
-				[
-					h.Type("button"),
-					h.Class("btn btn-secondary"),
-					h.OnClick(Message.ClearedShelfFilters()),
-				],
-				["Clear filters"]
-			),
+	return emptyStateView(h, {
+		level: 3,
+		title: "No matching books",
+		body: "Nothing on the shelf matches your current search or filter.",
+		action: [
+			h.button
+				.attr("type", "button")
+				.class("btn btn-secondary")
+				.on("click", ShelfPageMessage.ClearedShelfFilters())
+				.children("Clear filters"),
 		],
-		h
-	);
+	});
 };
 
 const libraryView = (
-	model: Model,
-	books: ReadonlyArray<ShelfBook>,
-	h: HtmlBuilder<Message>
-): Html => {
-	const listed = listedBooks(model, books);
+	h: H,
+	hub: HubShared,
+	model: ShelfPageModel,
+	books: ReadonlyArray<ShelfBook>
+) => {
+	const sift = siftOf(hub, model);
+	const listed = listedBooks(sift, books);
 
-	return h.section(
-		[h.AriaLabelledBy("library-heading")],
-		[
-			h.div(
-				[h.Class("section-head")],
-				[
-					h.h2(
-						[h.Class("section-title"), h.Id("library-heading")],
-						["Every work"]
-					),
-					h.span(
-						[h.Class("page-count tabular"), h.AriaLive("polite")],
-						[
-							listed.length === books.length
-								? ""
-								: `${listed.length} of ${books.length}`,
-						]
-					),
-				]
-			),
-			controlsView(model, books, h),
-			listingView(model, books, listed, h),
-		]
+	return h.section.attr("aria-labelledby", "library-heading").children(
+		h.div.class("section-head").children(
+			h.h2.class("section-title").id("library-heading").children("Every work"),
+			h.span
+				.class("page-count tabular")
+				.attr("aria-live", "polite")
+				.children(
+					listed.length === books.length
+						? ""
+						: `${listed.length} of ${books.length}`
+				)
+		),
+		controlsView(h, hub, model, books),
+		listingView(h, hub, sift, books, listed)
 	);
 };
 
 const offlineView = (
-	model: Model,
-	books: ReadonlyArray<ShelfBook>,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
-	if (model.isOnline) {
-		return [];
-	}
-
-	const toggle = books.some((book) => !isKept(book))
-		? [
-				h.button(
-					[
-						h.Type("button"),
-						h.Class("btn btn-secondary btn-sm"),
-						h.OnClick(Message.ToggledOfflineAll()),
-					],
-					[model.shelfUi.showAllOffline ? "Kept only" : "Show all titles"]
-				),
-			]
-		: [];
-
-	return [
-		offlineBannerView(
-			offlineNotice(books, model.shelfUi.showAllOffline),
-			toggle,
-			h
-		),
-	];
-};
+	h: H,
+	hub: HubShared,
+	model: ShelfPageModel,
+	books: ReadonlyArray<ShelfBook>
+) =>
+	!hub.isOnline &&
+	offlineBannerView(h, offlineNotice(books, model.showAllOffline), [
+		books.some((book) => !isKept(book)) &&
+			h.button
+				.attr("type", "button")
+				.class("btn btn-secondary btn-sm")
+				.on("click", ShelfPageMessage.ToggledOfflineAll())
+				.children(model.showAllOffline ? "Kept only" : "Show all titles"),
+	]);
 
 const SKELETONS = ["82%", "74%", "88%", "70%", "80%", "76%"];
 
-const headerView = (status: string, h: HtmlBuilder<Message>): Html =>
-	h.div(
-		[h.Class("page-header")],
-		[
-			h.h1([h.Class("page-title")], ["The shelf"]),
-			h.span([h.Class("page-count tabular"), h.AriaLive("polite")], [status]),
-		]
-	);
+const headerView = (h: H, status: string) =>
+	h.div
+		.class("page-header")
+		.children(
+			h.h1.class("page-title").children("The shelf"),
+			h.span
+				.class("page-count tabular")
+				.attr("aria-live", "polite")
+				.children(status)
+		);
 
-const openingView = (h: HtmlBuilder<Message>): Html =>
-	h.section(
-		[h.AriaBusy(true), h.AriaLabel("Opening the shelf")],
-		[
-			headerView("Opening the shelf…", h),
-			h.div(
-				[h.Class("book-grid"), h.AriaHidden(true)],
-				SKELETONS.map((width) =>
-					h.div(
-						[h.Class("skel-card")],
-						[
-							h.div([h.Class("skeleton shelf-skel-cover")], []),
-							h.div(
-								[h.Class("skeleton shelf-skel-title"), h.Style({ width })],
-								[]
-							),
-							h.div([h.Class("skeleton shelf-skel-author")], []),
-						]
+const openingView = (h: H) =>
+	h.section
+		.attrs({ "aria-busy": "true", "aria-label": "Opening the shelf" })
+		.children(
+			headerView(h, "Opening the shelf…"),
+			h.div
+				.class("book-grid")
+				.attr("aria-hidden", "true")
+				.children(
+					SKELETONS.map((width) =>
+						h.div
+							.class("skel-card")
+							.children(
+								h.div.class("skeleton shelf-skel-cover"),
+								h.div.class("skeleton shelf-skel-title").style({ width }),
+								h.div.class("skeleton shelf-skel-author")
+							)
 					)
 				)
-			),
-		]
-	);
+		);
 
-const unreachableOf = (model: Model): string =>
-	Option.match(model.error, {
+const unreachableOf = (hub: HubShared): string =>
+	Option.match(hub.error, {
 		onNone: () => "Can't reach the shelf",
 		onSome: (reason) => `Can't reach the shelf: ${reason}`,
 	});
 
-const statusLineOf = (model: Model, count: number): string =>
-	Option.isSome(model.error) || (Option.isNone(model.shelf) && !model.isOnline)
-		? unreachableOf(model)
+const statusLineOf = (hub: HubShared, count: number): string =>
+	Option.isSome(hub.error) || (Option.isNone(hub.shelf) && !hub.isOnline)
+		? unreachableOf(hub)
 		: countOf(count);
 
-export const shelfView = (model: Model, h: HtmlBuilder<Message>): Document => {
-	const books = booksOf(model);
+const roomHrefOf = (book: ShelfBook): string => roomHref(WorkId.make(book.id));
+
+const shelfView = (h: H, hub: HubShared, model: ShelfPageModel) => {
+	const books = booksOf(hub);
 
 	const isUnreachable =
-		Option.isNone(model.shelf) &&
-		(!model.isOnline || Option.isSome(model.error));
+		Option.isNone(hub.shelf) && (!hub.isOnline || Option.isSome(hub.error));
 
 	if (books.length === 0 && isUnreachable) {
-		return {
-			title: "Prosody",
-			body: h.div(
-				[],
-				[
-					...offlineView(model, books, h),
-					emptyStateView(
-						1,
-						unreachableOf(model),
-						"Books you keep on this device open here while you are offline. The rest of the shelf returns when you are back.",
-						[],
-						h
-					),
-				]
-			),
-		};
+		return h.div.children(
+			offlineView(h, hub, model, books),
+			emptyStateView(h, {
+				level: 1,
+				title: unreachableOf(hub),
+				body: "Books you keep on this device open here while you are offline. The rest of the shelf returns when you are back.",
+				action: [],
+			})
+		);
 	}
 
-	if (!model.hasAnswered && Option.isNone(model.shelf) && !isUnreachable) {
-		return {
-			title: "Prosody",
-			body: h.div([], [openingView(h)]),
-		};
+	if (!hub.hasAnswered && Option.isNone(hub.shelf) && !isUnreachable) {
+		return h.div.children(openingView(h));
 	}
 
 	if (books.length === 0) {
-		return {
-			title: "Prosody",
-			body: h.div(
-				[],
-				[
-					emptyStateView(
-						1,
-						"Nothing on the shelf yet",
-						"Your library lives here. Books with text and audio joined are synced; books with one edition open to read, hear, or turn page by page. Each opens where you left it across your devices.",
-						[
-							h.a(
-								[h.Class("btn btn-primary"), h.Href(deskRouter())],
-								["Ask at the desk"]
-							),
-						],
-						h
-					),
-				]
-			),
-		};
+		return h.div.children(
+			emptyStateView(h, {
+				level: 1,
+				title: "Nothing on the shelf yet",
+				body: "Your library lives here. Books with text and audio joined are synced; books with one edition open to read, hear, or turn page by page. Each opens where you left it across your devices.",
+				action: [
+					h.a
+						.class("btn btn-primary")
+						.attr("href", deskPath)
+						.children("Ask at the desk"),
+				],
+			})
+		);
 	}
 
-	return {
-		title: "Prosody",
-		body: h.div(
-			[],
-			[
-				headerView(statusLineOf(model, books.length), h),
-				...offlineView(model, books, h),
-				...nightstandView(model, books, h),
-				libraryView(model, books, h),
-			]
-		),
-	};
+	return h.div.children(
+		headerView(h, statusLineOf(hub, books.length)),
+		offlineView(h, hub, model, books),
+		nightstandView(h, siftOf(hub, model), books),
+		libraryView(h, hub, model, books)
+	);
 };
+
+export const ShelfPage = ShelfPageDef.make({
+	init: () => INITIAL_SHELF_PAGE,
+	update: {
+		ChangedShelfQuery: ($, { value }) => $.evolve({ query: value }),
+		ClearedShelfQuery: clearedShelfQuery,
+		ClearedShelfFilters: clearedShelfFilters,
+		ChangedShelfSort: ($, { sort }) => $.evolve({ sort }),
+		SelectedShelfFilter: ($, { filter }) => $.evolve({ filter }),
+		SelectedShelfLayout: selectedShelfLayout,
+		ToggledOfflineAll: ($) => $.evolve({ showAllOffline: (shown) => !shown }),
+		PressedSearchShortcut: ($) => $.set($.model).run(FocusShelfSearch.make()),
+		WentOnline: wentOnline,
+	},
+	subscriptions: () => [shelfShortcuts],
+	head: () => [Head.title("Prosody")],
+	view: (h, model) => shelfView(h, h.reads.hub, model),
+});

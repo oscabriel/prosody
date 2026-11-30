@@ -1,7 +1,8 @@
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { View } from "@effect/ui";
+import type { Html } from "@effect/ui/html";
 
-import type { Message } from "./Model.ts";
-import { AppRoute, blogRouter, docsRouter, homeRouter } from "./Route.ts";
+import type { SiteMessage } from "./Model.ts";
+import { AppRoute, blogHref, docsHref, homeHref } from "./Route.ts";
 
 export const SOURCE = "https://github.com/oscabriel/prosody";
 
@@ -12,56 +13,48 @@ const isBlog = (route: AppRoute): boolean =>
 	AppRoute.guards.Blog(route) || AppRoute.guards.Post(route);
 
 const linkView = (
-	h: HtmlBuilder<Message>,
+	h: Html.H<SiteMessage>,
 	href: string,
 	text: string,
 	isHere: boolean
-): Html =>
-	h.a([h.Href(href), h.AriaCurrent(isHere ? "page" : "false")], [text]);
+) =>
+	h.a.attrs({ href, "aria-current": isHere ? "page" : "false" }).children(text);
 
-const headView = (route: AppRoute, h: HtmlBuilder<Message>): Html =>
-	h.header(
-		[h.Class("head")],
-		[
-			h.a([h.Href(homeRouter()), h.Class("wordmark")], ["Prosody"]),
-			h.nav(
-				[h.Class("label"), h.AriaLabel("Site")],
-				[
-					linkView(h, docsRouter(), "Docs", isDocs(route)),
-					linkView(h, blogRouter(), "Blog", isBlog(route)),
-					h.a([h.Href(SOURCE)], ["Source"]),
-				]
-			),
-		]
+const headView = (h: Html.H<SiteMessage>, route: AppRoute) =>
+	h.header.class("head").children(
+		h.a.attr("href", homeHref).class("wordmark").children("Prosody"),
+		h.nav
+			.class("label")
+			.attr("aria-label", "Site")
+			.children(
+				linkView(h, docsHref, "Docs", isDocs(route)),
+				linkView(h, blogHref, "Blog", isBlog(route)),
+				h.a.attr("href", SOURCE).children("Source")
+			)
 	);
 
-const footView = (h: HtmlBuilder<Message>): Html =>
-	h.footer(
-		[h.Class("foot")],
-		[
+const footView = (h: Html.H<SiteMessage>) =>
+	h.footer
+		.class("foot")
+		.children(
 			h.p(
-				[],
-				[
-					"Prosody is open-source software under the MIT licence. Self-hosted on your own machine.",
-				]
+				"Prosody is open-source software under the MIT licence. Self-hosted on your own machine."
 			),
-			h.nav(
-				[h.Class("label"), h.AriaLabel("More")],
-				[
-					h.a([h.Href(docsRouter())], ["Docs"]),
-					h.a([h.Href(blogRouter())], ["Blog"]),
-					h.a([h.Href(SOURCE)], ["Source"]),
-				]
-			),
-		]
-	);
+			h.nav
+				.class("label")
+				.attr("aria-label", "More")
+				.children(
+					h.a.attr("href", docsHref).children("Docs"),
+					h.a.attr("href", blogHref).children("Blog"),
+					h.a.attr("href", SOURCE).children("Source")
+				)
+		);
 
 export const pageView = (
+	h: Html.H<SiteMessage>,
 	route: AppRoute,
-	h: HtmlBuilder<Message>,
-	content: ReadonlyArray<Html>
-): Html =>
-	h.div(
-		[h.Class("site")],
-		[headView(route, h), h.main([], content), footView(h)]
-	);
+	content: View.Input<SiteMessage>
+) =>
+	h.div
+		.class("site")
+		.children(headView(h, route), h.main.children(content), footView(h));

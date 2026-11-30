@@ -1,395 +1,370 @@
+import { Command, Component, UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
 import { Role } from "@prosody/domain/Reader.id";
-import { Effect, Match, Option, Schema } from "effect";
-import { Command } from "foldkit";
-import { load } from "foldkit/navigation";
-import { modifyFields } from "foldkit/struct";
+import { Effect, Option, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
 
 import {
-	createInvite,
-	deleteUserById,
-	fetchInvites,
-	fetchSessions,
-	fetchUsers,
-	forgetReader,
-	reasonOf,
-	renameCurrentSession,
-	revokeInviteById,
-	revokeSessionById,
-	updateUserRole,
-} from "./AuthApi.ts";
-import type { AuthFailure } from "./AuthApi.ts";
-import { AuthState, Message } from "./Model.ts";
-import type { Account, AccountMessage, AuthSession, Model } from "./Model.ts";
-import { loginRouter } from "./Route.ts";
-import type { Return } from "./Steps.ts";
-import { showToast } from "./Ui.ts";
+	CreateInvite,
+	CreatedInvite,
+	Invites,
+	RemoveUser,
+	RenameSession,
+	RevokeInvite,
+	RevokeSession,
+	Sessions,
+	UpdateUserRole,
+	Users,
+} from "./AccountQueries.ts";
+import { FocusPage } from "./Dom.ts";
+import { HubKey, HubRequest } from "./HubContract.ts";
+import { AuthSession, AuthState, AuthUser, ConfirmAction } from "./Model.ts";
 
-const failed = (error: AuthFailure) =>
-	Effect.succeed(Message.FailedAccount({ reason: reasonOf(error) }));
-
-export const leaveSignedOut = forgetReader.pipe(
-	Effect.andThen(load(loginRouter())),
-	Effect.as(Message.CompletedNavigate())
-);
-
-const afterRevoking = (
-	id: string,
-	isCurrent: boolean
-): Effect.Effect<
-	typeof Message.CompletedNavigate.Type | typeof Message.RevokedSession.Type
-> =>
-	isCurrent ? leaveSignedOut : Effect.succeed(Message.RevokedSession({ id }));
-
-export const FetchSessions = Command.define("FetchSessions", {
-	messages: [Message.ReceivedSessions, Message.FailedAccount],
-	execute: fetchSessions.pipe(
-		Effect.map((sessions) => Message.ReceivedSessions({ sessions })),
-		Effect.catch(failed)
-	),
+export const AccountSectionsProps = Schema.Struct({
+	isOnline: Schema.Boolean,
+	isAdmin: Schema.Boolean,
 });
 
-export const FetchInvites = Command.define("FetchInvites", {
-	messages: [Message.ReceivedInvites, Message.FailedAccount],
-	execute: fetchInvites.pipe(
-		Effect.map((invites) => Message.ReceivedInvites({ invites })),
-		Effect.catch(failed)
-	),
+export type AccountSectionsProps = typeof AccountSectionsProps.Type;
+
+export const AccountSectionsModel = Schema.Struct({
+	deviceName: Schema.Option(Schema.String),
+	inviteRole: Role,
+	inviteNote: Schema.String,
+	created: Schema.Option(Schema.String),
+	isCreating: Schema.Boolean,
+	problem: Schema.Option(Schema.String),
+	hasAnswered: Schema.Boolean,
+	confirm: Schema.Option(ConfirmAction),
 });
 
-export const FetchUsers = Command.define("FetchUsers", {
-	messages: [Message.ReceivedUsers, Message.FailedAccount],
-	execute: fetchUsers.pipe(
-		Effect.map((users) => Message.ReceivedUsers({ users })),
-		Effect.catch(failed)
-	),
+export type AccountSectionsModel = typeof AccountSectionsModel.Type;
+
+export const INITIAL_ACCOUNT_SECTIONS: AccountSectionsModel =
+	AccountSectionsModel.make({
+		deviceName: Option.none(),
+		inviteRole: "reader",
+		inviteNote: "",
+		created: Option.none(),
+		isCreating: false,
+		problem: Option.none(),
+		hasAnswered: false,
+		confirm: Option.none(),
+	});
+
+export const AccountSectionsMessage = UiSchema.TaggedEnum({
+	LoadedAccount: {},
+	FailedAccountQuery: { reason: Schema.String },
+	FailedAccount: { reason: Schema.String },
+	ChangedDeviceName: { value: Schema.String },
+	SubmittedDeviceName: {},
+	RenamedDevice: { session: AuthSession },
+	SelectedInviteRole: { role: Role },
+	ChangedInviteNote: { value: Schema.String },
+	SubmittedInvite: {},
+	CreatedInvite: { created: CreatedInvite },
+	ClickedCopyInvite: { url: Schema.String },
+	CopiedInvite: { isCopied: Schema.Boolean },
+	ClickedShareInvite: { url: Schema.String },
+	ClickedChangeRole: { id: Schema.String, role: Role },
+	ChangedRole: { user: AuthUser },
+	RevokedSession: { id: Schema.String, isCurrent: Schema.Boolean },
+	RevokedInvite: { id: Schema.String },
+	RemovedReader: { id: Schema.String },
+	ClickedSignOut: {},
+	RequestedConfirm: { action: ConfirmAction },
+	ConfirmedAction: {},
+	CancelledConfirm: {},
 });
 
-const RenameSession = Command.define("RenameSession", {
-	args: { deviceName: Schema.String },
-	messages: [Message.RenamedDevice, Message.FailedAccount],
-	execute: ({ deviceName }) =>
-		renameCurrentSession(deviceName).pipe(
-			Effect.map((session) => Message.RenamedDevice({ session })),
-			Effect.catch(failed)
-		),
-});
+export type AccountSectionsMessage = typeof AccountSectionsMessage.Type;
 
-const RevokeSession = Command.define("RevokeSession", {
-	args: { id: Schema.String, isCurrent: Schema.Boolean },
-	messages: [
-		Message.RevokedSession,
-		Message.CompletedNavigate,
-		Message.FailedAccount,
-	],
-	execute: ({ id, isCurrent }) =>
-		revokeSessionById(id).pipe(
-			Effect.andThen(afterRevoking(id, isCurrent)),
-			Effect.catch(failed)
-		),
-});
-
-const CreateInvite = Command.define("CreateInvite", {
-	args: { role: Role, note: Schema.String },
-	messages: [Message.CreatedInvite, Message.FailedAccount],
-	execute: ({ role, note }) =>
-		createInvite(role, note).pipe(
-			Effect.map(({ invite, path }) =>
-				Message.CreatedInvite({ invite, url: `${location.origin}${path}` })
-			),
-			Effect.catch(failed)
-		),
-});
-
-const RevokeInvite = Command.define("RevokeInvite", {
-	args: { id: Schema.String },
-	messages: [Message.RevokedInvite, Message.FailedAccount],
-	execute: ({ id }) =>
-		revokeInviteById(id).pipe(
-			Effect.as(Message.RevokedInvite({ id })),
-			Effect.catch(failed)
-		),
-});
-
-const ChangeRole = Command.define("ChangeRole", {
-	args: { id: Schema.String, role: Role },
-	messages: [Message.ChangedRole, Message.FailedAccount],
-	execute: ({ id, role }) =>
-		updateUserRole(id, role).pipe(
-			Effect.map((user) => Message.ChangedRole({ user })),
-			Effect.catch(failed)
-		),
-});
-
-const RemoveReader = Command.define("RemoveReader", {
-	args: { id: Schema.String },
-	messages: [Message.RemovedReader, Message.FailedAccount],
-	execute: ({ id }) =>
-		deleteUserById(id).pipe(
-			Effect.as(Message.RemovedReader({ id })),
-			Effect.catch(failed)
-		),
-});
-
-const CopyInvite = Command.define("CopyInvite", {
-	args: { url: Schema.String },
-	messages: [Message.CopiedInvite],
-	execute: ({ url }) =>
+export const CopyInviteLink = Command.make(
+	"CopyInviteLink",
+	{ args: { url: Schema.String } },
+	({ url }) =>
 		Effect.tryPromise({
 			try: async () => {
 				await navigator.clipboard.writeText(url);
 			},
 			catch: () => "not copied",
 		}).pipe(
-			Effect.as(Message.CopiedInvite({ isCopied: true })),
-			Effect.orElseSucceed(() => Message.CopiedInvite({ isCopied: false }))
-		),
-});
+			Effect.as(AccountSectionsMessage.CopiedInvite({ isCopied: true })),
+			Effect.orElseSucceed(() =>
+				AccountSectionsMessage.CopiedInvite({ isCopied: false })
+			)
+		)
+);
 
-const ShareInvite = Command.define("ShareInvite", {
-	args: { url: Schema.String },
-	messages: [Message.SharedInvite],
-	execute: ({ url }) =>
+export const ShareInviteLink = Command.make(
+	"ShareInviteLink",
+	{ args: { url: Schema.String } },
+	({ url }) =>
 		Effect.tryPromise({
 			try: async () => {
 				await navigator.share({ title: "An invite to Prosody", url });
 			},
 			catch: () => "not shared",
-		}).pipe(Effect.ignore, Effect.as(Message.SharedInvite())),
-});
+		}).pipe(Effect.ignore, Effect.as(Component.noop))
+);
 
-const changeAccount = (
-	model: Model,
-	change: (account: Account) => Account
-): Model => modifyFields(model, { account: change });
+const loadedOrFailed = <A>(
+	result: AsyncResult.AsyncResult<A, string>
+): AccountSectionsMessage | undefined =>
+	AsyncResult.isSuccess(result)
+		? AccountSectionsMessage.LoadedAccount()
+		: Option.getOrUndefined(
+				Option.map(AsyncResult.error(result), (reason) =>
+					AccountSectionsMessage.FailedAccountQuery({ reason })
+				)
+			);
 
-const currentSessionOf = (model: Model): Option.Option<AuthSession> =>
-	Option.orElse(
-		Option.flatMap(model.account.sessions, (sessions) =>
-			Option.fromUndefinedOr(sessions.find((session) => session.current))
-		),
-		() =>
-			AuthState.guards.SignedIn(model.auth) ? model.auth.session : Option.none()
+const failedOrQuiet = <A>(
+	result: AsyncResult.AsyncResult<A, string>
+): AccountSectionsMessage | undefined =>
+	Option.getOrUndefined(
+		Option.map(AsyncResult.error(result), (reason) =>
+			AccountSectionsMessage.FailedAccountQuery({ reason })
+		)
 	);
 
-export const deviceNameIn = (model: Model): string =>
-	Option.getOrElse(model.account.deviceName, () =>
-		Option.match(currentSessionOf(model), {
+const isListed = (props: AccountSectionsProps, model: AccountSectionsModel) =>
+	props.isOnline || model.hasAnswered;
+
+export const AccountSectionsDef = Html.component({
+	name: "AccountSections",
+	props: AccountSectionsProps,
+	model: AccountSectionsModel,
+	message: AccountSectionsMessage,
+	reads: { hub: HubKey },
+	queries: {
+		sessions: {
+			query: Sessions,
+			args: ({ props, model }) => (isListed(props, model) ? {} : undefined),
+			onChange: loadedOrFailed,
+		},
+		invites: {
+			query: Invites,
+			args: ({ props, model }) =>
+				props.isAdmin && isListed(props, model) ? {} : undefined,
+			onChange: failedOrQuiet,
+		},
+		users: {
+			query: Users,
+			args: ({ props, model }) =>
+				props.isAdmin && isListed(props, model) ? {} : undefined,
+			onChange: failedOrQuiet,
+		},
+	},
+	restore: false,
+});
+
+export const sessionsIn = (
+	result: AsyncResult.AsyncResult<ReadonlyArray<AuthSession>, string>
+): Option.Option<ReadonlyArray<AuthSession>> => AsyncResult.value(result);
+
+export const currentSessionOf = (
+	sessions: Option.Option<ReadonlyArray<AuthSession>>,
+	auth: AuthState
+): Option.Option<AuthSession> =>
+	Option.orElse(
+		Option.flatMap(sessions, (listed) =>
+			Option.fromUndefinedOr(listed.find((session) => session.current))
+		),
+		() => (AuthState.guards.SignedIn(auth) ? auth.session : Option.none())
+	);
+
+export const deviceNameIn = (
+	model: AccountSectionsModel,
+	sessions: Option.Option<ReadonlyArray<AuthSession>>,
+	auth: AuthState
+): string =>
+	Option.getOrElse(model.deviceName, () =>
+		Option.match(currentSessionOf(sessions, auth), {
 			onNone: () => "",
 			onSome: (session) => session.deviceName,
 		})
 	);
 
-export const revokeSession = (model: Model, id: string): Return => ({
-	model,
-	commands: [
-		RevokeSession({
-			id,
-			isCurrent: Option.exists(
-				currentSessionOf(model),
-				(session) => session.id === id
-			),
-		}),
-	],
-});
+const OFFLINE_PROBLEM = "Can't reach Prosody while offline.";
 
-export const revokeInvite = (model: Model, id: string): Return => ({
-	model,
-	commands: [RevokeInvite({ id })],
-});
+const withProblem = (
+	model: AccountSectionsModel,
+	problem: string
+): AccountSectionsModel => ({ ...model, problem: Option.some(problem) });
 
-export const removeReader = (model: Model, id: string): Return => ({
-	model,
-	commands: [RemoveReader({ id })],
-});
+const toastOf = (message: string) =>
+	HubRequest.RequestedToast({ message, action: Option.none() });
 
-const renamed = (model: Model, session: AuthSession): Model =>
-	modifyFields(model, {
-		auth: (auth) =>
-			AuthState.guards.SignedIn(auth)
-				? AuthState.SignedIn({ user: auth.user, session: Option.some(session) })
-				: auth,
-		account: (account) => ({
-			...account,
-			deviceName: Option.none(),
-			problem: Option.none(),
-			sessions: Option.map(account.sessions, (sessions) =>
-				sessions.map((other) =>
-					other.id === session.id ? { ...other, ...session } : other
+const failedWith = (reason: string) =>
+	AccountSectionsMessage.FailedAccount({ reason });
+
+export const failedAccountQuery = AccountSectionsDef.update(
+	"FailedAccountQuery",
+	($, { reason }) => ($.props.isOnline ? withProblem($.model, reason) : $.model)
+);
+
+export const submittedDeviceName = AccountSectionsDef.update(
+	"SubmittedDeviceName",
+	($) => {
+		const deviceName = deviceNameIn(
+			$.model,
+			sessionsIn($.queries.sessions),
+			$.reads.hub.auth
+		).trim();
+
+		if (deviceName === "") {
+			return withProblem($.model, "A device needs a name.");
+		}
+
+		return $.props.isOnline
+			? $.run(
+					RenameSession.make({ deviceName }).pipe(
+						Command.match({
+							onSuccess: (session) =>
+								AccountSectionsMessage.RenamedDevice({ session }),
+							onFailure: failedWith,
+						})
+					)
 				)
-			),
-		}),
+			: withProblem($.model, OFFLINE_PROBLEM);
+	}
+);
+
+export const renamedDevice = AccountSectionsDef.update(
+	"RenamedDevice",
+	($, { session }) =>
+		$.evolve({ deviceName: Option.none(), problem: Option.none() })
+			.send(HubKey, HubRequest.RenamedSession({ session }))
+			.send(HubKey, toastOf("Device renamed"))
+);
+
+export const submittedInvite = AccountSectionsDef.update(
+	"SubmittedInvite",
+	($) => {
+		if ($.model.isCreating) {
+			return $.model;
+		}
+
+		return $.props.isOnline
+			? $.evolve({
+					isCreating: true,
+					created: Option.none(),
+					problem: Option.none(),
+				}).run(
+					CreateInvite.make({
+						role: $.model.inviteRole,
+						note: $.model.inviteNote.trim(),
+					}).pipe(
+						Command.match({
+							onSuccess: (created) =>
+								AccountSectionsMessage.CreatedInvite({ created }),
+							onFailure: failedWith,
+						})
+					)
+				)
+			: withProblem($.model, OFFLINE_PROBLEM);
+	}
+);
+
+export const clickedChangeRole = AccountSectionsDef.update(
+	"ClickedChangeRole",
+	($, { id, role }) =>
+		$.props.isOnline
+			? $.run(
+					UpdateUserRole.make({ id, role }).pipe(
+						Command.match({
+							onSuccess: (user) => AccountSectionsMessage.ChangedRole({ user }),
+							onFailure: failedWith,
+						})
+					)
+				)
+			: withProblem($.model, OFFLINE_PROBLEM)
+);
+
+export const revokedSession = AccountSectionsDef.update(
+	"RevokedSession",
+	($, { isCurrent }) =>
+		isCurrent
+			? $.send(HubKey, HubRequest.SignedOutHere())
+			: $.send(HubKey, toastOf("Signed out of that device"))
+);
+
+const revokingSession = (id: string) =>
+	AccountSectionsDef.update(($) => {
+		const isCurrent = Option.exists(
+			currentSessionOf(sessionsIn($.queries.sessions), $.reads.hub.auth),
+			(session) => session.id === id
+		);
+
+		return $.run(
+			RevokeSession.make({ id }).pipe(
+				Command.match({
+					onSuccess: () =>
+						AccountSectionsMessage.RevokedSession({ id, isCurrent }),
+					onFailure: failedWith,
+				})
+			)
+		);
 	});
 
-const offline = (model: Model): Return => ({
-	model: changeAccount(model, (account) => ({
-		...account,
-		problem: Option.some("Can't reach Prosody while offline."),
-	})),
-});
-
-const online = (model: Model, act: () => Return): Return =>
-	model.isOnline ? act() : offline(model);
-
-export const updateAccount = (model: Model, message: AccountMessage): Return =>
-	Match.value(message).pipe(
-		Match.tagsExhaustive({
-			ReceivedSessions: ({ sessions }): Return => ({
-				model: changeAccount(model, (account) => ({
-					...account,
-					sessions: Option.some(sessions),
-				})),
-			}),
-			ReceivedInvites: ({ invites }): Return => ({
-				model: changeAccount(model, (account) => ({
-					...account,
-					invites: Option.some(invites),
-				})),
-			}),
-			ReceivedUsers: ({ users }): Return => ({
-				model: changeAccount(model, (account) => ({
-					...account,
-					users: Option.some(users),
-				})),
-			}),
-			FailedAccount: ({ reason }): Return => ({
-				model: changeAccount(model, (account) => ({
-					...account,
-					isCreating: false,
-					problem: Option.some(reason),
-				})),
-			}),
-			ChangedDeviceName: ({ value }): Return => ({
-				model: changeAccount(model, (account) => ({
-					...account,
-					deviceName: Option.some(value),
-					problem: Option.none(),
-				})),
-			}),
-			SubmittedDeviceName: (): Return => {
-				const deviceName = deviceNameIn(model).trim();
-
-				if (deviceName === "") {
-					return {
-						model: changeAccount(model, (account) => ({
-							...account,
-							problem: Option.some("A device needs a name."),
-						})),
-					};
-				}
-
-				return online(model, () => ({
-					model,
-					commands: [RenameSession({ deviceName })],
-				}));
-			},
-			RenamedDevice: ({ session }): Return => ({
-				model: showToast(renamed(model, session), "Device renamed"),
-			}),
-			SelectedInviteRole: ({ role }): Return => ({
-				model: changeAccount(model, (account) => ({
-					...account,
-					inviteRole: role,
-				})),
-			}),
-			ChangedInviteNote: ({ value }): Return => ({
-				model: changeAccount(model, (account) => ({
-					...account,
-					inviteNote: value,
-				})),
-			}),
-			SubmittedInvite: (): Return =>
-				model.account.isCreating
-					? { model }
-					: online(model, () => ({
-							model: changeAccount(model, (account) => ({
-								...account,
-								isCreating: true,
-								created: Option.none(),
-								problem: Option.none(),
-							})),
-							commands: [
-								CreateInvite({
-									role: model.account.inviteRole,
-									note: model.account.inviteNote.trim(),
-								}),
-							],
-						})),
-			CreatedInvite: ({ invite, url }): Return => ({
-				model: changeAccount(model, (account) => ({
-					...account,
-					isCreating: false,
-					inviteNote: "",
-					created: Option.some(url),
-					invites: Option.some([
-						invite,
-						...Option.getOrElse(account.invites, () => []),
-					]),
-				})),
-			}),
-			ClickedCopyInvite: ({ url }): Return => ({
-				model,
-				commands: [CopyInvite({ url })],
-			}),
-			ClickedShareInvite: ({ url }): Return => ({
-				model,
-				commands: [ShareInvite({ url })],
-			}),
-			SharedInvite: (): Return => ({ model }),
-			CopiedInvite: ({ isCopied }): Return => ({
-				model: showToast(
-					model,
-					isCopied
-						? "Invite link copied"
-						: "Could not copy the link. Select it and copy it by hand."
-				),
-			}),
-			ClickedChangeRole: ({ id, role }): Return =>
-				online(model, () => ({ model, commands: [ChangeRole({ id, role })] })),
-			ChangedRole: ({ user }): Return => ({
-				model: showToast(
-					changeAccount(model, (account) => ({
-						...account,
-						users: Option.map(account.users, (users) =>
-							users.map((other) => (other.id === user.id ? user : other))
-						),
-					})),
-					user.role === "admin"
-						? `${user.displayName} is now an admin`
-						: `${user.displayName} is now a reader`
-				),
-			}),
-			RevokedSession: ({ id }): Return => ({
-				model: showToast(
-					changeAccount(model, (account) => ({
-						...account,
-						sessions: Option.map(account.sessions, (sessions) =>
-							sessions.filter((session) => session.id !== id)
-						),
-					})),
-					"Signed out of that device"
-				),
-			}),
-			RevokedInvite: ({ id }): Return => ({
-				model: showToast(
-					changeAccount(model, (account) => ({
-						...account,
-						invites: Option.map(account.invites, (invites) =>
-							invites.filter((invite) => invite.id !== id)
-						),
-					})),
-					"Invite revoked"
-				),
-			}),
-			RemovedReader: ({ id }): Return => ({
-				model: showToast(
-					changeAccount(model, (account) => ({
-						...account,
-						users: Option.map(account.users, (users) =>
-							users.filter((user) => user.id !== id)
-						),
-					})),
-					"Reader removed"
-				),
-			}),
-		})
+const revokingInvite = (id: string) =>
+	AccountSectionsDef.update(($) =>
+		$.run(
+			RevokeInvite.make({ id }).pipe(
+				Command.match({
+					onSuccess: () => AccountSectionsMessage.RevokedInvite({ id }),
+					onFailure: failedWith,
+				})
+			)
+		)
 	);
+
+const removingReader = (id: string) =>
+	AccountSectionsDef.update(($) =>
+		$.run(
+			RemoveUser.make({ id }).pipe(
+				Command.match({
+					onSuccess: () => AccountSectionsMessage.RemovedReader({ id }),
+					onFailure: failedWith,
+				})
+			)
+		)
+	);
+
+const closingConfirm = AccountSectionsDef.update(($) =>
+	$.evolve({ confirm: Option.none() }).run(FocusPage.make())
+);
+
+export const confirmedAction = AccountSectionsDef.update(
+	"ConfirmedAction",
+	($) =>
+		Option.match($.model.confirm, {
+			onNone: () => $.model,
+			onSome: (action) =>
+				ConfirmAction.match(action, {
+					RevokeSession: ({ id }) =>
+						$.combine(closingConfirm, revokingSession(id)),
+					RevokeInvite: ({ id }) =>
+						$.combine(closingConfirm, revokingInvite(id)),
+					RemoveReader: ({ id }) =>
+						$.combine(closingConfirm, removingReader(id)),
+					Realign: () => $.evolve({ confirm: Option.none() }),
+					Remake: () => $.evolve({ confirm: Option.none() }),
+					RemoveCopy: () => $.evolve({ confirm: Option.none() }),
+					Withdraw: () => $.evolve({ confirm: Option.none() }),
+					Abandon: () => $.evolve({ confirm: Option.none() }),
+					Release: () => $.evolve({ confirm: Option.none() }),
+				}),
+		})
+);
+
+export const roleToastOf = (user: AuthUser): string =>
+	user.role === "admin"
+		? `${user.displayName} is now an admin`
+		: `${user.displayName} is now a reader`;
+
+export const copiedToastOf = (isCopied: boolean): string =>
+	isCopied
+		? "Invite link copied"
+		: "Could not copy the link. Select it and copy it by hand.";

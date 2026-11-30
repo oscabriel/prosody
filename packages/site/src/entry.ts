@@ -1,20 +1,37 @@
-import { Runtime } from "foldkit";
+import { Router } from "@effect/ui";
+import { BrowserRouter, HtmlHydrate } from "@effect/ui/html";
+import { Effect, Layer, Schema } from "effect";
 
-import { init, update, view } from "./Main.ts";
-import { Message, Model } from "./Model.ts";
+import { Site } from "./Main.ts";
+import { AppRoute } from "./Route.ts";
 
-import "./style.css";
-
-Runtime.hydrate(
-	Runtime.makeApplication({
-		Model,
-		init,
-		update,
-		view,
-		container: document.querySelector("#root"),
-		routing: {
-			onUrlRequest: (request) => Message.ClickedLink({ request }),
-			onUrlChange: (url) => Message.ChangedUrl({ url }),
-		},
-	})
+const State = Schema.fromJsonString(
+	Schema.Record(Schema.String, Schema.Unknown)
 );
+
+const Hydrated = Layer.unwrap(
+	Effect.gen(function* () {
+		const root = document.querySelector("#root");
+
+		if (!(root instanceof HTMLElement)) {
+			return yield* Effect.die("The page has no #root to hydrate");
+		}
+
+		const state = yield* Schema.decodeEffect(State)(
+			document.querySelector("#state")?.textContent ?? "{}"
+		);
+
+		return HtmlHydrate.hydrate(Site, Router.props(AppRoute), root, state);
+	})
+).pipe(
+	Layer.provide([
+		BrowserRouter.layer({
+			routes: AppRoute,
+			scroll: true,
+			focus: false,
+			announce: false,
+		}),
+	])
+);
+
+Layer.launch(Hydrated).pipe(Effect.runFork);

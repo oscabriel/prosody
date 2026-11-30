@@ -1,11 +1,11 @@
-import * as Domain from "@alchemy.run/domain";
-import { ReaderApi } from "@prosody/domain/ReaderApi.api";
-import { Effect, Layer, Option } from "effect";
+import { Query, Router } from "@effect/ui";
+import { BrowserHost, BrowserRouter } from "@effect/ui/html";
+import { WorkId } from "@prosody/domain/Library/Work.id";
+import { Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
-import { Socket } from "effect/socket";
-import { Runtime } from "foldkit";
 
+import { AccountCommands, AccountQueries } from "./AccountQueries.ts";
 import {
 	applyAppearance,
 	savedAppearance,
@@ -13,18 +13,15 @@ import {
 	savedRate,
 	savedShelfLayout,
 } from "./Appearance.ts";
-import { savedReader } from "./AuthApi.ts";
+import { AuthApi, savedReader } from "./AuthApi.ts";
+import { AuthCommands, CheckInvite } from "./AuthCommands.ts";
+import { CopyCommands, CopyFiles } from "./Copy.ts";
 import { savedCopies } from "./DeviceCopies.ts";
-import { init, subscriptions, update, view } from "./Main.ts";
-import { Flags, Message, Model } from "./Model.ts";
+import { HardNavigation, HardNavigationCommands } from "./HardNavigation.ts";
+import { App } from "./Main.ts";
 import { savedPlaces } from "./Places.ts";
-import { roomRouter } from "./Route.ts";
-
-const Connection = ReaderApi.layerClient.pipe(
-	Layer.provide(Domain.protocolWebSocket(`${location.origin}/api`)),
-	Layer.provide(Socket.layerWebSocketConstructorGlobal),
-	Layer.provideMerge(FetchHttpClient.layer)
-);
+import { DomainCommands, ReaderClient } from "./Prosody.ts";
+import { AppRoute, roomHref } from "./Route.ts";
 
 if (import.meta.env.PROD) {
 	void navigator.serviceWorker.register("/worker.js");
@@ -35,12 +32,13 @@ const isStandalone = (): boolean =>
 
 const resumeLastRoom = savedLastRoom.pipe(
 	Effect.map(Option.filter(() => location.pathname === "/" && isStandalone())),
+	Effect.map(Option.flatMap(Schema.decodeUnknownOption(WorkId))),
 	Effect.flatMap(
 		Option.match({
 			onNone: () => Effect.void,
 			onSome: (work) =>
 				Effect.sync(() => {
-					history.replaceState(history.state, "", roomRouter({ work }));
+					history.replaceState(history.state, "", roomHref(work));
 				}),
 		})
 	)
@@ -70,22 +68,45 @@ const flags = Effect.gen(function* () {
 	};
 }).pipe(Effect.provide(SecureRandom.layerWebCrypto));
 
-Runtime.run(
-	Runtime.makeApplication({
-		Model,
-		Flags,
-		init,
-		update,
-		view,
-		subscriptions,
-		resources: Connection,
-		container: document.querySelector("#root"),
-		routing: {
-			onUrlRequest: (request) => Message.ClickedLink({ request }),
-			onUrlChange: (url) => Message.ChangedUrl({ url }),
-		},
-	}),
-	{
-		flags,
-	}
-);
+const Services = Layer.mergeAll(
+	ReaderClient.layer,
+	AuthApi.layer,
+	CopyFiles.layer,
+	HardNavigation.layer
+).pipe(Layer.provideMerge(FetchHttpClient.layer));
+
+const Commands = Layer.mergeAll(
+	DomainCommands,
+	AuthCommands,
+	CheckInvite.layer,
+	AccountQueries,
+	AccountCommands,
+	CopyCommands,
+	HardNavigationCommands
+).pipe(Layer.provideMerge(Services));
+
+const root = document.querySelector("#root");
+
+if (root instanceof HTMLElement) {
+	const Main = BrowserHost.mount(
+		App,
+		Effect.zipWith(Router.props(AppRoute), flags, ({ route }, saved) => ({
+			route,
+			flags: saved,
+		})),
+		root
+	).pipe(
+		Layer.provide([
+			Commands,
+			BrowserRouter.layer({
+				routes: AppRoute,
+				scroll: true,
+				focus: false,
+				announce: false,
+			}),
+			Query.layer({}),
+		])
+	);
+
+	Layer.launch(Main).pipe(Effect.runFork);
+}

@@ -32,9 +32,15 @@
 					"effect/http",
 					"effect/http-api",
 					"effect/process",
+					"effect/reactivity",
 					"effect/rpc",
 					"effect/socket",
 					"effect/sql"
+				],
+				"allowedExperimentalApis": [
+					"@effect/ui",
+					"@effect/ui-kit",
+					"@effect/ui-devtools"
 				]
 			}
 		]

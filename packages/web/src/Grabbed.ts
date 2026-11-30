@@ -1,12 +1,16 @@
+import type { Html } from "@effect/ui/html";
 import { OBLIGATION } from "@prosody/domain/Acquisition/ReleasePayload.command";
 import type { GrabbedRelease } from "@prosody/domain/Acquisition/Wanted.view";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import { WorkId } from "@prosody/domain/Library/Work.id";
 
-import { ConfirmAction, Message } from "./Model.ts";
+import { DeskPageMessage } from "./DeskUpdate.ts";
+import { ConfirmAction } from "./Model.ts";
 import { dayOf } from "./Nightstand.ts";
 import { sizeIn } from "./OnDevice.ts";
-import { roomRouter } from "./Route.ts";
+import { roomHref } from "./Route.ts";
 import { badgeView, emptyStateView } from "./Ui.ts";
+
+type H = Html.H<DeskPageMessage>;
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -56,255 +60,173 @@ export const seedingOf = (seeded: number, arrived: number): string =>
 export const kindOf = (kind: "text" | "audio"): string =>
 	kind === "audio" ? "Audiobook" : "Ebook";
 
-const stateView = (grabbed: GrabbedRelease, h: HtmlBuilder<Message>): Html => {
+const stateView = (h: H, grabbed: GrabbedRelease) => {
 	if (grabbed.state === "downloading") {
-		return badgeView(`${grabbed.percent}%`, "ink", false, h);
+		return badgeView(h, `${grabbed.percent}%`, "ink", false);
 	}
 
 	if (grabbed.state === "stalled") {
-		return badgeView("Stalled", "warn", false, h);
+		return badgeView(h, "Stalled", "warn", false);
 	}
 
 	if (grabbed.shelf !== null) {
-		return badgeView("On the shelf", "ok", false, h);
+		return badgeView(h, "On the shelf", "ok", false);
 	}
 
 	return grabbed.note === ""
-		? badgeView("Shelving…", "neutral", true, h)
-		: badgeView("Not shelved", "danger", false, h);
+		? badgeView(h, "Shelving…", "neutral", true)
+		: badgeView(h, "Not shelved", "danger", false);
 };
 
-const progressView = (
-	grabbed: GrabbedRelease,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	grabbed.state === "downloading"
-		? [
-				h.div(
-					[h.Class("grab-progress")],
-					[
-						h.div(
-							[
-								h.Class("progress-track"),
-								h.Role("progressbar"),
-								h.AriaLabel("Download progress"),
-								h.AriaValuenow(grabbed.percent),
-								h.AriaValuemin(0),
-								h.AriaValuemax(100),
-							],
-							[
-								h.div(
-									[
-										h.Class("progress-fill"),
-										h.Style({
-											"--progress": String(
-												Math.min(100, Math.max(0, grabbed.percent)) / 100
-											),
-										}),
-									],
-									[]
-								),
-							]
-						),
-					]
-				),
-			]
-		: [];
-
-const problemView = (
-	grabbed: GrabbedRelease,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	grabbed.note === ""
-		? []
-		: [h.p([h.Class("desk-meta is-danger")], [grabbed.note])];
-
-const seedingView = (
-	grabbed: GrabbedRelease,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	grabbed.arrived === null
-		? []
-		: [
-				h.p(
-					[h.Class("desk-meta")],
-					[seedingOf(grabbed.seeded, grabbed.arrived)]
-				),
-			];
-
-const shelfView = (
-	grabbed: GrabbedRelease,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	grabbed.shelf === null
-		? []
-		: [
-				h.p(
-					[h.Class("desk-meta")],
-					[
-						"On the shelf at ",
-						h.a(
-							[
-								h.Class("desk-link"),
-								h.Href(roomRouter({ work: grabbed.shelf.work })),
-							],
-							[grabbed.shelf.shelfmark]
-						),
-					]
-				),
-			];
-
-const movesView = (
-	grab: string,
-	grabbed: GrabbedRelease,
-	isOnline: boolean,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
-	if (grabbed.state !== "arrived") {
-		return [
-			h.div(
-				[h.Class("desk-actions")],
-				[
-					h.button(
-						[
-							h.Type("button"),
-							h.Class("btn btn-secondary btn-sm"),
-							h.Disabled(!isOnline),
-							h.OnClick(Message.ClickedGrabMove({ grab, move: "resume" })),
-						],
-						["Resume"]
+const progressView = (h: H, grabbed: GrabbedRelease) =>
+	grabbed.state === "downloading" &&
+	h.div.class("grab-progress").children(
+		h.div
+			.class("progress-track")
+			.attrs({
+				role: "progressbar",
+				"aria-label": "Download progress",
+				"aria-valuenow": String(grabbed.percent),
+				"aria-valuemin": "0",
+				"aria-valuemax": "100",
+			})
+			.children(
+				h.div.class("progress-fill").style({
+					"--progress": String(
+						Math.min(100, Math.max(0, grabbed.percent)) / 100
 					),
-					h.button(
-						[
-							h.Type("button"),
-							h.Class("btn btn-danger-ghost btn-sm"),
-							h.Disabled(!isOnline),
-							h.OnClick(
-								Message.RequestedConfirm({
-									action: ConfirmAction.Abandon({
-										grab,
-										title: grabbed.title,
-									}),
-								})
-							),
-						],
-						["Abandon"]
-					),
-				]
-			),
-		];
-	}
-
-	return isReleasable(grabbed)
-		? [
-				h.div(
-					[h.Class("desk-actions")],
-					[
-						h.button(
-							[
-								h.Type("button"),
-								h.Class("btn btn-secondary btn-sm"),
-								h.Disabled(!isOnline),
-								h.OnClick(
-									Message.RequestedConfirm({
-										action: ConfirmAction.Release({
-											grab,
-											title: grabbed.title,
-										}),
-									})
-								),
-							],
-							["Release"]
-						),
-					]
-				),
-			]
-		: [];
-};
-
-const grabView = (
-	[grab, grabbed]: Entry,
-	isOnline: boolean,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.keyed("li")(
-		grab,
-		[h.Class("desk-item")],
-		[
-			h.div(
-				[h.Class("desk-item-head")],
-				[
-					h.h3(
-						[h.Class("desk-item-title is-grab"), h.Dir("auto")],
-						[grabbed.title]
-					),
-					stateView(grabbed, h),
-				]
-			),
-			h.p(
-				[h.Class("desk-meta"), h.Dir("auto")],
-				[
-					h.span([h.Class("badge desk-kind")], [kindOf(grabbed.release.kind)]),
-					`${sizeIn(grabbed.release.bytes)} · ${grabbed.release.title}`,
-				]
-			),
-			...progressView(grabbed, h),
-			...problemView(grabbed, h),
-			...seedingView(grabbed, h),
-			...shelfView(grabbed, h),
-			...movesView(grab, grabbed, isOnline, h),
-		]
+				})
+			)
 	);
 
+const problemView = (h: H, grabbed: GrabbedRelease) =>
+	grabbed.note !== "" &&
+	h.p.class("desk-meta is-danger").children(grabbed.note);
+
+const seedingView = (h: H, grabbed: GrabbedRelease) =>
+	grabbed.arrived !== null &&
+	h.p.class("desk-meta").children(seedingOf(grabbed.seeded, grabbed.arrived));
+
+const shelfView = (h: H, grabbed: GrabbedRelease) =>
+	grabbed.shelf !== null &&
+	h.p.class("desk-meta").children(
+		"On the shelf at ",
+		h.a
+			.class("desk-link")
+			.attr("href", roomHref(WorkId.make(grabbed.shelf.work)))
+			.children(grabbed.shelf.shelfmark)
+	);
+
+const movesView = (
+	h: H,
+	grab: string,
+	grabbed: GrabbedRelease,
+	isOnline: boolean
+) => {
+	if (grabbed.state !== "arrived") {
+		return h.div.class("desk-actions").children(
+			h.button
+				.attr("type", "button")
+				.class("btn btn-secondary btn-sm")
+				.disabled(!isOnline)
+				.on("click", DeskPageMessage.ClickedGrabMove({ grab, move: "resume" }))
+				.children("Resume"),
+			h.button
+				.attr("type", "button")
+				.class("btn btn-danger-ghost btn-sm")
+				.disabled(!isOnline)
+				.on(
+					"click",
+					DeskPageMessage.RequestedConfirm({
+						action: ConfirmAction.Abandon({ grab, title: grabbed.title }),
+					})
+				)
+				.children("Abandon")
+		);
+	}
+
+	return (
+		isReleasable(grabbed) &&
+		h.div.class("desk-actions").children(
+			h.button
+				.attr("type", "button")
+				.class("btn btn-secondary btn-sm")
+				.disabled(!isOnline)
+				.on(
+					"click",
+					DeskPageMessage.RequestedConfirm({
+						action: ConfirmAction.Release({ grab, title: grabbed.title }),
+					})
+				)
+				.children("Release")
+		)
+	);
+};
+
+const grabView = (h: H, [grab, grabbed]: Entry, isOnline: boolean) =>
+	h.li
+		.key(grab)
+		.class("desk-item")
+		.children(
+			h.div
+				.class("desk-item-head")
+				.children(
+					h.h3
+						.class("desk-item-title is-grab")
+						.attr("dir", "auto")
+						.children(grabbed.title),
+					stateView(h, grabbed)
+				),
+			h.p
+				.class("desk-meta")
+				.attr("dir", "auto")
+				.children(
+					h.span
+						.class("badge desk-kind")
+						.children(kindOf(grabbed.release.kind)),
+					`${sizeIn(grabbed.release.bytes)} · ${grabbed.release.title}`
+				),
+			progressView(h, grabbed),
+			problemView(h, grabbed),
+			seedingView(h, grabbed),
+			shelfView(h, grabbed),
+			movesView(h, grab, grabbed, isOnline)
+		);
+
 const groupView = (
+	h: H,
 	id: string,
 	title: string,
 	entries: ReadonlyArray<Entry>,
-	isOnline: boolean,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	entries.length === 0
-		? []
-		: [
-				h.section(
-					[h.Class("grab-group"), h.AriaLabelledBy(id)],
-					[
-						h.h2([h.Class("section-title"), h.Id(id)], [title]),
-						h.ol(
-							[h.Class("desk-list")],
-							entries.map((entry) => grabView(entry, isOnline, h))
-						),
-					]
-				),
-			];
+	isOnline: boolean
+) =>
+	entries.length > 0 &&
+	h.section
+		.class("grab-group")
+		.attr("aria-labelledby", id)
+		.children(
+			h.h2.class("section-title").id(id).children(title),
+			h.ol
+				.class("desk-list")
+				.children(entries.map((entry) => grabView(h, entry, isOnline)))
+		);
 
-export const grabsView = (
-	grabs: Grabs,
-	isOnline: boolean,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
+export const grabsView = (h: H, grabs: Grabs, isOnline: boolean) => {
 	const { active, shelved } = groupsOf(grabs);
 
 	if (active.length === 0 && shelved.length === 0) {
 		return [
-			emptyStateView(
-				2,
-				"No grabs yet",
-				"When you grab an offer from your wants, its download and shelving progress appears here.",
-				[],
-				h
-			),
+			emptyStateView(h, {
+				level: 2,
+				title: "No grabs yet",
+				body: "When you grab an offer from your wants, its download and shelving progress appears here.",
+				action: [],
+			}),
 		];
 	}
 
 	return [
-		...groupView(
-			"grabs-active",
-			"Active & needing action",
-			active,
-			isOnline,
-			h
-		),
-		...groupView("grabs-shelved", "On the shelf", shelved, isOnline, h),
+		groupView(h, "grabs-active", "Active & needing action", active, isOnline),
+		groupView(h, "grabs-shelved", "On the shelf", shelved, isOnline),
 	];
 };

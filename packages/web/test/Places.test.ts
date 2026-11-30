@@ -1,21 +1,18 @@
-import * as DomainFoldkit from "@alchemy.run/domain/Foldkit";
 import { describe, expect, it } from "@effect/vitest";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
 import { Option } from "effect";
 
-import { DEFAULT_APPEARANCE } from "../src/Appearance.ts";
-import { update } from "../src/Main.ts";
-import {
-	DEFAULT_DESK_UI,
-	DEFAULT_SHELF_UI,
-	Message,
-	Model,
-} from "../src/Model.ts";
+import { hubUpdate } from "../src/Hub.ts";
+import { HubMessage } from "../src/HubContract.ts";
+import type { HubModel } from "../src/HubContract.ts";
 import type { Places } from "../src/Model.ts";
-import { answered, learnPlace, sendWaiting } from "../src/Places.ts";
-import { AppRoute } from "../src/Route.ts";
-import { roomOf } from "../src/Steps.ts";
-import { adminAda, signedInAs } from "./Readers.ts";
+import { answered, learnPlace, placeOn, sendWaiting } from "../src/Places.ts";
+import { ALICE, CARL, hubModelAs } from "./Fixtures.ts";
+import { BEA, adminAda } from "./Readers.ts";
+
+interface Named {
+	readonly name: string;
+}
 
 const at = (span: string) => Sentence.make(`OEBPS/ch1.xhtml#${span}`);
 
@@ -27,44 +24,17 @@ const place = (span: string, when: number) => ({
 	at: when,
 });
 
-const withPlaces = (places: Places) =>
-	Model.make({
-		route: AppRoute.Shelf(),
-		commandIds: DomainFoldkit.CommandIds.make({ session: "s", sent: 0 }),
-		isOnline: true,
-		places,
-		copies: {},
-		copying: Option.none(),
-		shelf: Option.none(),
-		hasAnswered: false,
-		error: Option.none(),
-		nightstand: Option.none(),
-		room: Option.none(),
-		wanted: Option.none(),
-		desk: {
-			title: "",
-			author: "",
-			correcting: Option.none(),
-			problem: Option.none(),
-		},
-		appearance: DEFAULT_APPEARANCE,
-		systemDark: false,
-		toast: Option.none(),
-		confirm: Option.none(),
-		announcement: "",
-		shelfUi: DEFAULT_SHELF_UI,
-		deskUi: DEFAULT_DESK_UI,
-		...signedInAs(adminAda),
-	});
+const withPlaces = (places: Places, change: Partial<HubModel> = {}) =>
+	hubModelAs(adminAda, { places, ...change });
 
-const names = (commands: ReadonlyArray<{ readonly name: string }>) =>
+const names = (commands: ReadonlyArray<Named>) =>
 	commands.map((command) => command.name);
 
 describe("your places on the device", () => {
 	it("send every place still waiting, and only those", () => {
 		const model = withPlaces({
-			"w-carl": { ...place("ps-2", 2000), commandId: "s:1" },
-			"w-odyssey": { ...place("ps-9", 1000), commandId: null },
+			[CARL]: { ...place("ps-2", 2000), commandId: "s:1" },
+			[ALICE]: { ...place("ps-9", 1000), commandId: null },
 		});
 
 		expect(names(sendWaiting(model))).toStrictEqual(["KeepPlace"]);
@@ -72,53 +42,80 @@ describe("your places on the device", () => {
 
 	it("stop waiting once the model answers, and remember that", () => {
 		const model = withPlaces({
-			"w-carl": { ...place("ps-2", 2000), commandId: "s:1" },
+			[CARL]: { ...place("ps-2", 2000), commandId: "s:1" },
 		});
 
 		const { model: next, commands } = answered(model, "s:1");
 
-		expect(next.places["w-carl"]?.commandId).toBeNull();
-		expect(names(commands ?? [])).toStrictEqual(["SavePlaces"]);
+		expect(next.places[CARL]?.commandId).toBeNull();
+		expect(names(commands)).toStrictEqual(["SavePlaces"]);
 	});
 
 	it("take a place heard from the model only when it is newer", () => {
 		const model = withPlaces({
-			"w-carl": { ...place("ps-2", 2000), commandId: "s:1" },
+			[CARL]: { ...place("ps-2", 2000), commandId: "s:1" },
 		});
 
-		const [older] = learnPlace(model, "w-carl", place("ps-1", 1000));
-		const [newer] = learnPlace(model, "w-carl", place("ps-7", 3000));
+		const older = learnPlace(model, CARL, place("ps-1", 1000));
+		const newer = learnPlace(model, CARL, place("ps-7", 3000));
 
-		expect(older.places["w-carl"]?.sentence).toStrictEqual(at("ps-2"));
-
-		expect(newer.places["w-carl"]).toStrictEqual({
+		expect(older.model.places[CARL]?.sentence).toStrictEqual(at("ps-2"));
+		expect(older.commands).toStrictEqual([]);
+		expect(newer.model.places[CARL]).toStrictEqual({
 			...place("ps-7", 3000),
 			commandId: null,
 		});
 	});
 
 	it("keep a newer place heard in the open room on the device", () => {
-		const model = Model.make({
-			...withPlaces({}),
-			room: Option.some(roomOf("w-carl", false, 1)),
-		});
-
-		const { model: next, commands } = update(
-			model,
-			Message.ReceivedPlace({
-				work: "w-carl",
-				state: Option.some({
-					place: { ...place("ps-7", 3000), device: "iphone" },
-				}),
-				cursor: 1,
-			})
+		const { model, commands } = hubUpdate(
+			withPlaces({}),
+			HubMessage.LearnedPlace({ work: CARL, place: place("ps-7", 3000) }),
+			[]
 		);
 
-		expect(next.places["w-carl"]).toStrictEqual({
+		expect(model.places[CARL]).toStrictEqual({
 			...place("ps-7", 3000),
 			commandId: null,
 		});
+		expect(names(commands)).toStrictEqual(["SavePlaces"]);
+	});
 
-		expect(names(commands ?? [])).toStrictEqual(["SavePlaces"]);
+	it("save a kept place before sending it, under a new id from the hub's lane", () => {
+		const { model, commands } = hubUpdate(
+			withPlaces({}),
+			HubMessage.KeptPlace({ work: CARL, place: place("ps-3", 4000) }),
+			[]
+		);
+
+		expect(names(commands)).toStrictEqual(["SavePlaces", "KeepPlace"]);
+		expect(model.places[CARL]?.commandId).toBe("s:0");
+		expect(model.commandIds).toStrictEqual({ session: "s", sent: 1 });
+		expect(placeOn(model, CARL)).toStrictEqual(
+			Option.some(place("ps-3", 4000))
+		);
+	});
+
+	it("keep a place offline without sending it, and send it once back", () => {
+		const offline = hubUpdate(
+			withPlaces({}, { isOnline: false }),
+			HubMessage.KeptPlace({ work: CARL, place: place("ps-3", 4000) }),
+			[]
+		);
+
+		expect(names(offline.commands)).toStrictEqual(["SavePlaces"]);
+		expect(
+			names(sendWaiting({ ...offline.model, isOnline: true }))
+		).toStrictEqual(["KeepPlace"]);
+	});
+
+	it("send no kept place while the places are another reader's", () => {
+		const { commands } = hubUpdate(
+			withPlaces({}, { placesReader: Option.some(BEA) }),
+			HubMessage.KeptPlace({ work: CARL, place: place("ps-3", 4000) }),
+			[]
+		);
+
+		expect(names(commands)).toStrictEqual(["SavePlaces"]);
 	});
 });

@@ -1,11 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
+import { WorkId } from "@prosody/domain/Library/Work.id";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
 
 import { Book } from "../src/Model.ts";
-import type { Room } from "../src/Model.ts";
 import { progressOf } from "../src/Progress.ts";
+import type { Room } from "../src/RoomContract.ts";
 import { roomOf } from "../src/Steps.ts";
+
+const CARL = WorkId.make("w-carl");
 
 const at = (path: string, span: string) => Sentence.make(`${path}#${span}`);
 
@@ -25,7 +28,7 @@ const contents = (change: Partial<Contents> = {}): Contents => ({
 });
 
 const open = (book: Contents, timeline: Timeline): Room => ({
-	...roomOf("w-carl", false, 1),
+	...roomOf(CARL, false, 1),
 	book: Book.Open({ contents: book, timeline }),
 });
 
@@ -109,7 +112,7 @@ describe("how far through a book a place is", () => {
 	});
 
 	it("is unknown before the book has opened or for a sentence it lacks", () => {
-		const closed = roomOf("w-carl", false, 1);
+		const closed = roomOf(CARL, false, 1);
 		const room = open(contents(), []);
 
 		expect(progressOf(closed, reading(at("ch1.xhtml", "ps-1")))).toBeNull();

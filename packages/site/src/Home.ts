@@ -1,14 +1,16 @@
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "@effect/ui/html";
 
-import type { Message, Model } from "./Model.ts";
+import type { Listening, SiteMessage } from "./Model.ts";
 import { roomView } from "./Room.ts";
-import { docRouter, docsRouter } from "./Route.ts";
+import { AppRoute, docsHref } from "./Route.ts";
 
-const INSTALLING = docRouter({ slug: "installing" });
+const docAt = (slug: string): string => AppRoute.Doc.href({ params: { slug } });
 
-const ALIGNER = docRouter({ slug: "how-the-aligner-works" });
+const INSTALLING = docAt("installing");
 
-const NEEDS = docRouter({ slug: "what-you-need" });
+const ALIGNER = docAt("how-the-aligner-works");
+
+const NEEDS = docAt("what-you-need");
 
 const DOES: ReadonlyArray<readonly [string, string]> = [
 	[
@@ -54,109 +56,75 @@ const FIGURES: ReadonlyArray<readonly [string, string]> = [
 	["Up to 40", "sentences checked by a second model before a sync is accepted"],
 ];
 
-const pairsView = (
-	pairs: ReadonlyArray<readonly [string, string]>,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.dl(
-		[h.Class("pairs")],
-		pairs.map(([term, means]) =>
-			h.div([], [h.dt([], [term]), h.dd([], [means])])
-		)
-	);
+const NEEDED: ReadonlyArray<string> = [
+	"A Linux host running Docker in swarm mode (benchmarked on 8 CPU cores, no GPU required).",
+	"Caddy (or another reverse proxy) with a domain name and TLS certificate for the app.",
+	"An optional OpenID Connect provider if you prefer single sign-on over built-in local accounts.",
+	"DRM-free books (EPUB, M4B or PDF) in folders organised by author and title.",
+];
 
-export const homeView = (
-	model: Model,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => [
-	h.section(
-		[h.Class("hero")],
-		[
-			h.p([h.Class("label")], ["Self-hosted · open source · MIT"]),
-			h.h1([], ["Read and listen to the same book, in sync."]),
-			h.p(
-				[h.Class("lede")],
-				[
-					"Prosody is a self-hosted app for DRM-free books you own. It aligns each audiobook to its ebook sentence by sentence on your own machine, and keeps one place per book across your devices.",
-				]
-			),
-			h.p(
-				[h.Class("calls")],
-				[
-					h.a([h.Href(INSTALLING), h.Class("call")], ["Install Prosody"]),
-					h.a([h.Href(docsRouter())], ["Read the docs →"]),
-				]
-			),
-		]
-	),
-	roomView(model.listening, h),
-	h.section(
-		[h.Class("band")],
-		[h.h2([], ["What it does"]), pairsView(DOES, h)]
-	),
-	h.section(
-		[h.Class("band")],
-		[
-			h.h2([], ["How alignment works"]),
-			h.p(
-				[h.Class("lede")],
-				[
-					"An offline speech model listens to the audiobook once and maps every sentence of the text onto the audio. A second model then checks a spread of aligned sentences against the page; if too few match, the alignment is rejected rather than shown.",
-				]
-			),
-			h.dl(
-				[h.Class("figures")],
-				FIGURES.map(([figure, means]) =>
-					h.div([], [h.dt([], [figure]), h.dd([], [means])])
+const termsView = (
+	h: Html.H<SiteMessage>,
+	className: string,
+	terms: ReadonlyArray<readonly [string, string]>
+) =>
+	h.dl
+		.class(className)
+		.children(terms.map(([term, means]) => h.div(h.dt(term), h.dd(means))));
+
+export const homeView = (h: Html.H<SiteMessage>, listening: Listening) => [
+	h.section
+		.class("hero")
+		.children(
+			h.p.class("label").children("Self-hosted · open source · MIT"),
+			h.h1("Read and listen to the same book, in sync."),
+			h.p
+				.class("lede")
+				.children(
+					"Prosody is a self-hosted app for DRM-free books you own. It aligns each audiobook to its ebook sentence by sentence on your own machine, and keeps one place per book across your devices."
+				),
+			h.p
+				.class("calls")
+				.children(
+					h.a
+						.attr("href", INSTALLING)
+						.class("call")
+						.children("Install Prosody"),
+					h.a.attr("href", docsHref).children("Read the docs →")
 				)
-			),
-			h.p([], [h.a([h.Href(ALIGNER)], ["Read how the aligner works →"])]),
-		]
-	),
-	h.section(
-		[h.Class("band")],
-		[h.h2([], ["Built to stay yours"]), pairsView(YOURS, h)]
-	),
-	h.section(
-		[h.Class("band")],
-		[
-			h.h2([], ["What you need"]),
-			h.ul(
-				[h.Class("needs")],
-				[
-					h.li(
-						[],
-						[
-							"A Linux host running Docker in swarm mode (benchmarked on 8 CPU cores, no GPU required).",
-						]
-					),
-					h.li(
-						[],
-						[
-							"Caddy (or another reverse proxy) with a domain name and TLS certificate for the app.",
-						]
-					),
-					h.li(
-						[],
-						[
-							"An optional OpenID Connect provider if you prefer single sign-on over built-in local accounts.",
-						]
-					),
-					h.li(
-						[],
-						[
-							"DRM-free books (EPUB, M4B or PDF) in folders organised by author and title.",
-						]
-					),
-				]
-			),
-			h.p(
-				[h.Class("calls")],
-				[
-					h.a([h.Href(INSTALLING), h.Class("call")], ["Install Prosody"]),
-					h.a([h.Href(NEEDS)], ["Full requirements →"]),
-				]
-			),
-		]
-	),
+		),
+	roomView(h, listening),
+	h.section
+		.class("band")
+		.children(h.h2("What it does"), termsView(h, "pairs", DOES)),
+	h.section
+		.class("band")
+		.children(
+			h.h2("How alignment works"),
+			h.p
+				.class("lede")
+				.children(
+					"An offline speech model listens to the audiobook once and maps every sentence of the text onto the audio. A second model then checks a spread of aligned sentences against the page; if too few match, the alignment is rejected rather than shown."
+				),
+			termsView(h, "figures", FIGURES),
+			h.p(h.a.attr("href", ALIGNER).children("Read how the aligner works →"))
+		),
+	h.section
+		.class("band")
+		.children(h.h2("Built to stay yours"), termsView(h, "pairs", YOURS)),
+	h.section
+		.class("band")
+		.children(
+			h.h2("What you need"),
+			h.ul.class("needs").children(NEEDED.map((need) => h.li(need))),
+			h.p
+				.class("calls")
+				.children(
+					h.a
+						.attr("href", INSTALLING)
+						.class("call")
+						.children("Install Prosody"),
+					h.a.attr("href", NEEDS).children("Full requirements →")
+				)
+		),
 ];

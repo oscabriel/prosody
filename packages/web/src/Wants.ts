@@ -1,69 +1,55 @@
-import * as DomainFoldkit from "@alchemy.run/domain/Foldkit";
-import type { AbandonGrab } from "@prosody/domain/Acquisition/AbandonGrab.command";
-import type { GrabRelease } from "@prosody/domain/Acquisition/GrabRelease.command";
-import type { ReleasePayload } from "@prosody/domain/Acquisition/ReleasePayload.command";
-import type { ResumeGrab } from "@prosody/domain/Acquisition/ResumeGrab.command";
-import type { SearchAgain } from "@prosody/domain/Acquisition/SearchAgain.command";
-import type { WantBook } from "@prosody/domain/Acquisition/WantBook.command";
-import type { WithdrawWant } from "@prosody/domain/Acquisition/WithdrawWant.command";
-import type { CorrectTitle } from "@prosody/domain/Library/CorrectTitle.command";
+import { Command } from "@effect/ui";
+import type { AbandonGrab as AbandonGrabCommand } from "@prosody/domain/Acquisition/AbandonGrab.command";
+import type { GrabRelease as GrabReleaseCommand } from "@prosody/domain/Acquisition/GrabRelease.command";
+import type { ReleasePayload as ReleasePayloadCommand } from "@prosody/domain/Acquisition/ReleasePayload.command";
+import type { ResumeGrab as ResumeGrabCommand } from "@prosody/domain/Acquisition/ResumeGrab.command";
+import type { SearchAgain as SearchAgainCommand } from "@prosody/domain/Acquisition/SearchAgain.command";
+import type { WantBook as WantBookCommand } from "@prosody/domain/Acquisition/WantBook.command";
+import type { WithdrawWant as WithdrawWantCommand } from "@prosody/domain/Acquisition/WithdrawWant.command";
+import type { CorrectTitle as CorrectTitleCommand } from "@prosody/domain/Library/CorrectTitle.command";
 import { WorkId } from "@prosody/domain/Library/Work.id";
-import { Effect, Match, Option, Schema } from "effect";
-import { Command } from "foldkit";
-import { modifyFields } from "foldkit/struct";
+import { Match, Option } from "effect";
 
-import { lostConnection } from "./Connection.ts";
-import { Message } from "./Model.ts";
-import type { Desk, Model } from "./Model.ts";
-import { Prosody } from "./Prosody.ts";
-import type { Return } from "./Steps.ts";
-import { showToast } from "./Ui.ts";
+import {
+	changeDesk,
+	DeskPageDef,
+	DeskPageMessage,
+	MintWork,
+	withProblem,
+} from "./DeskUpdate.ts";
+import type { DeskOutcome, DeskPageModel } from "./DeskUpdate.ts";
+import { HubKey, HubRequest } from "./HubContract.ts";
+import type { HubShared } from "./HubContract.ts";
+import { SearchAgain, WantBook, WithdrawWant } from "./Prosody.ts";
+import type { Failure } from "./Prosody.ts";
 
-const MintWork = Command.define("MintWork", {
-	args: { title: Schema.String, author: Schema.String },
-	messages: [Message.MintedWork],
-	execute: ({ title, author }) =>
-		Effect.sync(() => {
-			const digits = Array.from(
-				crypto.getRandomValues(new Uint8Array(6)),
-				(byte) => byte.toString(16).padStart(2, "0")
-			).join("");
+export const toastOf = (message: string) =>
+	HubRequest.RequestedToast({ message, action: Option.none() });
 
-			return Message.MintedWork({ work: `w-${digits}`, title, author });
-		}),
-});
+export const toOutcome = (outcome: DeskOutcome) =>
+	DeskPageMessage.ReceivedDeskOutcome({ outcome });
 
-const toMessage = (result: typeof Prosody.Message.Type) =>
-	Message.ReceivedResult({ result });
+export const OFFLINE_PROBLEM = "Can't reach the desk, so nothing was sent.";
 
-export const changeDesk = (model: Model, change: (desk: Desk) => Desk): Model =>
-	modifyFields(model, { desk: change });
+export const clearProblem = (model: DeskPageModel): DeskPageModel =>
+	changeDesk(model, (desk) => ({ ...desk, problem: Option.none() }));
 
-export const submitWant = (model: Model): Return => {
-	const title = model.desk.title.trim();
-	const author = model.desk.author.trim();
+export const submittedWant = DeskPageDef.update("SubmittedWant", ($) => {
+	const title = $.model.desk.title.trim();
+	const author = $.model.desk.author.trim();
 
 	if (title === "" || author === "") {
-		return {
-			model: changeDesk(model, (desk) => ({
-				...desk,
-				problem: Option.some("Give both a title and an author."),
-			})),
-		};
+		return withProblem($.model, "Give both a title and an author.");
 	}
 
-	if (!model.isOnline) {
-		return {
-			model: changeDesk(model, (desk) => ({
-				...desk,
-				problem: Option.some(
-					"Can't reach the desk. Your book is still in the form."
-				),
-			})),
-		};
+	if (!$.reads.hub.isOnline) {
+		return withProblem(
+			$.model,
+			"Can't reach the desk. Your book is still in the form."
+		);
 	}
 
-	const emptied = modifyFields(model, {
+	return $.evolve({
 		desk: (desk) => ({
 			...desk,
 			title: "",
@@ -71,100 +57,75 @@ export const submitWant = (model: Model): Return => {
 			problem: Option.none(),
 		}),
 		deskUi: (ui) => ({ ...ui, tab: "wants" as const }),
-	});
+	})
+		.run(MintWork.make({ title, author }))
+		.send(HubKey, toastOf(`Added “${title}” — searching for offers`));
+});
 
-	return {
-		model: showToast(emptied, `Added “${title}” — searching for offers`),
-		commands: [MintWork({ title, author })],
-	};
-};
+export const mintedWork = DeskPageDef.update(
+	"MintedWork",
+	($, { work, title, author }) =>
+		$.run(
+			WantBook.make({
+				target: WorkId.make(work),
+				input: { title, author },
+			}).pipe(Command.map(toOutcome))
+		)
+);
 
-export const sendWant = (
-	model: Model,
-	work: string,
-	title: string,
-	author: string
-): Return => {
-	const allocation = DomainFoldkit.next(model.commandIds);
-
-	return {
-		model: modifyFields(model, { commandIds: () => allocation.commandIds }),
-		commands: [
-			Command.mapMessage(
-				Prosody.WantBook({
-					target: WorkId.make(work),
-					input: { title, author },
-					commandId: allocation.commandId,
-				}),
-				toMessage
-			),
-		],
-	};
-};
-
-export const wantTitleOf = (model: Model, work: string): string =>
-	Option.match(model.wanted, {
+export const wantTitleOf = (
+	wanted: HubShared["wanted"],
+	work: string
+): string =>
+	Option.match(wanted, {
 		onNone: () => "the book",
 		onSome: ({ wants, catalogue }) =>
 			catalogue[work]?.title ?? wants[work]?.title ?? "the book",
 	});
 
-export const whileOnline = (model: Model, send: () => Return): Return =>
-	model.isOnline
-		? send()
-		: {
-				model: changeDesk(model, (desk) => ({
-					...desk,
-					problem: Option.some("Can't reach the desk, so nothing was sent."),
-				})),
-			};
+export const clickedSearchAgain = DeskPageDef.update(
+	"ClickedSearchAgain",
+	($, { work }) =>
+		$.reads.hub.isOnline
+			? $.set(clearProblem($.model))
+					.run(
+						SearchAgain.make({
+							target: WorkId.make(work),
+							input: {},
+						}).pipe(Command.map(toOutcome))
+					)
+					.send(
+						HubKey,
+						toastOf(
+							`Searching again for ${wantTitleOf($.reads.hub.wanted, work)}`
+						)
+					)
+			: withProblem($.model, OFFLINE_PROBLEM)
+);
 
-export const sendAbout = (
-	model: Model,
-	work: string,
-	move: "searchAgain" | "withdraw"
-): Return => whileOnline(model, () => aboutWant(model, work, move));
+export const withdrawing = (work: string) =>
+	DeskPageDef.update(($) =>
+		$.reads.hub.isOnline
+			? $.set(clearProblem($.model))
+					.run(
+						WithdrawWant.make({
+							target: WorkId.make(work),
+							input: {},
+						}).pipe(Command.map(toOutcome))
+					)
+					.send(HubKey, toastOf("Withdrew want"))
+			: withProblem($.model, OFFLINE_PROBLEM)
+	);
 
-const aboutWant = (
-	model: Model,
-	work: string,
-	move: "searchAgain" | "withdraw"
-): Return => {
-	const allocation = DomainFoldkit.next(model.commandIds);
-
-	const args = {
-		target: WorkId.make(work),
-		input: {},
-		commandId: allocation.commandId,
-	};
-
-	const sent = modifyFields(model, {
-		commandIds: () => allocation.commandIds,
-		desk: (desk) => ({ ...desk, problem: Option.none() }),
-	});
-
-	return {
-		model:
-			move === "searchAgain"
-				? showToast(sent, `Searching again for ${wantTitleOf(model, work)}`)
-				: sent,
-		commands: [
-			move === "searchAgain"
-				? Command.mapMessage(Prosody.SearchAgain(args), toMessage)
-				: Command.mapMessage(Prosody.WithdrawWant(args), toMessage),
-		],
-	};
-};
-
-type DeskFailure = DomainFoldkit.Failure<
-	| typeof WantBook
-	| typeof SearchAgain
-	| typeof WithdrawWant
-	| typeof CorrectTitle
-	| typeof GrabRelease
-	| typeof ResumeGrab
-	| typeof AbandonGrab
-	| typeof ReleasePayload
+type DeskFailure = Failure<
+	| typeof AbandonGrabCommand
+	| typeof CorrectTitleCommand
+	| typeof GrabReleaseCommand
+	| typeof ReleasePayloadCommand
+	| typeof ResumeGrabCommand
+	| typeof SearchAgainCommand
+	| typeof WantBookCommand
+	| typeof WithdrawWantCommand
 >;
 
 type Refusal = Extract<
@@ -172,7 +133,7 @@ type Refusal = Extract<
 	{ readonly rejection: unknown }
 >["rejection"];
 
-const refusalOf = (rejection: Refusal): Option.Option<string> =>
+export const refusalOf = (rejection: Refusal): Option.Option<string> =>
 	Match.value(rejection).pipe(
 		Match.tag("ReleaseNotOffered", () =>
 			Option.some(
@@ -188,22 +149,34 @@ const refusalOf = (rejection: Refusal): Option.Option<string> =>
 		Match.orElse(() => Option.none())
 	);
 
-const notSent = (model: Model): Model =>
-	changeDesk(model, (desk) => ({
-		...desk,
-		problem: Option.some("Not sent: the model could not be reached."),
-	}));
+const NOT_SENT = "Not sent: the model could not be reached.";
 
-export const deskFailed = (model: Model, failure: DeskFailure): Return =>
-	Match.value(failure).pipe(
-		Match.tagsExhaustive({
-			Rejected: ({ rejection }) => ({
-				model: changeDesk(model, (desk) => ({
-					...desk,
-					problem: refusalOf(rejection),
-				})),
-			}),
-			Denied: () => ({ model: notSent(model) }),
-			Unknown: () => lostConnection(notSent(model)),
-		})
+export const deskFailed = (failure: DeskFailure) =>
+	DeskPageDef.update(($) =>
+		Match.value(failure).pipe(
+			Match.tagsExhaustive({
+				Rejected: ({ rejection }) =>
+					changeDesk($.model, (desk) => ({
+						...desk,
+						problem: refusalOf(rejection),
+					})),
+				Denied: () => withProblem($.model, NOT_SENT),
+				Unknown: () =>
+					$.set(withProblem($.model, NOT_SENT)).send(
+						HubKey,
+						HubRequest.LostConnection()
+					),
+			})
+		)
 	);
+
+export const receivedDeskOutcome = DeskPageDef.update(
+	"ReceivedDeskOutcome",
+	($, { outcome }) =>
+		Match.value(outcome).pipe(
+			Match.tagsExhaustive({
+				Succeeded: () => $.model,
+				Failed: ({ failure }) => $.combine(deskFailed(failure)),
+			})
+		)
+);

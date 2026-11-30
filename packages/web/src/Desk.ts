@@ -1,3 +1,6 @@
+import { Head } from "@effect/ui";
+import { makeTabs } from "@effect/ui-kit";
+import type { Html } from "@effect/ui/html";
 import type { Release } from "@prosody/domain/Acquisition/Release";
 import type {
 	Catalogued,
@@ -5,24 +8,62 @@ import type {
 } from "@prosody/domain/Acquisition/Wanted.view";
 import type { Recording } from "@prosody/domain/Library/Metadata.external";
 import { Option } from "effect";
-import type { Document, Html, HtmlBuilder } from "foldkit/html";
 
-import { correctionView, correctView } from "./Correcting.ts";
-import { DESK_TAB_ID } from "./DeskUpdate.ts";
+import {
+	changedCorrectAuthor,
+	changedCorrectTitle,
+	clickedCancelCorrection,
+	clickedCorrect,
+	correctionView,
+	correctView,
+	submittedCorrection,
+} from "./Correcting.ts";
+import {
+	DESK_TAB_ID,
+	DeskPageDef,
+	DeskPageMessage,
+	FocusOnDesk,
+	INITIAL_DESK_PAGE,
+	PANEL_ID,
+} from "./DeskUpdate.ts";
+import type { DeskPageModel } from "./DeskUpdate.ts";
 import { activityOf, grabsView, kindOf } from "./Grabbed.ts";
+import { clickedGrab, clickedGrabMove, movingGrab } from "./Grabs.ts";
+import type { HubShared } from "./HubContract.ts";
 import { externalIcon } from "./Icons.ts";
-import { ConfirmAction, Message } from "./Model.ts";
-import type { Correction, DeskTab, Model } from "./Model.ts";
+import { ConfirmAction, DeskTab } from "./Model.ts";
+import type { Correction } from "./Model.ts";
 import { dayOf } from "./Nightstand.ts";
 import { sizeIn } from "./OnDevice.ts";
-import { isAdmin } from "./Readers.ts";
-import { shelfRouter } from "./Route.ts";
-import { badgeView, emptyStateView, offlineBannerView } from "./Ui.ts";
+import { shelfPath } from "./Route.ts";
+import {
+	badgeView,
+	confirmDialogView,
+	emptyStateView,
+	isAdminIn,
+	offlineBannerView,
+} from "./Ui.ts";
+import {
+	clickedSearchAgain,
+	mintedWork,
+	receivedDeskOutcome,
+	submittedWant,
+	withdrawing,
+} from "./Wants.ts";
 
-const PANEL_ID: Readonly<Record<DeskTab, string>> = {
-	wants: "panel-wants",
-	grabs: "panel-grabs",
-};
+export {
+	DESK_TAB_ID,
+	DeskPageEvents,
+	DeskPageMessage,
+	DeskPageModel,
+	DeskPageProps,
+} from "./DeskUpdate.ts";
+
+type H = Html.H<DeskPageMessage>;
+
+const DeskTabs = makeTabs({ value: DeskTab });
+
+const DESK_TABS = DeskTab.literals.map((value) => ({ value }));
 
 const lengthOf = (minutes: number): string =>
 	minutes < 60
@@ -39,62 +80,49 @@ const dateOf = (iso: string): string =>
 const countedOf = (count: number, one: string, many: string): string =>
 	count === 1 ? `1 ${one}` : `${count} ${many}`;
 
-const openLibraryView = (
-	openLibrary: string | null,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html | string> =>
-	openLibrary === null
-		? []
-		: [
-				" ",
-				h.span(
-					[h.Class("desk-meta-tail")],
-					[
-						"· ",
-						h.a(
-							[
-								h.Class("desk-link"),
-								h.Href(`https://openlibrary.org/works/${openLibrary}`),
-								h.Target("_blank"),
-								h.Rel("noreferrer"),
-							],
-							["Open Library", externalIcon(h)]
-						),
-					]
-				),
-			];
+const openLibraryView = (h: H, openLibrary: string | null) =>
+	openLibrary !== null && [
+		" ",
+		h.span.class("desk-meta-tail").children(
+			"· ",
+			h.a
+				.class("desk-link")
+				.attrs({
+					href: `https://openlibrary.org/works/${openLibrary}`,
+					target: "_blank",
+					rel: "noreferrer",
+				})
+				.children("Open Library", externalIcon(h))
+		),
+	];
 
 const bylineView = (
+	h: H,
 	book: WantedBook,
-	catalogued: Option.Option<Catalogued>,
-	h: HtmlBuilder<Message>
-): Html => {
+	catalogued: Option.Option<Catalogued>
+) => {
 	const wanted = `Wanted ${dayOf(book.at)}`;
 
 	return Option.match(catalogued, {
 		onNone: () =>
-			h.p(
-				[h.Class("desk-meta"), h.Dir("auto")],
-				[`${book.author} · ${wanted}`]
-			),
+			h.p
+				.class("desk-meta")
+				.attr("dir", "auto")
+				.children(`${book.author} · ${wanted}`),
 		onSome: ({ author, description: { year, openLibrary } }) =>
-			h.p(
-				[h.Class("desk-meta"), h.Dir("auto")],
-				[
+			h.p
+				.class("desk-meta")
+				.attr("dir", "auto")
+				.children(
 					`${year === null ? author : `${author}, ${year}`} · ${wanted}`,
-					...openLibraryView(openLibrary, h),
-				]
-			),
+					openLibraryView(h, openLibrary)
+				),
 	});
 };
 
-const failureView = (
-	book: WantedBook,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	book.state === "failed"
-		? [h.p([h.Class("desk-meta is-danger")], [book.note])]
-		: [];
+const failureView = (h: H, book: WantedBook) =>
+	book.state === "failed" &&
+	h.p.class("desk-meta is-danger").children(book.note);
 
 const recordingOf = ({ narrators, minutes, chapters }: Recording): string => {
 	const parts = [
@@ -114,110 +142,95 @@ const recordingOf = ({ narrators, minutes, chapters }: Recording): string => {
 	return parts.join(", ");
 };
 
-const recordingView = (
-	catalogued: Option.Option<Catalogued>,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	Option.match(
-		Option.flatMapNullishOr(
-			catalogued,
-			({ description }) => description.recording
-		),
-		{
-			onNone: () => [],
-			onSome: (recording) => [
-				h.p([h.Class("desk-meta")], [recordingOf(recording)]),
-			],
-		}
+const recordingView = (h: H, catalogued: Option.Option<Catalogued>) =>
+	Option.getOrUndefined(
+		Option.map(
+			Option.flatMapNullishOr(
+				catalogued,
+				({ description }) => description.recording
+			),
+			(recording) => h.p.class("desk-meta").children(recordingOf(recording))
+		)
 	);
 
 const grabView = (
+	h: H,
 	work: string,
 	release: Release,
 	book: WantedBook,
-	isOnline: boolean,
-	h: HtmlBuilder<Message>
-): Html => {
+	isOnline: boolean
+) => {
 	if (book.grabbed.includes(release.id)) {
-		return badgeView("Grabbed", "ok", false, h);
+		return badgeView(h, "Grabbed", "ok", false);
 	}
 
 	return release.link === null
-		? badgeView("Search again to grab", "neutral", false, h)
-		: h.button(
-				[
-					h.Type("button"),
-					h.Class("btn btn-secondary btn-sm"),
-					h.Disabled(!isOnline),
-					h.OnClick(Message.ClickedGrab({ work, release: release.id })),
-				],
-				["Grab"]
-			);
+		? badgeView(h, "Search again to grab", "neutral", false)
+		: h.button
+				.attr("type", "button")
+				.class("btn btn-secondary btn-sm")
+				.disabled(!isOnline)
+				.on("click", DeskPageMessage.ClickedGrab({ work, release: release.id }))
+				.children("Grab");
 };
 
-const offerTitleView = (release: Release, h: HtmlBuilder<Message>): Html =>
-	h.div(
-		[h.Class("offer-title"), h.Dir("auto")],
-		[
+const offerTitleView = (h: H, release: Release) =>
+	h.div
+		.class("offer-title")
+		.attr("dir", "auto")
+		.children(
 			release.page === null
 				? release.title
-				: h.a(
-						[h.Href(release.page), h.Target("_blank"), h.Rel("noreferrer")],
-						[h.span([], [release.title]), externalIcon(h)]
-					),
-		]
-	);
+				: h.a
+						.attrs({ href: release.page, target: "_blank", rel: "noreferrer" })
+						.children(h.span.children(release.title), externalIcon(h))
+		);
 
 const offerView = (
+	h: H,
 	work: string,
 	release: Release,
 	book: WantedBook,
-	isOnline: boolean,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.keyed("li")(
-		release.id,
-		[h.Class("offer-row")],
-		[
-			h.div(
-				[h.Class("offer-main")],
-				[
-					offerTitleView(release, h),
-					h.div(
-						[h.Class("offer-meta")],
-						[
-							badgeView(kindOf(release.kind), "neutral", false, h),
-							h.span([], [sizeIn(release.bytes)]),
-							h.span(
-								[],
-								[`· ${countedOf(release.seeders, "seeder", "seeders")}`]
+	isOnline: boolean
+) =>
+	h.li
+		.key(release.id)
+		.class("offer-row")
+		.children(
+			h.div
+				.class("offer-main")
+				.children(
+					offerTitleView(h, release),
+					h.div
+						.class("offer-meta")
+						.children(
+							badgeView(h, kindOf(release.kind), "neutral", false),
+							h.span.children(sizeIn(release.bytes)),
+							h.span.children(
+								`· ${countedOf(release.seeders, "seeder", "seeders")}`
 							),
-							h.span([], [`· ${dateOf(release.published)}`]),
-						]
-					),
-				]
-			),
-			h.div(
-				[h.Class("offer-end")],
-				[grabView(work, release, book, isOnline, h)]
-			),
-		]
-	);
+							h.span.children(`· ${dateOf(release.published)}`)
+						)
+				),
+			h.div
+				.class("offer-end")
+				.children(grabView(h, work, release, book, isOnline))
+		);
 
-const stateView = (book: WantedBook, h: HtmlBuilder<Message>): Html => {
+const stateView = (h: H, book: WantedBook) => {
 	if (book.state === "searching") {
-		return badgeView("Searching…", "neutral", true, h);
+		return badgeView(h, "Searching…", "neutral", true);
 	}
 
 	if (book.state === "failed") {
-		return badgeView("Search failed", "danger", false, h);
+		return badgeView(h, "Search failed", "danger", false);
 	}
 
 	return badgeView(
+		h,
 		countedOf(book.offers.length, "offer", "offers"),
 		"neutral",
-		false,
-		h
+		false
 	);
 };
 
@@ -231,241 +244,177 @@ const titleOf = (
 	});
 
 const headingView = (
+	h: H,
 	book: WantedBook,
 	catalogued: Option.Option<Catalogued>,
 	correcting: Option.Option<Correction>,
-	model: Model,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
+	isOnline: boolean
+) =>
 	Option.match(correcting, {
-		onSome: (correction) => [correctionView(correction, model.isOnline, h)],
+		onSome: (correction) => [correctionView(h, correction, isOnline)],
 		onNone: () => [
-			h.div(
-				[h.Class("desk-item-head")],
-				[
-					h.h3(
-						[h.Class("desk-item-title"), h.Dir("auto")],
-						[titleOf(book, catalogued)]
-					),
-					stateView(book, h),
-				]
-			),
-			bylineView(book, catalogued, h),
+			h.div
+				.class("desk-item-head")
+				.children(
+					h.h3
+						.class("desk-item-title")
+						.attr("dir", "auto")
+						.children(titleOf(book, catalogued)),
+					stateView(h, book)
+				),
+			bylineView(h, book, catalogued),
 		],
 	});
 
-const offersView = (
-	work: string,
-	book: WantedBook,
-	isOnline: boolean,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	book.offers.length === 0
-		? []
-		: [
-				h.ol(
-					[h.Class("offers-list")],
-					book.offers.map((release) =>
-						offerView(work, release, book, isOnline, h)
-					)
-				),
-			];
+const offersView = (h: H, work: string, book: WantedBook, isOnline: boolean) =>
+	book.offers.length > 0 &&
+	h.ol
+		.class("offers-list")
+		.children(
+			book.offers.map((release) => offerView(h, work, release, book, isOnline))
+		);
 
-const isShelved = (model: Model, work: string): boolean =>
-	Option.exists(model.wanted, ({ grabs }) =>
+const isShelved = (hub: HubShared, work: string): boolean =>
+	Option.exists(hub.wanted, ({ grabs }) =>
 		Object.values(grabs).some(
 			(grabbed) => grabbed.work === work && grabbed.shelf !== null
 		)
 	);
 
 const wantView = (
+	h: H,
+	hub: HubShared,
+	model: DeskPageModel,
 	work: string,
 	book: WantedBook,
-	catalogued: Option.Option<Catalogued>,
-	model: Model,
-	h: HtmlBuilder<Message>
-): Html => {
+	catalogued: Option.Option<Catalogued>
+) => {
 	const correcting = Option.filter(
 		model.desk.correcting,
 		(correction) => correction.work === work
 	);
 
-	return h.keyed("li")(
-		work,
-		[h.Class("desk-item")],
-		[
-			...headingView(book, catalogued, correcting, model, h),
-			...recordingView(catalogued, h),
-			...failureView(book, h),
-			h.div(
-				[h.Class("desk-actions")],
-				[
-					h.button(
-						[
-							h.Type("button"),
-							h.Class("btn btn-secondary btn-sm"),
-							h.Disabled(!model.isOnline),
-							h.OnClick(Message.ClickedSearchAgain({ work })),
-						],
-						["Search again"]
-					),
-					...correctView(
-						work,
-						isShelved(model, work) || Option.isSome(correcting),
-						model.isOnline,
-						h
-					),
-					h.button(
-						[
-							h.Type("button"),
-							h.Class("btn btn-danger-ghost btn-sm"),
-							h.Disabled(!model.isOnline),
-							h.OnClick(
-								Message.RequestedConfirm({
-									action: ConfirmAction.Withdraw({
-										work,
-										title: titleOf(book, catalogued),
-									}),
-								})
-							),
-						],
-						["Withdraw"]
-					),
-				]
+	return h.li
+		.key(work)
+		.class("desk-item")
+		.children(
+			headingView(h, book, catalogued, correcting, hub.isOnline),
+			recordingView(h, catalogued),
+			failureView(h, book),
+			h.div.class("desk-actions").children(
+				h.button
+					.attr("type", "button")
+					.class("btn btn-secondary btn-sm")
+					.disabled(!hub.isOnline)
+					.on("click", DeskPageMessage.ClickedSearchAgain({ work }))
+					.children("Search again"),
+				correctView(
+					h,
+					work,
+					isShelved(hub, work) || Option.isSome(correcting),
+					hub.isOnline
+				),
+				h.button
+					.attr("type", "button")
+					.class("btn btn-danger-ghost btn-sm")
+					.disabled(!hub.isOnline)
+					.on(
+						"click",
+						DeskPageMessage.RequestedConfirm({
+							action: ConfirmAction.Withdraw({
+								work,
+								title: titleOf(book, catalogued),
+							}),
+						})
+					)
+					.children("Withdraw")
 			),
-			...offersView(work, book, model.isOnline, h),
-		]
-	);
+			offersView(h, work, book, hub.isOnline)
+		);
 };
 
-const formView = (model: Model, h: HtmlBuilder<Message>): Html =>
-	h.form(
-		[
-			h.Class("desk-form"),
-			h.Novalidate(true),
-			h.AriaLabel("Ask for a book"),
-			h.OnSubmit(Message.SubmittedWant()),
-		],
-		[
-			h.div(
-				[h.Class("field-group")],
-				[
-					h.label([h.Class("field-label"), h.For("want-title")], ["Title"]),
-					h.input([
-						h.Id("want-title"),
-						h.Class("input"),
-						h.Name("title"),
-						h.Value(model.desk.title),
-						h.Placeholder("e.g. Piranesi"),
-						h.Required(true),
-						h.Autocomplete("off"),
-						h.Disabled(!model.isOnline),
-						h.OnInput((value) => Message.ChangedWantTitle({ value })),
-					]),
-				]
+const formView = (h: H, hub: HubShared, model: DeskPageModel) =>
+	h.form
+		.class("desk-form")
+		.attrs({ novalidate: "", "aria-label": "Ask for a book" })
+		.on("submit", DeskPageMessage.SubmittedWant())
+		.children(
+			h.div.class("field-group").children(
+				h.label
+					.class("field-label")
+					.attr("for", "want-title")
+					.children("Title"),
+				h.input
+					.id("want-title")
+					.class("input")
+					.attrs({
+						name: "title",
+						placeholder: "e.g. Piranesi",
+						required: "",
+						autocomplete: "off",
+					})
+					.value(model.desk.title)
+					.disabled(!hub.isOnline)
+					.on("input", ({ value }) =>
+						DeskPageMessage.ChangedWantTitle({ value })
+					)
 			),
-			h.div(
-				[h.Class("field-group")],
-				[
-					h.label([h.Class("field-label"), h.For("want-author")], ["Author"]),
-					h.input([
-						h.Id("want-author"),
-						h.Class("input"),
-						h.Name("author"),
-						h.Value(model.desk.author),
-						h.Placeholder("e.g. Susanna Clarke"),
-						h.Required(true),
-						h.Autocomplete("off"),
-						h.Disabled(!model.isOnline),
-						h.OnInput((value) => Message.ChangedWantAuthor({ value })),
-					]),
-				]
+			h.div.class("field-group").children(
+				h.label
+					.class("field-label")
+					.attr("for", "want-author")
+					.children("Author"),
+				h.input
+					.id("want-author")
+					.class("input")
+					.attrs({
+						name: "author",
+						placeholder: "e.g. Susanna Clarke",
+						required: "",
+						autocomplete: "off",
+					})
+					.value(model.desk.author)
+					.disabled(!hub.isOnline)
+					.on("input", ({ value }) =>
+						DeskPageMessage.ChangedWantAuthor({ value })
+					)
 			),
-			h.button(
-				[
-					h.Type("submit"),
-					h.Class("btn btn-primary"),
-					h.Disabled(!model.isOnline),
-				],
-				["Want it"]
-			),
-		]
+			h.button
+				.attr("type", "submit")
+				.class("btn btn-primary")
+				.disabled(!hub.isOnline)
+				.children("Want it")
+		);
+
+const problemView = (h: H, model: DeskPageModel) =>
+	Option.getOrUndefined(
+		Option.map(model.desk.problem, (problem) =>
+			h.div
+				.class("banner banner-danger")
+				.attr("role", "alert")
+				.children(h.span.children(problem))
+		)
 	);
 
-const problemView = (
-	model: Model,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	Option.match(model.desk.problem, {
-		onNone: () => [],
-		onSome: (problem) => [
-			h.div(
-				[h.Class("banner banner-danger"), h.Role("alert")],
-				[h.span([], [problem])]
-			),
-		],
-	});
-
-const activityView = (
-	model: Model,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
-	const summary = Option.match(model.wanted, {
+const activityView = (h: H, hub: HubShared, model: DeskPageModel) => {
+	const summary = Option.match(hub.wanted, {
 		onNone: () => "",
 		onSome: ({ grabs }) => activityOf(grabs),
 	});
 
-	return summary === "" || model.deskUi.tab === "grabs"
-		? []
-		: [
-				h.div(
-					[h.Class("activity-strip")],
-					[
-						h.span([], [summary]),
-						h.button(
-							[
-								h.Type("button"),
-								h.Class("btn btn-ghost btn-sm"),
-								h.OnClick(Message.SelectedDeskTab({ tab: "grabs" })),
-							],
-							["View grabs →"]
-						),
-					]
-				),
-			];
-};
-
-const otherTab = (tab: DeskTab): DeskTab =>
-	tab === "wants" ? "grabs" : "wants";
-
-const tabView = (
-	tab: DeskTab,
-	label: string,
-	model: Model,
-	h: HtmlBuilder<Message>
-): Html => {
-	const isSelected = model.deskUi.tab === tab;
-
-	return h.button(
-		[
-			h.Type("button"),
-			h.Class("segmented-btn"),
-			h.Role("tab"),
-			h.Id(DESK_TAB_ID[tab]),
-			h.AriaControls(PANEL_ID[tab]),
-			h.AriaSelected(isSelected),
-			h.Tabindex(isSelected ? 0 : -1),
-			h.OnClick(Message.SelectedDeskTab({ tab })),
-			h.OnKeyDownFocus((key) =>
-				key === "ArrowLeft" || key === "ArrowRight"
-					? Option.some({
-							focusSelector: `#${DESK_TAB_ID[otherTab(tab)]}`,
-							message: Message.SelectedDeskTab({ tab: otherTab(tab) }),
-						})
-					: Option.none()
-			),
-		],
-		[label]
+	return (
+		summary !== "" &&
+		model.deskUi.tab !== "grabs" &&
+		h.div
+			.class("activity-strip")
+			.children(
+				h.span.children(summary),
+				h.button
+					.attr("type", "button")
+					.class("btn btn-ghost btn-sm")
+					.on("click", DeskPageMessage.ClickedViewGrabs())
+					.children("View grabs →")
+			)
 	);
 };
 
@@ -475,201 +424,246 @@ const labelOf = (name: string, count: Option.Option<number>): string =>
 		onSome: (total) => `${name} (${total})`,
 	});
 
-const skeletonView = (h: HtmlBuilder<Message>): Html =>
-	h.div(
-		[h.Class("desk-skeleton"), h.AriaHidden(true)],
-		["46%", "58%", "38%"].map((width) =>
-			h.div(
-				[h.Class("desk-item")],
-				[
-					h.div([h.Class("skeleton desk-skel-title"), h.Style({ width })], []),
-					h.div([h.Class("skeleton desk-skel-meta")], []),
-					h.div([h.Class("skeleton desk-skel-moves")], []),
-				]
+const skeletonView = (h: H) =>
+	h.div
+		.class("desk-skeleton")
+		.attr("aria-hidden", "true")
+		.children(
+			["46%", "58%", "38%"].map((width) =>
+				h.div
+					.class("desk-item")
+					.children(
+						h.div.class("skeleton desk-skel-title").style({ width }),
+						h.div.class("skeleton desk-skel-meta"),
+						h.div.class("skeleton desk-skel-moves")
+					)
 			)
-		)
-	);
+		);
 
-const unopenedView = (
-	model: Model,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	model.isOnline
-		? [skeletonView(h)]
-		: [
-				emptyStateView(
-					2,
-					"Can't reach the desk",
-					"Your wants and grabs appear here when you are back online.",
-					[],
-					h
-				),
-			];
+const unopenedView = (h: H, hub: HubShared) =>
+	hub.isOnline
+		? skeletonView(h)
+		: emptyStateView(h, {
+				level: 2,
+				title: "Can't reach the desk",
+				body: "Your wants and grabs appear here when you are back online.",
+				action: [],
+			});
 
-const wantsView = (
-	model: Model,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	Option.match(model.wanted, {
-		onNone: () => unopenedView(model, h),
+const wantsView = (h: H, hub: HubShared, model: DeskPageModel) =>
+	Option.match(hub.wanted, {
+		onNone: () => unopenedView(h, hub),
 		onSome: ({ wants, catalogue }) => {
 			const entries = Object.entries(wants).toSorted(
 				([, a], [, b]) => b.at - a.at
 			);
 
 			return entries.length === 0
-				? [
-						emptyStateView(
-							2,
-							"Nothing wanted yet",
-							"Enter a title and author above to search for offers and follow them to the shelf.",
-							[],
-							h
-						),
-					]
-				: [
-						h.ol(
-							[h.Class("desk-list")],
+				? emptyStateView(h, {
+						level: 2,
+						title: "Nothing wanted yet",
+						body: "Enter a title and author above to search for offers and follow them to the shelf.",
+						action: [],
+					})
+				: h.ol
+						.class("desk-list")
+						.children(
 							entries.map(([work, book]) =>
 								wantView(
+									h,
+									hub,
+									model,
 									work,
 									book,
-									Option.fromUndefinedOr(catalogue[work]),
-									model,
-									h
+									Option.fromUndefinedOr(catalogue[work])
 								)
 							)
-						),
-					];
+						);
 		},
 	});
 
-const grabsPanelView = (
-	model: Model,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	Option.match(model.wanted, {
-		onNone: () => unopenedView(model, h),
-		onSome: ({ grabs }) => grabsView(grabs, model.isOnline, h),
+const grabsPanelView = (h: H, hub: HubShared) =>
+	Option.match(hub.wanted, {
+		onNone: () => [unopenedView(h, hub)],
+		onSome: ({ grabs }) => grabsView(h, grabs, hub.isOnline),
 	});
 
-const offlineView = (
-	model: Model,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	model.isOnline
-		? []
-		: [
-				offlineBannerView(
-					"Offline — connect to ask for books, grab offers, or manage downloads.",
-					[],
-					h
-				),
-			];
+const offlineView = (h: H, hub: HubShared) =>
+	!hub.isOnline &&
+	offlineBannerView(
+		h,
+		"Offline — connect to ask for books, grab offers, or manage downloads.",
+		[]
+	);
 
-const statusOf = (model: Model): string =>
-	Option.match(model.wanted, {
-		onNone: () =>
-			model.isOnline ? "Opening the desk" : "Can't reach the desk",
+const statusOf = (hub: HubShared, model: DeskPageModel): string =>
+	Option.match(hub.wanted, {
+		onNone: () => (hub.isOnline ? "Opening the desk" : "Can't reach the desk"),
 		onSome: ({ wants, grabs }) =>
 			model.deskUi.tab === "wants"
 				? `${countedOf(Object.keys(wants).length, "book", "books")} wanted`
 				: countedOf(Object.keys(grabs).length, "grab", "grabs"),
 	});
 
-const adminsOnlyView = (h: HtmlBuilder<Message>): Document => ({
-	title: "The desk · Prosody",
-	body: emptyStateView(
-		1,
-		"The desk is for admins",
-		"Ask an admin if there is a book you would like added to the library.",
-		[
-			h.a(
-				[h.Class("btn btn-primary"), h.Href(shelfRouter())],
-				["Go to the shelf"]
-			),
+const adminsOnlyView = (h: H) =>
+	emptyStateView(h, {
+		level: 1,
+		title: "The desk is for admins",
+		body: "Ask an admin if there is a book you would like added to the library.",
+		action: [
+			h.a
+				.class("btn btn-primary")
+				.attr("href", shelfPath)
+				.children("Go to the shelf"),
 		],
-		h
-	),
-});
+	});
 
-const adminDeskView = (model: Model, h: HtmlBuilder<Message>): Document => {
+const busyOf = (isBusy: boolean) => (isBusy ? "true" : "false");
+
+const panelView = (h: H, active: DeskTab, tab: DeskTab, isOpening: boolean) =>
+	h.section.id(PANEL_ID[tab]).attrs({
+		role: "tabpanel",
+		"aria-labelledby": DESK_TAB_ID[tab],
+		"aria-busy": busyOf(isOpening),
+		hidden: tab === active ? undefined : "",
+	});
+
+const adminDeskView = (h: H, hub: HubShared, model: DeskPageModel) => {
 	const { tab } = model.deskUi;
-	const isOpening = Option.isNone(model.wanted) && model.isOnline;
+	const isOpening = Option.isNone(hub.wanted) && hub.isOnline;
 
 	const wantCount = Option.map(
-		model.wanted,
+		hub.wanted,
 		({ wants }) => Object.keys(wants).length
 	);
 
 	const grabCount = Option.map(
-		model.wanted,
+		hub.wanted,
 		({ grabs }) => Object.keys(grabs).length
 	);
 
-	return {
-		title: "The desk · Prosody",
-		body: h.div(
-			[],
-			[
-				h.div(
-					[h.Class("page-header")],
-					[
-						h.h1([h.Class("page-title")], ["The desk"]),
-						h.span(
-							[h.Class("page-count")],
-							["Ask for a book and follow it to the shelf"]
+	return DeskTabs(h, {
+		props: {
+			value: tab,
+			tabs: DESK_TABS,
+			activateOnFocus: true,
+		},
+		onEmit: {
+			Selected: ({ value }) => DeskPageMessage.SelectedDeskTab({ tab: value }),
+		},
+		view: (deskTabs) =>
+			deskTabs.root(h.div).children(
+				h.div
+					.class("page-header")
+					.children(
+						h.h1.class("page-title").children("The desk"),
+						h.span
+							.class("page-count")
+							.children("Ask for a book and follow it to the shelf")
+					),
+				offlineView(h, hub),
+				formView(h, hub, model),
+				problemView(h, model),
+				activityView(h, hub, model),
+				h.div.class("desk-tabs-row").children(
+					deskTabs
+						.list(h.div.class("segmented"))
+						.attr("aria-label", "Desk sections")
+						.children(
+							deskTabs
+								.tab({
+									element: h.button.class("segmented-btn"),
+									value: "wants",
+								})
+								.id(DESK_TAB_ID.wants)
+								.attr("aria-controls", PANEL_ID.wants)
+								.children(labelOf("Wants", wantCount)),
+							deskTabs
+								.tab({
+									element: h.button.class("segmented-btn"),
+									value: "grabs",
+								})
+								.id(DESK_TAB_ID.grabs)
+								.attr("aria-controls", PANEL_ID.grabs)
+								.children(labelOf("Grabs", grabCount))
 						),
-					]
+					h.span
+						.class("sr-only")
+						.attr("aria-live", "polite")
+						.children(statusOf(hub, model))
 				),
-				...offlineView(model, h),
-				formView(model, h),
-				...problemView(model, h),
-				...activityView(model, h),
-				h.div(
-					[h.Class("desk-tabs-row")],
-					[
-						h.div(
-							[
-								h.Class("segmented"),
-								h.Role("tablist"),
-								h.AriaLabel("Desk sections"),
-							],
-							[
-								tabView("wants", labelOf("Wants", wantCount), model, h),
-								tabView("grabs", labelOf("Grabs", grabCount), model, h),
-							]
-						),
-						h.span(
-							[h.Class("sr-only"), h.AriaLive("polite")],
-							[statusOf(model)]
-						),
-					]
+				panelView(h, tab, "wants", isOpening).children(
+					h.h2.class("sr-only").children("Wants"),
+					wantsView(h, hub, model)
 				),
-				h.section(
-					[
-						h.Id(PANEL_ID.wants),
-						h.Role("tabpanel"),
-						h.AriaLabelledBy(DESK_TAB_ID.wants),
-						h.AriaBusy(isOpening),
-						h.Hidden(tab !== "wants"),
-					],
-					[h.h2([h.Class("sr-only")], ["Wants"]), ...wantsView(model, h)]
-				),
-				h.section(
-					[
-						h.Id(PANEL_ID.grabs),
-						h.Role("tabpanel"),
-						h.AriaLabelledBy(DESK_TAB_ID.grabs),
-						h.AriaBusy(isOpening),
-						h.Hidden(tab !== "grabs"),
-					],
-					grabsPanelView(model, h)
-				),
-			]
-		),
-	};
+				panelView(h, tab, "grabs", isOpening).children(grabsPanelView(h, hub)),
+				confirmDialogView(h, {
+					action: model.confirm,
+					onConfirm: DeskPageMessage.ConfirmedAction(),
+					onCancel: DeskPageMessage.CancelledConfirm(),
+				})
+			),
+	});
 };
 
-export const deskView = (model: Model, h: HtmlBuilder<Message>): Document =>
-	isAdmin(model) ? adminDeskView(model, h) : adminsOnlyView(h);
+const closingConfirm = DeskPageDef.update(($) =>
+	$.evolve({ confirm: Option.none() }).run(
+		FocusOnDesk.make({ id: DESK_TAB_ID[$.model.deskUi.tab] })
+	)
+);
+
+const confirmedAction = DeskPageDef.update("ConfirmedAction", ($) =>
+	Option.match($.model.confirm, {
+		onNone: () => $.model,
+		onSome: (action) =>
+			ConfirmAction.match(action, {
+				Withdraw: ({ work }) => $.combine(closingConfirm, withdrawing(work)),
+				Abandon: ({ grab }) =>
+					$.combine(closingConfirm, movingGrab(grab, "abandon")),
+				Release: ({ grab }) =>
+					$.combine(closingConfirm, movingGrab(grab, "release")),
+				Realign: () => $.evolve({ confirm: Option.none() }),
+				Remake: () => $.evolve({ confirm: Option.none() }),
+				RemoveCopy: () => $.evolve({ confirm: Option.none() }),
+				RevokeSession: () => $.evolve({ confirm: Option.none() }),
+				RevokeInvite: () => $.evolve({ confirm: Option.none() }),
+				RemoveReader: () => $.evolve({ confirm: Option.none() }),
+			}),
+	})
+);
+
+export const DeskPage = DeskPageDef.make({
+	init: () => INITIAL_DESK_PAGE,
+	update: {
+		ChangedWantTitle: ($, { value }) =>
+			$.evolve({ desk: (desk) => ({ ...desk, title: value }) }),
+		ChangedWantAuthor: ($, { value }) =>
+			$.evolve({ desk: (desk) => ({ ...desk, author: value }) }),
+		SubmittedWant: submittedWant,
+		MintedWork: mintedWork,
+		ClickedSearchAgain: clickedSearchAgain,
+		ClickedCorrect: clickedCorrect,
+		ChangedCorrectTitle: changedCorrectTitle,
+		ChangedCorrectAuthor: changedCorrectAuthor,
+		SubmittedCorrection: submittedCorrection,
+		ClickedCancelCorrection: clickedCancelCorrection,
+		ClickedGrab: clickedGrab,
+		ClickedGrabMove: clickedGrabMove,
+		SelectedDeskTab: ($, { tab }) =>
+			$.evolve({ deskUi: (ui) => ({ ...ui, tab }) }),
+		ClickedViewGrabs: ($) =>
+			$.evolve({ deskUi: (ui) => ({ ...ui, tab: "grabs" as const }) }).run(
+				FocusOnDesk.make({ id: DESK_TAB_ID.grabs })
+			),
+		RequestedConfirm: ($, { action }) =>
+			$.evolve({ confirm: Option.some(action) }),
+		ConfirmedAction: confirmedAction,
+		CancelledConfirm: ($) => $.evolve({ confirm: Option.none() }),
+		ReceivedDeskOutcome: receivedDeskOutcome,
+	},
+	head: () => [Head.title("The desk · Prosody")],
+	view: (h, model) =>
+		isAdminIn(h.reads.hub)
+			? adminDeskView(h, h.reads.hub, model)
+			: adminsOnlyView(h),
+});

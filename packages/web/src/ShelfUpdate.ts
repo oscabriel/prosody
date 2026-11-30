@@ -1,106 +1,111 @@
-import { Effect, Match, Option, Schema, Stream } from "effect";
-import { Command, Dom, Subscription } from "foldkit";
-import { modifyFields } from "foldkit/struct";
+import { Command, Component, UiSchema } from "@effect/ui";
+import { Html, HtmlSubscription } from "@effect/ui/html";
+import { Effect, Schema } from "effect";
 
-import { saveShelfLayout, ShelfLayout } from "./Appearance.ts";
-import { Message } from "./Model.ts";
-import type { Model, ShelfMessage, ShelfUi } from "./Model.ts";
-import type { Reader } from "./Prosody.ts";
-import { AppRoute } from "./Route.ts";
-import type { Return } from "./Steps.ts";
+import { ShelfLayout } from "./Appearance.ts";
+import { focusSelector } from "./Dom.ts";
+import { HubKey, HubRequest } from "./HubContract.ts";
+import { DEFAULT_SHELF_UI, ShelfFilter, ShelfSort, ShelfUi } from "./Model.ts";
 
 export const SHELF_SEARCH_ID = "shelf-search";
 
-const focusSearch = Dom.focus(`#${SHELF_SEARCH_ID}`).pipe(
-	Effect.ignore,
-	Effect.as(Message.CompletedShelfAction())
+export const ShelfPageProps = Schema.Struct({});
+
+export type ShelfPageProps = typeof ShelfPageProps.Type;
+
+export const ShelfPageEvents = Schema.Never;
+
+export const ShelfPageModel = Schema.Struct({
+	query: ShelfUi.fields.query,
+	sort: ShelfUi.fields.sort,
+	filter: ShelfUi.fields.filter,
+	showAllOffline: ShelfUi.fields.showAllOffline,
+});
+
+export type ShelfPageModel = typeof ShelfPageModel.Type;
+
+export const INITIAL_SHELF_PAGE: ShelfPageModel = ShelfPageModel.make({
+	query: DEFAULT_SHELF_UI.query,
+	sort: DEFAULT_SHELF_UI.sort,
+	filter: DEFAULT_SHELF_UI.filter,
+	showAllOffline: DEFAULT_SHELF_UI.showAllOffline,
+});
+
+export const ShelfPageMessage = UiSchema.TaggedEnum({
+	ChangedShelfQuery: { value: Schema.String },
+	ClearedShelfQuery: {},
+	ClearedShelfFilters: {},
+	ChangedShelfSort: { sort: ShelfSort },
+	SelectedShelfFilter: { filter: ShelfFilter },
+	SelectedShelfLayout: { layout: ShelfLayout },
+	ToggledOfflineAll: {},
+	PressedSearchShortcut: {},
+	WentOnline: {},
+});
+
+export type ShelfPageMessage = typeof ShelfPageMessage.Type;
+
+export const FocusShelfSearch = Command.make("FocusShelfSearch", {}, () =>
+	focusSelector(`#${SHELF_SEARCH_ID}`).pipe(Effect.as(Component.noop))
 );
 
-const FocusShelfSearch = Command.define("FocusShelfSearch", {
-	messages: [Message.CompletedShelfAction],
-	execute: focusSearch,
+export const ShelfPageDef = Html.component({
+	name: "ShelfPage",
+	props: ShelfPageProps,
+	model: ShelfPageModel,
+	message: ShelfPageMessage,
+	events: ShelfPageEvents,
+	reads: {
+		hub: {
+			owner: HubKey,
+			onChange: (hub) =>
+				hub.isOnline ? ShelfPageMessage.WentOnline() : undefined,
+		},
+	},
+	restore: false,
 });
 
-const SaveShelfLayout = Command.define("SaveShelfLayout", {
-	args: { layout: ShelfLayout },
-	messages: [Message.CompletedShelfAction],
-	execute: ({ layout }) =>
-		saveShelfLayout(layout).pipe(Effect.as(Message.CompletedShelfAction())),
-});
+export const clearedShelfQuery = ShelfPageDef.update("ClearedShelfQuery", ($) =>
+	$.evolve({ query: "" }).run(FocusShelfSearch.make())
+);
 
-const changeShelf = (model: Model, change: (ui: ShelfUi) => ShelfUi): Model =>
-	modifyFields(model, { shelfUi: change });
+export const clearedShelfFilters = ShelfPageDef.update(
+	"ClearedShelfFilters",
+	($) => $.evolve({ query: "", filter: "all" }).run(FocusShelfSearch.make())
+);
 
-export const updateShelf = (model: Model, message: ShelfMessage): Return =>
-	Match.value(message).pipe(
-		Match.tagsExhaustive({
-			ChangedShelfQuery: ({ value }): Return => ({
-				model: changeShelf(model, (ui) => ({ ...ui, query: value })),
-			}),
-			ClearedShelfQuery: (): Return => ({
-				model: changeShelf(model, (ui) => ({ ...ui, query: "" })),
-				commands: [FocusShelfSearch()],
-			}),
-			ClearedShelfFilters: (): Return => ({
-				model: changeShelf(model, (ui) => ({
-					...ui,
-					query: "",
-					filter: "all",
-				})),
-				commands: [FocusShelfSearch()],
-			}),
-			ChangedShelfSort: ({ sort }): Return => ({
-				model: changeShelf(model, (ui) => ({ ...ui, sort })),
-			}),
-			SelectedShelfFilter: ({ filter }): Return => ({
-				model: changeShelf(model, (ui) => ({ ...ui, filter })),
-			}),
-			SelectedShelfLayout: ({ layout }): Return => ({
-				model: changeShelf(model, (ui) => ({ ...ui, layout })),
-				commands: [SaveShelfLayout({ layout })],
-			}),
-			ToggledOfflineAll: (): Return => ({
-				model: changeShelf(model, (ui) => ({
-					...ui,
-					showAllOffline: !ui.showAllOffline,
-				})),
-			}),
-			CompletedShelfAction: (): Return => ({ model }),
-		})
-	);
+export const selectedShelfLayout = ShelfPageDef.update(
+	"SelectedShelfLayout",
+	($, { layout }) =>
+		$.set($.model).send(HubKey, HubRequest.ChangedShelfLayout({ layout }))
+);
 
-const shelfKeys: Stream.Stream<Message> = Dom.streamFromKeyBindings<
-	Effect.Effect<Message>
->({
-	bindings: [
-		{ keys: "/", mapEvent: () => focusSearch },
-		{
-			keys: "G",
-			mapEvent: () =>
-				Effect.succeed(Message.SelectedShelfLayout({ layout: "grid" })),
-		},
-		{
-			keys: "L",
-			mapEvent: () =>
-				Effect.succeed(Message.SelectedShelfLayout({ layout: "list" })),
-		},
-	],
-}).pipe(Stream.mapEffect((pressed) => pressed));
+export const wentOnline = ShelfPageDef.update("WentOnline", ($) =>
+	$.model.showAllOffline ? $.evolve({ showAllOffline: false }) : $.model
+);
 
-export const shelfSubscriptions: Subscription.Subscriptions<
-	Model,
-	Message,
-	Reader
-> = Subscription.make<Model, Message, Reader>()((entry) => ({
-	shelfKeys: entry(
-		{ isListening: Schema.Boolean },
-		{
-			modelToDependencies: (model) => ({
-				isListening:
-					AppRoute.guards.Shelf(model.route) && Option.isNone(model.confirm),
-			}),
-			dependenciesToStream: ({ isListening }) =>
-				isListening ? shelfKeys : Stream.empty,
-		}
-	),
-}));
+const SHORTCUT = { shift: false } as const;
+
+export const shelfShortcuts = HtmlSubscription.shortcuts([
+	{ key: "/", message: ShelfPageMessage.PressedSearchShortcut(), ...SHORTCUT },
+	{
+		key: "g",
+		message: ShelfPageMessage.SelectedShelfLayout({ layout: "grid" }),
+		...SHORTCUT,
+	},
+	{
+		key: "G",
+		message: ShelfPageMessage.SelectedShelfLayout({ layout: "grid" }),
+		...SHORTCUT,
+	},
+	{
+		key: "l",
+		message: ShelfPageMessage.SelectedShelfLayout({ layout: "list" }),
+		...SHORTCUT,
+	},
+	{
+		key: "L",
+		message: ShelfPageMessage.SelectedShelfLayout({ layout: "list" }),
+		...SHORTCUT,
+	},
+]);

@@ -1,19 +1,21 @@
+import type { Html } from "@effect/ui/html";
 import type { Contents } from "@prosody/domain/Reading/Copy";
 import type { Sentence } from "@prosody/domain/Reading/Sentence";
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
 
 import { FetchBook } from "./Copy.ts";
+import { FocusPageIfLost } from "./Dom.ts";
 import { searchIcon } from "./Icons.ts";
-import { Book, Message, Section } from "./Model.ts";
-import type { Model, Room, SearchHit } from "./Model.ts";
+import { Book, Section } from "./Model.ts";
+import type { SearchHit } from "./Model.ts";
+import { RoomMessage } from "./RoomContract.ts";
+import type { Room } from "./RoomContract.ts";
 import { closed, isOpen, openerId, opened, panelId } from "./RoomPanels.ts";
-import { sheetHeadView } from "./RoomParts.ts";
-import { chapterOf, inRoom, titleOf, turnTo, withRoom } from "./Steps.ts";
-import type { Return, Step } from "./Steps.ts";
+import { ariaBool, sheetHeadView } from "./RoomParts.ts";
+import { chapterOf, titleOf, turnTo, withRoom } from "./Steps.ts";
+import type { Step } from "./Steps.ts";
 import { Show } from "./Text.ts";
 import { indexOf, sectionOf, sentenceOf, spanOf } from "./Timeline.ts";
-import { FocusPageIfLost } from "./Ui.ts";
 
 const TOKEN = /<[^>]*>|[^<]+/gu;
 
@@ -141,7 +143,9 @@ export const sentencesIn = (html: string): ReadonlyArray<Said> => {
 
 const saidCache = new WeakMap<object, ReadonlyArray<Said>>();
 
-const saidIn = (section: typeof Section.Fetched.Type): ReadonlyArray<Said> => {
+const saidIn = (
+	section: typeof Section.cases.Fetched.Type
+): ReadonlyArray<Said> => {
 	const cached = saidCache.get(section);
 
 	if (cached !== undefined) {
@@ -236,36 +240,38 @@ export const openSearch = (room: Room, fromPlayerSheet: boolean): Step => {
 		return [next, commands];
 	}
 
-	return Book.match<Step>(next.book, {
-		Open: ({ contents }) => {
+	return Book.match(next.book, {
+		Open: ({ contents }): Step => {
 			const paths = missingIn(next, contents);
 
 			return paths.length === 0
 				? [rehit(next, next.searchQuery), commands]
 				: [
 						{ ...rehit(next, next.searchQuery), isSearching: true },
-						[...commands, FetchBook({ work: next.work, paths })],
+						[...commands, FetchBook.make({ work: next.work, paths })],
 					];
 		},
-		Opening: () => [next, commands],
-		Unmade: () => [next, commands],
-		Failed: () => [next, commands],
+		Opening: (): Step => [next, commands],
+		Unmade: (): Step => [next, commands],
+		Failed: (): Step => [next, commands],
 	});
 };
 
-export const changeSearch = (model: Model, query: string): Return =>
-	inRoom(model, (room) => [rehit(room, query), []]);
+export const changeSearch = (room: Room, query: string): Step => [
+	rehit(room, query),
+	[],
+];
 
 export const fetchedBook = (
-	model: Model,
+	room: Room,
 	work: string,
 	sections: Readonly<Record<string, string>>
-): Return =>
-	withRoom(model, work, (room) => {
+): Step =>
+	withRoom(room, work, (open) => {
 		const held = Object.fromEntries(
 			Object.entries(sections)
 				.filter(([path]) => {
-					const section = room.sections[path];
+					const section = open.sections[path];
 
 					return section === undefined || !Section.guards.Fetched(section);
 				})
@@ -275,72 +281,69 @@ export const fetchedBook = (
 		return [
 			rehit(
 				{
-					...room,
-					sections: { ...room.sections, ...held },
+					...open,
+					sections: { ...open.sections, ...held },
 					isSearching: false,
 				},
-				room.searchQuery
+				open.searchQuery
 			),
 			[],
 		];
 	});
 
-export const searchResult = (model: Model, sentence: Sentence): Return =>
-	inRoom(model, (room) =>
-		Book.match<Step>(room.book, {
-			Open: ({ contents }) => {
-				const index = indexOf(contents, sectionOf(sentence));
+export const searchResult = (room: Room, sentence: Sentence): Step =>
+	Book.match(room.book, {
+		Open: ({ contents }): Step => {
+			const index = indexOf(contents, sectionOf(sentence));
 
-				if (index === -1) {
-					return [room, []];
-				}
+			if (index === -1) {
+				return [room, []];
+			}
 
-				const [left] = closed(room);
-				const place = chapterOf(room, contents);
+			const [left] = closed(room);
+			const place = chapterOf(room, contents);
 
-				const [turned, fetches] = turnTo(
-					{
-						...left,
-						isFollowing: !room.isPlaying,
-						returnChapter:
-							room.isPlaying || index === place
-								? room.returnChapter
-								: Option.some(place),
-					},
-					index
-				);
+			const [turned, fetches] = turnTo(
+				{
+					...left,
+					isFollowing: !room.isPlaying,
+					returnChapter:
+						room.isPlaying || index === place
+							? room.returnChapter
+							: Option.some(place),
+				},
+				index
+			);
 
-				return [
-					{ ...turned, found: Option.some(sentence), chromeHidden: false },
-					[
-						...fetches,
-						Show({ id: spanOf(sentence), block: "center" }),
-						FocusPageIfLost(),
-					],
-				];
-			},
-			Opening: () => [room, []],
-			Unmade: () => [room, []],
-			Failed: () => [room, []],
+			return [
+				{ ...turned, found: Option.some(sentence), chromeHidden: false },
+				[
+					...fetches,
+					Show.make({ id: spanOf(sentence), block: "center" }),
+					FocusPageIfLost.make(),
+				],
+			];
+		},
+		Opening: (): Step => [room, []],
+		Unmade: (): Step => [room, []],
+		Failed: (): Step => [room, []],
+	});
+
+export const searchButtonView = (h: Html.H<RoomMessage>, room: Room) =>
+	h.button
+		.id(openerId("search"))
+		.class("icon-btn")
+		.attrs({
+			type: "button",
+			"aria-label": "Search this book",
+			title: "Search this book (/)",
+			"aria-expanded": ariaBool(isOpen(room, "search")),
+			"aria-controls": panelId("search"),
 		})
-	);
-
-export const searchButtonView = (room: Room, h: HtmlBuilder<Message>): Html =>
-	h.button(
-		[
-			h.Type("button"),
-			h.Id(openerId("search")),
-			h.Class("icon-btn"),
-			h.AriaLabel("Search this book"),
-			h.Title("Search this book (/)"),
-			h.AriaExpanded(isOpen(room, "search")),
-			h.AriaControls(panelId("search")),
-			h.OnClick(
-				Message.OpenedPanel({ panel: "search", fromPlayerSheet: false })
-			),
-		],
-		[searchIcon(h, 20)]
-	);
+		.on("click", () =>
+			RoomMessage.OpenedPanel({ panel: "search", fromPlayerSheet: false })
+		)
+		.children(searchIcon(h, 20));
 
 const foundOf = (count: number): string =>
 	count === 0
@@ -368,86 +371,67 @@ const countOf = (room: Room, contents: Contents, isOnline: boolean): string => {
 	return room.isSearching ? `${found} so far…` : found;
 };
 
-const hitView = (
-	contents: Contents,
-	hit: SearchHit,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.keyed("li")(
-		hit.sentence,
-		[],
-		[
-			h.button(
-				[
-					h.Type("button"),
-					h.Class("search-hit"),
-					h.OnClick(Message.ClickedSearchResult({ sentence: hit.sentence })),
-				],
-				[
-					h.span(
-						[h.Class("search-hit-chapter"), h.Dir("auto")],
-						[titleOf(contents, hit.section)]
-					),
-					h.span(
-						[h.Class("search-hit-text"), h.Dir("auto")],
-						[hit.before, h.mark([], [hit.match]), hit.after]
-					),
-				]
-			),
-		]
+const hitView = (h: Html.H<RoomMessage>, contents: Contents, hit: SearchHit) =>
+	h.li.key(hit.sentence).children(
+		h.button
+			.attr("type", "button")
+			.class("search-hit")
+			.on("click", () =>
+				RoomMessage.ClickedSearchResult({ sentence: hit.sentence })
+			)
+			.children(
+				h.span
+					.class("search-hit-chapter")
+					.attr("dir", "auto")
+					.children(titleOf(contents, hit.section)),
+				h.span
+					.class("search-hit-text")
+					.attr("dir", "auto")
+					.children(hit.before, h.mark.children(hit.match), hit.after)
+			)
 	);
 
 export const searchView = (
+	h: Html.H<RoomMessage>,
 	room: Room,
 	contents: Contents,
-	isOnline: boolean,
-	h: HtmlBuilder<Message>
-): Html => {
-	const count = countOf(room, contents, isOnline);
-
-	return h.keyed("aside")(
-		"search",
-		[
-			h.Id(panelId("search")),
-			h.Class("drawer-left is-right search-drawer"),
-			h.Role("dialog"),
-			h.AriaLabel("Search this book"),
-		],
-		[
-			sheetHeadView("Search", "Close search", h),
-			h.div(
-				[h.Class("search-field")],
-				[
-					h.label(
-						[h.Class("sr-only"), h.For("room-search")],
-						["Search this book"]
-					),
-					h.input([
-						h.Id("room-search"),
-						h.Class("input"),
-						h.Type("search"),
-						h.Value(room.searchQuery),
-						h.Placeholder("Words or a phrase"),
-						h.Attribute("autocomplete", "off"),
-						h.Attribute("enterkeyhint", "search"),
-						h.Attribute("spellcheck", "false"),
-						h.OnInput((query) => Message.ChangedSearch({ query })),
-					]),
-				]
+	isOnline: boolean
+) =>
+	h.aside
+		.key("search")
+		.id(panelId("search"))
+		.class("drawer-left is-right search-drawer")
+		.attrs({ role: "dialog", "aria-label": "Search this book" })
+		.children(
+			sheetHeadView(h, "Search", "Close search"),
+			h.div.class("search-field").children(
+				h.label
+					.class("sr-only")
+					.attr("for", "room-search")
+					.children("Search this book"),
+				h.input
+					.id("room-search")
+					.class("input")
+					.attrs({
+						type: "search",
+						placeholder: "Words or a phrase",
+						autocomplete: "off",
+						enterkeyhint: "search",
+						spellcheck: "false",
+					})
+					.value(room.searchQuery)
+					.on("input", ({ value }) =>
+						RoomMessage.ChangedSearch({ query: value })
+					)
 			),
-			h.p(
-				[h.Class("search-count"), h.Role("status"), h.AriaLive("polite")],
-				[count]
-			),
-			h.div(
-				[h.Class("sheet-body search-body")],
-				[
-					h.ol(
-						[h.Class("search-list"), h.AriaLabel("Matches")],
-						room.searchHits.map((hit) => hitView(contents, hit, h))
-					),
-				]
-			),
-		]
-	);
-};
+			h.p
+				.class("search-count")
+				.attrs({ role: "status", "aria-live": "polite" })
+				.children(countOf(room, contents, isOnline)),
+			h.div.class("sheet-body search-body").children(
+				h.ol
+					.class("search-list")
+					.attr("aria-label", "Matches")
+					.children(room.searchHits.map((hit) => hitView(h, contents, hit)))
+			)
+		);

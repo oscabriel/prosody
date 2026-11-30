@@ -1,18 +1,16 @@
-import * as DomainFoldkit from "@alchemy.run/domain/Foldkit";
-import { describe, expect, it } from "@effect/vitest";
+import { Component } from "@effect/ui";
+import { Story } from "@effect/ui/testing";
+import { assert, describe, expect, it } from "@effect/vitest";
 import { Shelfmark } from "@prosody/domain/Library/Shelfmark";
-import { Option } from "effect";
+import { WorkId } from "@prosody/domain/Library/Work.id";
+import { Effect, Option } from "effect";
 
-import { DEFAULT_APPEARANCE } from "../src/Appearance.ts";
-import { update } from "../src/Main.ts";
-import {
-	DEFAULT_DESK_UI,
-	DEFAULT_SHELF_UI,
-	Message,
-	Model,
-} from "../src/Model.ts";
+import { hubShared, hubUpdate } from "../src/Hub.ts";
+import { HubKey, HubMessage, HubRequest } from "../src/HubContract.ts";
+import type { HubModel, HubShared } from "../src/HubContract.ts";
+import { DEFAULT_SHELF_UI } from "../src/Model.ts";
 import type { ShelfUi } from "../src/Model.ts";
-import { AppRoute } from "../src/Route.ts";
+import { ShelfPage, ShelfPageMessage } from "../src/Shelf.ts";
 import {
 	booksOf,
 	chipsOf,
@@ -21,13 +19,25 @@ import {
 	listedBooks,
 	nightstandBooks,
 	offlineNotice,
+	readOf,
 	rowStatusOf,
 	sortBooks,
-	readOf,
 	statusOf,
 	surnameOf,
 } from "../src/ShelfBooks.ts";
-import type { ShelfBook } from "../src/ShelfBooks.ts";
+import type { ShelfBook, ShelfSift } from "../src/ShelfBooks.ts";
+import { FocusShelfSearch, INITIAL_SHELF_PAGE } from "../src/ShelfUpdate.ts";
+import type { ShelfPageModel } from "../src/ShelfUpdate.ts";
+import { hubModelAs } from "./Fixtures.ts";
+import { adminAda } from "./Readers.ts";
+
+interface Named {
+	readonly name: string;
+}
+
+interface Shelved extends HubShared {
+	readonly shelfUi: ShelfUi;
+}
 
 const entry = (
 	title: string,
@@ -44,11 +54,7 @@ const entry = (
 
 const MB = 1_000_000;
 
-const shelved = Model.make({
-	route: AppRoute.Shelf(),
-	commandIds: DomainFoldkit.CommandIds.make({ session: "s", sent: 0 }),
-	isOnline: true,
-	places: {},
+const shelvedModel: HubModel = hubModelAs(adminAda, {
 	copies: {
 		"w-carl": {
 			title: "Dungeon Crawler Carl",
@@ -61,7 +67,6 @@ const shelved = Model.make({
 			bytes: 100 * MB,
 		},
 	},
-	copying: Option.none(),
 	shelf: Option.some({
 		works: {
 			"w-carl": entry("Dungeon Crawler Carl", "Matt Dinniman", [
@@ -135,36 +140,31 @@ const shelved = Model.make({
 			},
 		},
 	}),
-	room: Option.none(),
-	wanted: Option.none(),
-	desk: {
-		title: "",
-		author: "",
-		correcting: Option.none(),
-		problem: Option.none(),
-	},
-	appearance: DEFAULT_APPEARANCE,
-	systemDark: false,
-	toast: Option.none(),
-	confirm: Option.none(),
-	announcement: "",
-	shelfUi: DEFAULT_SHELF_UI,
-	deskUi: DEFAULT_DESK_UI,
 });
 
-const withUi = (model: Model, change: Partial<ShelfUi>): Model => ({
+const shelved: Shelved = {
+	...hubShared(shelvedModel),
+	shelfUi: DEFAULT_SHELF_UI,
+};
+
+const withUi = (model: Shelved, change: Partial<ShelfUi>): Shelved => ({
 	...model,
 	shelfUi: { ...model.shelfUi, ...change },
 });
 
-const offline: Model = { ...shelved, isOnline: false };
+const offline: Shelved = { ...shelved, isOnline: false };
+
+const siftOf = (model: Shelved): ShelfSift => ({
+	isOnline: model.isOnline,
+	shelfUi: model.shelfUi,
+});
 
 const ids = (books: ReadonlyArray<ShelfBook>) => books.map((book) => book.id);
 
 const titles = (books: ReadonlyArray<ShelfBook>) =>
 	books.map((book) => book.title);
 
-const named = (model: Model, id: string): ShelfBook => {
+const named = (model: Shelved, id: string): ShelfBook => {
 	const found = booksOf(model).find((book) => book.id === id);
 
 	if (found === undefined) {
@@ -174,7 +174,7 @@ const named = (model: Model, id: string): ShelfBook => {
 	return found;
 };
 
-const labelOf = (model: Model, id: string) =>
+const labelOf = (model: Shelved, id: string) =>
 	Option.map(statusOf(named(model, id), model.isOnline), ({ text }) => text);
 
 const toneOf = (id: string) =>
@@ -183,11 +183,21 @@ const toneOf = (id: string) =>
 const listed = (change: Partial<ShelfUi>) => {
 	const model = withUi(shelved, change);
 
-	return ids(listedBooks(model, booksOf(model))).toSorted();
+	return ids(listedBooks(siftOf(model), booksOf(model))).toSorted();
 };
 
-const names = (commands: ReadonlyArray<{ readonly name: string }>) =>
+const names = (commands: ReadonlyArray<Named>) =>
 	commands.map((command) => command.name);
+
+const ALICE = WorkId.make("w-alice");
+
+const shelfStory = (
+	model: ShelfPageModel = INITIAL_SHELF_PAGE,
+	hub: HubShared = shelved
+) =>
+	Effect.map(Story.make(ShelfPage, {}), (s) =>
+		s.given(model, undefined, [[HubKey, hub]])
+	);
 
 describe("the books on the shelf", () => {
 	it("stand in each of the nine states a work can be in", () => {
@@ -270,10 +280,10 @@ describe("keeping a book on this device", () => {
 	});
 
 	it("is the one thing said about the book while it is being kept", () => {
-		const keeping: Model = {
+		const keeping: Shelved = {
 			...shelved,
 			copying: Option.some({
-				work: "w-alice",
+				work: ALICE,
 				title: "Alice in Wonderland",
 				author: "Lewis Carroll",
 				done: 0,
@@ -286,10 +296,10 @@ describe("keeping a book on this device", () => {
 	});
 
 	it("says nothing once keeping has failed", () => {
-		const failed: Model = {
+		const failed: Shelved = {
 			...shelved,
 			copying: Option.some({
-				work: "w-alice",
+				work: ALICE,
 				title: "Alice in Wonderland",
 				author: "Lewis Carroll",
 				done: 10,
@@ -429,13 +439,12 @@ describe("filtering the shelf", () => {
 
 describe("the nightstand", () => {
 	it("holds the books being read, the latest first", () => {
-		expect(ids(nightstandBooks(shelved, booksOf(shelved)))).toStrictEqual([
-			"w-alice",
-			"w-carl",
-		]);
+		expect(
+			ids(nightstandBooks(siftOf(shelved), booksOf(shelved)))
+		).toStrictEqual(["w-alice", "w-carl"]);
 	});
 
-	const reading: Model = {
+	const reading: Shelved = {
 		...shelved,
 		nightstand: Option.some({
 			works: {
@@ -493,25 +502,29 @@ describe("the nightstand", () => {
 		const searching = withUi(shelved, { query: "carl" });
 		const filtering = withUi(shelved, { filter: "audio" });
 
-		expect(nightstandBooks(searching, booksOf(searching))).toStrictEqual([]);
-		expect(nightstandBooks(filtering, booksOf(filtering))).toStrictEqual([]);
+		expect(
+			nightstandBooks(siftOf(searching), booksOf(searching))
+		).toStrictEqual([]);
+		expect(
+			nightstandBooks(siftOf(filtering), booksOf(filtering))
+		).toStrictEqual([]);
 	});
 });
 
 describe("the shelf offline", () => {
 	it("lists only the books kept on this device", () => {
 		expect(
-			ids(listedBooks(offline, booksOf(offline))).toSorted()
+			ids(listedBooks(siftOf(offline), booksOf(offline))).toSorted()
 		).toStrictEqual(["w-carl", "w-earthsea"]);
-		expect(ids(nightstandBooks(offline, booksOf(offline)))).toStrictEqual([
-			"w-carl",
-		]);
+		expect(
+			ids(nightstandBooks(siftOf(offline), booksOf(offline)))
+		).toStrictEqual(["w-carl"]);
 	});
 
 	it("lists every title when asked, the others out of reach", () => {
 		const all = withUi(offline, { showAllOffline: true });
 
-		expect(listedBooks(all, booksOf(all))).toHaveLength(11);
+		expect(listedBooks(siftOf(all), booksOf(all))).toHaveLength(11);
 		expect(labelOf(all, "w-alice")).toStrictEqual(
 			Option.some("Not on this device")
 		);
@@ -521,7 +534,7 @@ describe("the shelf offline", () => {
 	});
 
 	it("falls back on the kept copies when the shelf was never fetched", () => {
-		const unreached: Model = { ...offline, shelf: Option.none() };
+		const unreached: Shelved = { ...offline, shelf: Option.none() };
 		const books = booksOf(unreached);
 
 		expect(ids(books).toSorted()).toStrictEqual(["w-carl", "w-earthsea"]);
@@ -546,73 +559,116 @@ describe("the shelf offline", () => {
 });
 
 describe("the shelf's controls", () => {
-	it("search as you type, and clear back to the search field", () => {
-		const typed = update(shelved, Message.ChangedShelfQuery({ value: "carl" }));
+	it.effect("search as you type, and clear back to the search field", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory();
 
-		expect(typed.model.shelfUi.query).toBe("carl");
-		expect(typed.commands ?? []).toStrictEqual([]);
+			s.send(
+				ShelfPageMessage.ChangedShelfQuery({ value: "carl" })
+			).expectNone();
 
-		const cleared = update(typed.model, Message.ClearedShelfQuery());
+			assert.strictEqual(s.model.query, "carl");
 
-		expect(cleared.model.shelfUi.query).toBe("");
-		expect(names(cleared.commands ?? [])).toStrictEqual(["FocusShelfSearch"]);
-	});
+			s.send(ShelfPageMessage.ClearedShelfQuery()).expectExact(
+				FocusShelfSearch
+			);
 
-	it("clear the search and the filter together", () => {
-		const sifted = withUi(shelved, {
-			query: "carl",
-			filter: "audio",
-			sort: "title",
-		});
+			assert.strictEqual(s.model.query, "");
 
-		const { model } = update(sifted, Message.ClearedShelfFilters());
+			s.resolve(FocusShelfSearch, Component.noop);
+		})
+	);
 
-		expect(model.shelfUi).toStrictEqual({
-			...DEFAULT_SHELF_UI,
-			sort: "title",
-		});
-	});
+	it.effect("go to the search field on its shortcut", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory();
 
-	it("sort and filter", () => {
-		const sorted = update(
-			shelved,
-			Message.ChangedShelfSort({ sort: "author" })
-		);
+			s.send(ShelfPageMessage.PressedSearchShortcut())
+				.expectExact(FocusShelfSearch)
+				.resolve(FocusShelfSearch, Component.noop);
+		})
+	);
 
-		const filtered = update(
-			sorted.model,
-			Message.SelectedShelfFilter({ filter: "kept" })
-		);
+	it.effect("clear the search and the filter together", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory({
+				...INITIAL_SHELF_PAGE,
+				query: "carl",
+				filter: "audio",
+				sort: "title",
+			});
 
-		expect(filtered.model.shelfUi.sort).toBe("author");
-		expect(filtered.model.shelfUi.filter).toBe("kept");
-	});
+			s.send(ShelfPageMessage.ClearedShelfFilters())
+				.expectExact(FocusShelfSearch)
+				.resolve(FocusShelfSearch, Component.noop);
 
-	it("remember the grid or the list on this device", () => {
-		const { model, commands } = update(
-			shelved,
-			Message.SelectedShelfLayout({ layout: "list" })
-		);
+			assert.deepStrictEqual(s.model, { ...INITIAL_SHELF_PAGE, sort: "title" });
+		})
+	);
 
-		expect(model.shelfUi.layout).toBe("list");
-		expect(names(commands ?? [])).toStrictEqual(["SaveShelfLayout"]);
-	});
+	it.effect("sort and filter", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory();
 
-	it("show every title offline, and only the kept ones again", () => {
-		const all = update(offline, Message.ToggledOfflineAll());
+			s.send(ShelfPageMessage.ChangedShelfSort({ sort: "author" })).send(
+				ShelfPageMessage.SelectedShelfFilter({ filter: "kept" })
+			);
 
-		expect(all.model.shelfUi.showAllOffline).toBeTruthy();
+			assert.strictEqual(s.model.sort, "author");
+			assert.strictEqual(s.model.filter, "kept");
+		})
+	);
 
-		const kept = update(all.model, Message.ToggledOfflineAll());
+	it.effect("remember the grid or the list on this device", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory();
 
-		expect(kept.model.shelfUi.showAllOffline).toBeFalsy();
-	});
+			s.send(ShelfPageMessage.SelectedShelfLayout({ layout: "list" })).sent(
+				HubKey,
+				HubRequest.ChangedShelfLayout({ layout: "list" })
+			);
 
-	it("show the kept ones first again after the connection returns", () => {
-		const all = update(offline, Message.ToggledOfflineAll());
-		const back = update(all.model, Message.WentOnline());
+			const { model, commands } = hubUpdate(
+				shelvedModel,
+				HubMessage.ChangedShelfLayout({ layout: "list" }),
+				[]
+			);
 
-		expect(back.model.isOnline).toBeTruthy();
-		expect(back.model.shelfUi.showAllOffline).toBeFalsy();
-	});
+			assert.strictEqual(model.shelfLayout, "list");
+			assert.deepStrictEqual(names(commands), ["SaveShelfLayout"]);
+		})
+	);
+
+	it.effect("show every title offline, and only the kept ones again", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory(INITIAL_SHELF_PAGE, offline);
+
+			s.send(ShelfPageMessage.ToggledOfflineAll());
+
+			assert.isTrue(s.model.showAllOffline);
+
+			s.send(ShelfPageMessage.ToggledOfflineAll());
+
+			assert.isFalse(s.model.showAllOffline);
+		})
+	);
+
+	it.effect("show the kept ones first again after the connection returns", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory(INITIAL_SHELF_PAGE, offline);
+
+			s.send(ShelfPageMessage.ToggledOfflineAll()).shared(HubKey, shelved);
+
+			assert.isFalse(s.model.showAllOffline);
+
+			const back = hubUpdate(
+				{ ...shelvedModel, isOnline: false },
+				HubMessage.WentOnline(),
+				[]
+			);
+
+			assert.isTrue(back.model.isOnline);
+			assert.deepStrictEqual(names(back.commands), ["FetchMe"]);
+		})
+	);
 });

@@ -1,9 +1,28 @@
-import { markdown } from "@foldkit/markdown/vite";
-import { foldkit } from "@foldkit/vite-plugin";
-import type { ServerOptions } from "vite";
+import { DevToolsVite } from "@effect/ui-devtools/node";
+import { plugin as htmlServer } from "@effect/ui/html/HtmlServerVite";
+import { markdown } from "@effect/ui/html/MarkdownVite";
+import type { Plugin, ServerOptions } from "vite";
 import { defineConfig, loadEnv } from "vite";
 
 import { Frontmatter } from "./src/Frontmatter.ts";
+
+const ROOT = '<div id="root"></div>';
+
+const MARKER = "<!--app-html-->";
+
+const appMarker = (): Plugin => ({
+	name: "prosody-app-marker",
+	transformIndexHtml: {
+		order: "pre",
+		handler: (html) => {
+			if (!html.includes(ROOT)) {
+				throw new Error("index.html has no empty #root");
+			}
+
+			return html.replace(ROOT, `<div id="root">${MARKER}</div>`);
+		},
+	},
+});
 
 export default defineConfig(({ mode }) => {
 	const root = `${import.meta.dirname}/../..`;
@@ -24,18 +43,13 @@ export default defineConfig(({ mode }) => {
 
 	return {
 		plugins: [
-			foldkit({
-				ssr: {
-					serverEntry: "/src/entry.server.ts",
-					clientEntry: "/src/entry.ts",
-					build: {
-						prerender: {
-							origin: `https://${domain === "" ? "prosody.example.com" : domain}`,
-						},
-					},
-				},
-			}),
+			appMarker(),
 			markdown({ frontmatter: Frontmatter }),
+			htmlServer({
+				entry: "/src/entry.server.ts",
+				origin: `https://${domain === "" ? "prosody.example.com" : domain}`,
+			}),
+			DevToolsVite.plugin({ port: 4775 }),
 		],
 		server,
 	};

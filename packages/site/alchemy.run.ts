@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import { Config, Effect, Option } from "effect";
 
-const Website = Cloudflare.Website.Foldkit(
+const Website = Cloudflare.Website.StaticSite(
 	"Website",
 	Effect.gen(function* () {
 		const set = yield* Effect.orDie(
@@ -12,9 +12,15 @@ const Website = Cloudflare.Website.Foldkit(
 		const domain = Option.filter(set, (name) => name !== "");
 
 		return {
+			command: "pnpm exec vite build",
+			outdir: "dist",
 			domain: Option.getOrNull(domain),
-			assets: { htmlHandling: "drop-trailing-slash" as const },
-			dev: { host: "127.0.0.1", port: 3034, strictPort: true },
+			assets: {
+				htmlHandling: "drop-trailing-slash" as const,
+				notFoundHandling: "404-page" as const,
+			},
+			memo: { include: ["**/*", "../web/src/fonts/**"], lockfile: true },
+			dev: { command: "pnpm exec vite" },
 		};
 	})
 );

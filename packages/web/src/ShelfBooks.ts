@@ -8,7 +8,8 @@ import type { Standing } from "@prosody/domain/Reading/Nightstand.view";
 import type { Stage } from "@prosody/domain/Reading/Stage";
 import { Option } from "effect";
 
-import type { Copying, Model, ShelfFilter, ShelfSort } from "./Model.ts";
+import type { HubShared } from "./HubContract.ts";
+import type { Copying, ShelfFilter, ShelfSort, ShelfUi } from "./Model.ts";
 import { percentOf, sizeIn } from "./OnDevice.ts";
 
 export type BookKind =
@@ -54,6 +55,19 @@ export interface BookStatus {
 	readonly text: string;
 	readonly tone: StatusTone;
 	readonly isKept: boolean;
+}
+
+export type ShelfSource = Pick<
+	HubShared,
+	"shelf" | "nightstand" | "copies" | "copying"
+>;
+
+export interface ShelfSift {
+	readonly isOnline: boolean;
+	readonly shelfUi: Pick<
+		ShelfUi,
+		"query" | "sort" | "filter" | "showAllOffline"
+	>;
 }
 
 export interface FilterChip {
@@ -120,7 +134,7 @@ const UNOPENED: Standing = {
 	progress: null,
 };
 
-export const booksOf = (model: Model): ReadonlyArray<ShelfBook> => {
+export const booksOf = (model: ShelfSource): ReadonlyArray<ShelfBook> => {
 	const standings = Option.match(model.nightstand, {
 		onNone: (): Readonly<Record<string, Standing>> => ({}),
 		onSome: ({ works }) => works,
@@ -225,14 +239,14 @@ const isFound = (book: ShelfBook, query: string): boolean => {
 	);
 };
 
-export const isKeptOnly = (model: Model): boolean =>
+export const isKeptOnly = (model: ShelfSift): boolean =>
 	!model.isOnline && !model.shelfUi.showAllOffline;
 
-export const isSifted = (model: Model): boolean =>
+export const isSifted = (model: ShelfSift): boolean =>
 	model.shelfUi.query.trim() !== "" || model.shelfUi.filter !== "all";
 
 export const listedBooks = (
-	model: Model,
+	model: ShelfSift,
 	books: ReadonlyArray<ShelfBook>
 ): ReadonlyArray<ShelfBook> => {
 	const { query, filter, sort } = model.shelfUi;
@@ -250,7 +264,7 @@ export const listedBooks = (
 };
 
 export const nightstandBooks = (
-	model: Model,
+	model: ShelfSift,
 	books: ReadonlyArray<ShelfBook>
 ): ReadonlyArray<ShelfBook> => {
 	if (isSifted(model)) {

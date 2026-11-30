@@ -1,93 +1,133 @@
-import { Option } from "effect";
-import type { Document, Html, HtmlBuilder } from "foldkit/html";
+import { Head } from "@effect/ui";
+import type { View } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import type { Role } from "@prosody/domain/Reader.id";
+import { Array as Arr, Option, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
 
-import { AUTH_FIELD_ID, MIN_PASSWORD } from "./AuthUpdate.ts";
-import { AuthState, InviteCheck, Message } from "./Model.ts";
-import type { AuthField, Model, SingleSignOn } from "./Model.ts";
+import { CheckInvite } from "./AuthCommands.ts";
+import type { AuthProblem, InviteChecked } from "./AuthCommands.ts";
+import {
+	AUTH_FIELD_ID,
+	AuthMessage,
+	authInit,
+	authUpdate,
+	MIN_PASSWORD,
+} from "./AuthUpdate.ts";
+import type { AuthContext } from "./AuthUpdate.ts";
+import { AuthMode, HubKey } from "./HubContract.ts";
+import type { HubShared } from "./HubContract.ts";
+import { AuthForm, AuthState, InviteCheck } from "./Model.ts";
+import type { AuthField, SingleSignOn } from "./Model.ts";
 import { userOf } from "./Readers.ts";
-import { loginRouter, shelfRouter } from "./Route.ts";
-import { badgeView, themeButtonView } from "./Ui.ts";
+import { loginPath, shelfPath } from "./Route.ts";
+import {
+	authShellView,
+	badgeView,
+	themeButtonView,
+	toggledAppearance,
+} from "./Ui.ts";
 
-export interface SignInOptions {
+export const AuthPageProps = Schema.Struct({ mode: AuthMode });
+
+export type AuthPageProps = typeof AuthPageProps.Type;
+
+export const AuthPageEvents = Schema.Never;
+
+type H = Html.H<AuthMessage>;
+
+type InviteResult = AsyncResult.AsyncResult<InviteChecked, AuthProblem>;
+
+const UNREACHABLE = "Can't reach Prosody. Check your connection and try again.";
+
+export const inviteCheckOf = (
+	token: string,
+	result: InviteResult
+): InviteCheck =>
+	AsyncResult.matchWithError(result, {
+		onInitial: () => InviteCheck.Checking({ token }),
+		onError: ({ reason }) => InviteCheck.Invalid({ token, reason }),
+		onDefect: () => InviteCheck.Invalid({ token, reason: UNREACHABLE }),
+		onSuccess: ({ value, waiting }) =>
+			waiting
+				? InviteCheck.Checking({ token })
+				: InviteCheck.Valid({
+						token,
+						role: value.invite.role,
+						expiresAt: value.invite.expiresAt,
+						localAuth: value.localAuth,
+					}),
+	});
+
+const inviteOf = (mode: AuthMode, result: InviteResult): InviteCheck =>
+	AuthMode.guards.Invite(mode)
+		? inviteCheckOf(mode.token, result)
+		: InviteCheck.Idle();
+
+const validTokenOf = (invite: InviteCheck): Option.Option<string> =>
+	InviteCheck.guards.Valid(invite) ? Option.some(invite.token) : Option.none();
+
+const contextOf = (
+	mode: AuthMode,
+	hub: HubShared,
+	result: InviteResult
+): AuthContext => ({
+	mode,
+	isOnline: hub.isOnline,
+	invite: validTokenOf(inviteOf(mode, result)),
+});
+
+interface SignInOptions {
 	readonly localAuth: boolean;
 	readonly oidc: Option.Option<SingleSignOn>;
 }
 
-const optionsOf = (model: Model): SignInOptions =>
-	AuthState.guards.SignedOut(model.auth)
-		? { localAuth: model.auth.localAuth, oidc: model.auth.oidc }
+const optionsOf = (hub: HubShared): SignInOptions =>
+	AuthState.guards.SignedOut(hub.auth)
+		? { localAuth: hub.auth.localAuth, oidc: hub.auth.oidc }
 		: { localAuth: true, oidc: Option.none() };
 
-export const authShellView = (
-	model: Model,
-	children: ReadonlyArray<Html>,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.div(
-		[h.Class("auth-page")],
-		[
-			h.header(
-				[h.Class("auth-header")],
-				[
-					h.a([h.Class("wordmark"), h.Href(shelfRouter())], ["Prosody"]),
-					themeButtonView(model, h),
-				]
-			),
-			h.main([h.Class("auth-main"), h.Id("main")], children),
-		]
+interface AuthView {
+	readonly form: AuthForm;
+	readonly hub: HubShared;
+}
+
+const themeButton = (h: H, hub: HubShared) =>
+	themeButtonView(h, hub).on(
+		"click",
+		AuthMessage.ClickedTheme({ appearance: toggledAppearance(hub) })
 	);
 
-const cardView = (
+const cardView = <C extends View.Children<AuthMessage>>(
+	h: H,
 	title: string,
 	lede: string,
-	children: ReadonlyArray<Html>,
-	h: HtmlBuilder<Message>
-): Html => {
-	const ledes = lede === "" ? [] : [h.p([h.Class("auth-lede")], [lede])];
+	children: C
+) =>
+	h.section
+		.class("auth-card")
+		.attr("aria-labelledby", "auth-title")
+		.children(
+			h.h1.class("auth-title").id("auth-title").children(title),
+			lede !== "" && h.p.class("auth-lede").children(lede),
+			children
+		);
 
-	return h.section(
-		[h.Class("auth-card"), h.AriaLabelledBy("auth-title")],
-		[
-			h.h1([h.Class("auth-title"), h.Id("auth-title")], [title]),
-			...ledes,
-			...children,
-		]
-	);
-};
+const bannerView = (h: H, text: string, tone: "danger" | "warn") =>
+	h.div
+		.class(tone === "danger" ? "banner banner-danger" : "banner banner-warn")
+		.attr("role", tone === "danger" ? "alert" : "status")
+		.children(h.span.children(text));
 
-const bannerView = (
-	text: string,
-	tone: "danger" | "warn",
-	h: HtmlBuilder<Message>
-): Html =>
-	h.div(
-		[
-			h.Class(
-				tone === "danger" ? "banner banner-danger" : "banner banner-warn"
-			),
-			h.Role(tone === "danger" ? "alert" : "status"),
-		],
-		[h.span([], [text])]
+const problemView = (h: H, form: AuthForm) =>
+	Option.isNone(form.invalid) &&
+	Option.getOrUndefined(
+		Option.map(form.problem, (problem) => bannerView(h, problem, "danger"))
 	);
 
-const problemView = (model: Model, h: HtmlBuilder<Message>) =>
-	Option.isSome(model.authForm.invalid)
-		? []
-		: Option.match(model.authForm.problem, {
-				onNone: () => [],
-				onSome: (problem) => [bannerView(problem, "danger", h)],
-			});
-
-const offlineView = (model: Model, h: HtmlBuilder<Message>) =>
-	model.isOnline
-		? []
-		: [
-				bannerView(
-					"You are offline. Signing in needs Prosody to answer.",
-					"warn",
-					h
-				),
-			];
+const offlineView = (h: H, hub: HubShared) =>
+	!hub.isOnline &&
+	bannerView(h, "You are offline. Signing in needs Prosody to answer.", "warn");
 
 interface FieldSpec {
 	readonly field: AuthField;
@@ -99,89 +139,80 @@ interface FieldSpec {
 	readonly isFirst: boolean;
 }
 
-const faultOf = (model: Model, field: AuthField): Option.Option<string> =>
-	Option.exists(model.authForm.invalid, (invalid) => invalid === field)
-		? model.authForm.problem
+const faultOf = (form: AuthForm, field: AuthField): Option.Option<string> =>
+	Option.exists(form.invalid, (invalid) => invalid === field)
+		? form.problem
 		: Option.none();
 
-const revealView = (model: Model, id: string, h: HtmlBuilder<Message>): Html =>
-	h.button(
-		[
-			h.Type("button"),
-			h.Class("input-reveal"),
-			h.AriaControls(id),
-			h.AriaPressed(String(model.authForm.isPasswordShown)),
-			h.AriaLabel("Show password"),
-			h.Disabled(model.authForm.isSubmitting),
-			h.OnClick(Message.ClickedShowPassword()),
-		],
-		[model.authForm.isPasswordShown ? "Hide" : "Show"]
-	);
+const revealView = (h: H, form: AuthForm, id: string) =>
+	h.button
+		.attrs({
+			type: "button",
+			"aria-controls": id,
+			"aria-pressed": `${form.isPasswordShown}`,
+			"aria-label": "Show password",
+		})
+		.class("input-reveal")
+		.disabled(form.isSubmitting)
+		.on("click", AuthMessage.ClickedShowPassword())
+		.children(form.isPasswordShown ? "Hide" : "Show");
 
 const noteView = (
+	h: H,
 	id: string,
 	spec: FieldSpec,
-	fault: Option.Option<string>,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
+	fault: Option.Option<string>
+) =>
 	Option.match(fault, {
-		onSome: (problem) => [
-			h.p(
-				[h.Class("field-error"), h.Id(`${id}-note`), h.Role("alert")],
-				[problem]
-			),
-		],
+		onSome: (problem) =>
+			h.p
+				.class("field-error")
+				.id(`${id}-note`)
+				.attr("role", "alert")
+				.children(problem),
 		onNone: () =>
-			spec.hint === ""
-				? []
-				: [h.p([h.Class("field-hint"), h.Id(`${id}-note`)], [spec.hint])],
+			spec.hint !== "" &&
+			h.p.class("field-hint").id(`${id}-note`).children(spec.hint),
 	});
 
-const fieldView = (
-	model: Model,
-	spec: FieldSpec,
-	h: HtmlBuilder<Message>
-): Html => {
+const hasNote = (spec: FieldSpec, fault: Option.Option<string>): boolean =>
+	Option.isSome(fault) || spec.hint !== "";
+
+const fieldView = (h: H, form: AuthForm, spec: FieldSpec) => {
 	const id = AUTH_FIELD_ID[spec.field];
-	const fault = faultOf(model, spec.field);
+	const fault = faultOf(form, spec.field);
 	const isPassword = spec.type === "password";
-	const notes = noteView(id, spec, fault, h);
+	const isUsername = spec.field === "username";
 
-	const typing =
-		spec.field === "username"
-			? [h.Autocapitalize("none"), h.Spellcheck(false)]
-			: [];
+	const input = h.input
+		.id(id)
+		.class(isPassword ? "input input-revealable" : "input")
+		.attrs({
+			name: spec.field,
+			type: isPassword && form.isPasswordShown ? "text" : spec.type,
+			autocomplete: spec.autocomplete,
+			required: spec.isRequired ? "" : undefined,
+			autofocus: spec.isFirst ? "" : undefined,
+			"aria-invalid": `${Option.isSome(fault)}`,
+			autocapitalize: isUsername ? "none" : undefined,
+			spellcheck: isUsername ? "false" : undefined,
+			"aria-describedby": hasNote(spec, fault) ? `${id}-note` : undefined,
+		})
+		.disabled(form.isSubmitting)
+		.value(form[spec.field])
+		.on("input", ({ value }) =>
+			AuthMessage.ChangedAuthField({ field: spec.field, value })
+		);
 
-	const described = notes.length === 0 ? [] : [h.AriaDescribedBy(`${id}-note`)];
-
-	const input = h.input([
-		h.Id(id),
-		h.Class(isPassword ? "input input-revealable" : "input"),
-		h.Name(spec.field),
-		h.Type(isPassword && model.authForm.isPasswordShown ? "text" : spec.type),
-		h.Value(model.authForm[spec.field]),
-		h.Autocomplete(spec.autocomplete),
-		h.Required(spec.isRequired),
-		h.Disabled(model.authForm.isSubmitting),
-		h.Autofocus(spec.isFirst),
-		h.AriaInvalid(Option.isSome(fault)),
-		...typing,
-		...described,
-		h.OnInput((value) =>
-			Message.ChangedAuthField({ field: spec.field, value })
-		),
-	]);
-
-	return h.div(
-		[h.Class("field-group")],
-		[
-			h.label([h.Class("field-label"), h.For(id)], [spec.label]),
+	return h.div
+		.class("field-group")
+		.children(
+			h.label.class("field-label").attr("for", id).children(spec.label),
 			isPassword
-				? h.div([h.Class("input-wrap")], [input, revealView(model, id, h)])
+				? h.div.class("input-wrap").children(input, revealView(h, form, id))
 				: input,
-			...notes,
-		]
-	);
+			noteView(h, id, spec, fault)
+		);
 };
 
 const DISPLAY_NAME: FieldSpec = {
@@ -235,191 +266,148 @@ const LOGIN_PASSWORD: FieldSpec = {
 };
 
 const submitView = (
-	model: Model,
+	h: H,
+	{ form, hub }: AuthView,
 	label: string,
 	busy: string,
-	isPrimary: boolean,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.button(
-		[
-			h.Type("submit"),
-			h.Class(
-				isPrimary ? "btn btn-primary btn-block" : "btn btn-secondary btn-block"
-			),
-			h.Disabled(model.authForm.isSubmitting || !model.isOnline),
-			h.AriaBusy(model.authForm.isSubmitting),
-		],
-		[model.authForm.isSubmitting ? busy : label]
-	);
+	isPrimary: boolean
+) =>
+	h.button
+		.attrs({ type: "submit", "aria-busy": `${form.isSubmitting}` })
+		.class(
+			isPrimary ? "btn btn-primary btn-block" : "btn btn-secondary btn-block"
+		)
+		.disabled(form.isSubmitting || !hub.isOnline)
+		.children(form.isSubmitting ? busy : label);
 
-const oidcHref = (redirect: string): string =>
+export const oidcHref = (redirect: string): string =>
 	`/auth/oidc/start?${new URLSearchParams({ redirect }).toString()}`;
 
 const oidcButtonView = (
-	model: Model,
+	h: H,
+	hub: HubShared,
 	oidc: SingleSignOn,
 	redirect: string,
-	isPrimary: boolean,
-	h: HtmlBuilder<Message>
-): Html => {
+	isPrimary: boolean
+) => {
 	const look = isPrimary
 		? "btn btn-primary btn-block"
 		: "btn btn-secondary btn-block";
 
 	const label = `Sign in with ${oidc.displayName}`;
+	const href = oidcHref(redirect);
 
-	return model.isOnline
-		? h.a([h.Class(look), h.Href(oidcHref(redirect))], [label])
-		: h.button([h.Type("button"), h.Class(look), h.Disabled(true)], [label]);
+	return hub.isOnline
+		? h.a
+				.class(look)
+				.attr("href", href)
+				.on(
+					"click",
+					({ button, ctrl, meta, shift, alt }) =>
+						button !== 0 || ctrl || meta || shift || alt
+							? undefined
+							: AuthMessage.ClickedSso({ href }),
+					{ preventDefault: true }
+				)
+				.children(label)
+		: h.button
+				.attr("type", "button")
+				.class(look)
+				.disabled(true)
+				.children(label);
 };
 
-const dividerView = (h: HtmlBuilder<Message>): Html =>
-	h.div([h.Class("auth-divider"), h.Role("separator")], [h.span([], ["or"])]);
+const dividerView = (h: H) =>
+	h.div
+		.class("auth-divider")
+		.attr("role", "separator")
+		.children(h.span.children("or"));
 
-const loginFormView = (
-	model: Model,
-	isPrimary: boolean,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.form(
-		[
-			h.Class("auth-form"),
-			h.Novalidate(true),
-			h.AriaLabel("Sign in with a password"),
-			h.OnSubmit(Message.SubmittedLogin()),
-		],
-		[
-			fieldView(model, LOGIN_USERNAME, h),
-			fieldView(model, LOGIN_PASSWORD, h),
-			submitView(model, "Sign in", "Signing in…", isPrimary, h),
-		]
-	);
+const formView = <C extends View.Children<AuthMessage>>(
+	h: H,
+	label: string,
+	onSubmit: AuthMessage,
+	children: C
+) =>
+	h.form
+		.class("auth-form")
+		.attrs({ novalidate: "", "aria-label": label })
+		.on("submit", onSubmit, { preventDefault: true })
+		.children(children);
 
-export const loginView = (
-	model: Model,
-	options: SignInOptions,
+const loginView = (
+	h: H,
+	view: AuthView,
 	redirect: string,
-	h: HtmlBuilder<Message>
-): Document => {
+	ssoFailed: boolean
+) => {
+	const options = optionsOf(view.hub);
+
 	const oidc = Option.map(options.oidc, (sso) =>
-		oidcButtonView(model, sso, redirect, true, h)
+		oidcButtonView(h, view.hub, sso, redirect, true)
 	);
 
 	const hasOidc = Option.isSome(oidc);
 
-	const dividers = hasOidc ? [dividerView(h)] : [];
-
-	const local = options.localAuth
-		? [...dividers, loginFormView(model, !hasOidc, h)]
-		: [];
-
-	const ssoProblems = model.login.ssoFailed
-		? [
-				bannerView(
-					"Single sign-on did not finish. Try again, or sign in another way.",
-					"danger",
-					h
-				),
-			]
-		: [];
-
-	const unavailable =
-		!hasOidc && !options.localAuth
-			? [
-					h.p(
-						[h.Class("auth-lede")],
-						["Sign-in is not set up on this host yet. Ask whoever runs it."]
-					),
-				]
-			: [];
-
-	return {
-		title: "Sign in · Prosody",
-		body: authShellView(
-			model,
-			[
-				cardView(
-					"Sign in",
-					"Your shelf, your places and the books kept on this device.",
-					[
-						...ssoProblems,
-						...offlineView(model, h),
-						...problemView(model, h),
-						...Option.toArray(oidc),
-						...local,
-						...unavailable,
-					],
-					h
-				),
-			],
-			h
-		),
-	};
-};
-
-export const setupView = (model: Model, h: HtmlBuilder<Message>): Document => {
-	const options = optionsOf(model);
-
-	return {
-		title: "Set up Prosody",
-		body: authShellView(
-			model,
-			[
-				cardView(
-					"Set up Prosody",
-					"Make the first account. It is an admin, so it can invite readers and run the desk.",
-					[
-						...offlineView(model, h),
-						...problemView(model, h),
-						h.form(
-							[
-								h.Class("auth-form"),
-								h.Novalidate(true),
-								h.AriaLabel("Make the first account"),
-								h.OnSubmit(Message.SubmittedSetup()),
-							],
-							[
-								fieldView(model, DISPLAY_NAME, h),
-								fieldView(model, NEW_USERNAME, h),
-								fieldView(model, NEW_PASSWORD, h),
-								submitView(model, "Set up Prosody", "Setting up…", true, h),
-							]
-						),
-						...Option.match(options.oidc, {
-							onNone: () => [],
-							onSome: (sso) => [
-								dividerView(h),
-								oidcButtonView(model, sso, shelfRouter(), false, h),
-							],
-						}),
-					],
-					h
-				),
-			],
-			h
-		),
-	};
-};
-
-export const checkingView = (
-	model: Model,
-	h: HtmlBuilder<Message>
-): Document => ({
-	title: "Prosody",
-	body: authShellView(
-		model,
+	return cardView(
+		h,
+		"Sign in",
+		"Your shelf, your places and the books kept on this device.",
 		[
-			h.div(
-				[h.Class("auth-checking"), h.Role("status"), h.AriaBusy(true)],
-				[h.span([h.Class("sr-only")], ["Opening Prosody"])]
-			),
-		],
-		h
-	),
-});
+			ssoFailed &&
+				bannerView(
+					h,
+					"Single sign-on did not finish. Try again, or sign in another way.",
+					"danger"
+				),
+			offlineView(h, view.hub),
+			problemView(h, view.form),
+			Option.getOrUndefined(oidc),
+			options.localAuth && hasOidc && dividerView(h),
+			options.localAuth &&
+				formView(h, "Sign in with a password", AuthMessage.SubmittedLogin(), [
+					fieldView(h, view.form, LOGIN_USERNAME),
+					fieldView(h, view.form, LOGIN_PASSWORD),
+					submitView(h, view, "Sign in", "Signing in…", !hasOidc),
+				]),
+			!hasOidc &&
+				!options.localAuth &&
+				h.p
+					.class("auth-lede")
+					.children(
+						"Sign-in is not set up on this host yet. Ask whoever runs it."
+					),
+		]
+	);
+};
 
-const roleLabel = (role: "admin" | "reader"): string =>
+const setupView = (h: H, view: AuthView) => {
+	const options = optionsOf(view.hub);
+
+	return cardView(
+		h,
+		"Set up Prosody",
+		"Make the first account. It is an admin, so it can invite readers and run the desk.",
+		[
+			offlineView(h, view.hub),
+			problemView(h, view.form),
+			formView(h, "Make the first account", AuthMessage.SubmittedSetup(), [
+				fieldView(h, view.form, DISPLAY_NAME),
+				fieldView(h, view.form, NEW_USERNAME),
+				fieldView(h, view.form, NEW_PASSWORD),
+				submitView(h, view, "Set up Prosody", "Setting up…", true),
+			]),
+			Option.isSome(options.oidc) && dividerView(h),
+			Option.getOrUndefined(
+				Option.map(options.oidc, (sso) =>
+					oidcButtonView(h, view.hub, sso, shelfPath, false)
+				)
+			),
+		]
+	);
+};
+
+const roleLabel = (role: Role): string =>
 	role === "admin" ? "Admin" : "Reader";
 
 const expiryOf = (at: number): string =>
@@ -428,139 +416,175 @@ const expiryOf = (at: number): string =>
 		month: "long",
 	});
 
-const signInInsteadView = (h: HtmlBuilder<Message>): Html =>
-	h.p(
-		[h.Class("auth-foot")],
-		[
+const signInInsteadView = (h: H) =>
+	h.p
+		.class("auth-foot")
+		.children(
 			"Already have an account? ",
-			h.a([h.Class("text-link"), h.Href(loginRouter())], ["Sign in"]),
-		]
-	);
+			h.a.class("text-link").attr("href", loginPath).children("Sign in")
+		);
 
 const registerView = (
-	model: Model,
-	role: "admin" | "reader",
+	h: H,
+	view: AuthView,
+	role: Role,
 	expiresAt: number,
-	localAuth: boolean,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
-	const options = optionsOf(model);
+	localAuth: boolean
+) => {
+	const options = optionsOf(view.hub);
 
-	const head = h.div(
-		[h.Class("auth-invite-meta")],
-		[
+	const head = h.div
+		.class("auth-invite-meta")
+		.children(
 			badgeView(
+				h,
 				roleLabel(role),
 				role === "admin" ? "ink" : "neutral",
-				false,
-				h
+				false
 			),
-			h.span([], [`Expires ${expiryOf(expiresAt)}`]),
-		]
-	);
+			h.span.children(`Expires ${expiryOf(expiresAt)}`)
+		);
 
 	if (!localAuth) {
 		return [
 			head,
-			h.p(
-				[h.Class("auth-lede")],
-				[
-					"Password accounts are turned off on this host, so this invite cannot make one.",
-				]
+			h.p
+				.class("auth-lede")
+				.children(
+					"Password accounts are turned off on this host, so this invite cannot make one."
+				),
+			Option.getOrUndefined(
+				Option.map(options.oidc, (sso) =>
+					oidcButtonView(h, view.hub, sso, shelfPath, true)
+				)
 			),
-			...Option.match(options.oidc, {
-				onNone: () => [],
-				onSome: (sso) => [oidcButtonView(model, sso, shelfRouter(), true, h)],
-			}),
 		];
 	}
 
 	return [
 		head,
-		...offlineView(model, h),
-		...problemView(model, h),
-		h.form(
-			[
-				h.Class("auth-form"),
-				h.Novalidate(true),
-				h.AriaLabel("Make your account"),
-				h.OnSubmit(Message.SubmittedRegister()),
-			],
-			[
-				fieldView(model, DISPLAY_NAME, h),
-				fieldView(model, NEW_USERNAME, h),
-				fieldView(model, NEW_PASSWORD, h),
-				submitView(model, "Make my account", "Making it…", true, h),
-			]
-		),
+		offlineView(h, view.hub),
+		problemView(h, view.form),
+		formView(h, "Make your account", AuthMessage.SubmittedRegister(), [
+			fieldView(h, view.form, DISPLAY_NAME),
+			fieldView(h, view.form, NEW_USERNAME),
+			fieldView(h, view.form, NEW_PASSWORD),
+			submitView(h, view, "Make my account", "Making it…", true),
+		]),
 		signInInsteadView(h),
 	];
 };
 
-const signedInInviteView = (
-	model: Model,
-	displayName: string,
-	h: HtmlBuilder<Message>
-): Html =>
+const signedInInviteView = (h: H, hub: HubShared, displayName: string) =>
 	cardView(
+		h,
 		"You are already signed in",
 		`You are signed in as ${displayName}. Sign out first to use this invite for a new account.`,
 		[
-			h.div(
-				[h.Class("auth-actions")],
-				[
-					h.a(
-						[h.Class("btn btn-primary btn-block"), h.Href(shelfRouter())],
-						["Go to the shelf"]
-					),
-					h.button(
-						[
-							h.Type("button"),
-							h.Class("btn btn-secondary btn-block"),
-							h.Disabled(!model.isOnline),
-							h.OnClick(Message.ClickedSignOut()),
-						],
-						["Sign out"]
-					),
-				]
-			),
-		],
-		h
+			h.div
+				.class("auth-actions")
+				.children(
+					h.a
+						.class("btn btn-primary btn-block")
+						.attr("href", shelfPath)
+						.children("Go to the shelf"),
+					h.button
+						.attr("type", "button")
+						.class("btn btn-secondary btn-block")
+						.disabled(!hub.isOnline)
+						.on("click", AuthMessage.ClickedSignOut())
+						.children("Sign out")
+				),
+		]
 	);
 
-export const inviteView = (model: Model, h: HtmlBuilder<Message>): Document => {
-	const card = Option.match(userOf(model), {
-		onSome: (user) => signedInInviteView(model, user.displayName, h),
+const inviteView = (h: H, view: AuthView, invite: InviteCheck) =>
+	Option.match(userOf(view.hub), {
+		onSome: (user) => signedInInviteView(h, view.hub, user.displayName),
 		onNone: () =>
-			InviteCheck.match(model.invite, {
-				Idle: () => cardView("You are invited", "Checking your invite…", [], h),
+			InviteCheck.match(invite, {
+				Idle: () => cardView(h, "You are invited", "Checking your invite…", []),
 				Checking: () =>
-					cardView("You are invited", "Checking your invite…", [], h),
+					cardView(h, "You are invited", "Checking your invite…", []),
 				Invalid: ({ reason }) =>
-					cardView(
-						"This invite can't be used",
-						reason,
-						[
-							h.p(
-								[h.Class("auth-lede")],
-								["Ask whoever sent it for a new link."]
-							),
-							signInInsteadView(h),
-						],
-						h
-					),
+					cardView(h, "This invite can't be used", reason, [
+						h.p
+							.class("auth-lede")
+							.children("Ask whoever sent it for a new link."),
+						signInInsteadView(h),
+					]),
 				Valid: ({ role, expiresAt, localAuth }) =>
 					cardView(
+						h,
 						"You are invited",
 						"Make an account to open the shelf, keep your place and read on any device.",
-						registerView(model, role, expiresAt, localAuth, h),
-						h
+						registerView(h, view, role, expiresAt, localAuth)
 					),
 			}),
 	});
 
-	return {
-		title: "Join Prosody",
-		body: authShellView(model, [card], h),
-	};
-};
+export const titleOf = (mode: AuthMode): string =>
+	AuthMode.match(mode, {
+		Login: () => "Sign in · Prosody",
+		Setup: () => "Set up Prosody",
+		Invite: () => "Join Prosody",
+	});
+
+export const AuthPage = Html.component({
+	name: "AuthPage",
+	props: AuthPageProps,
+	model: AuthForm,
+	message: AuthMessage,
+	events: AuthPageEvents,
+	reads: { hub: HubKey },
+	queries: {
+		invite: {
+			query: CheckInvite,
+			args: ({ props }) =>
+				AuthMode.guards.Invite(props.mode)
+					? { token: props.mode.token }
+					: undefined,
+			dropPrevious: true,
+			onChange: (result) =>
+				AsyncResult.isSuccess(result) && !result.waiting
+					? AuthMessage.CheckedInvite()
+					: undefined,
+		},
+	},
+	restore: false,
+}).make({
+	init: ($) => {
+		const next = authInit($.props.mode);
+
+		return $.set(next.form).run(...next.commands);
+	},
+	update: ($, message) => {
+		const next = authUpdate(
+			$.model,
+			message,
+			contextOf($.props.mode, $.reads.hub, $.queries.invite)
+		);
+
+		const step = $.set(next.form).run(...next.commands);
+
+		return Option.match(Arr.head(next.sends), {
+			onNone: () => step,
+			onSome: (request) => step.send(HubKey, request),
+		});
+	},
+	head: ({ props }) => [Head.title(titleOf(props.mode))],
+	view: (h, model) => {
+		const { hub } = h.reads;
+		const view: AuthView = { form: model, hub };
+
+		const card = AuthMode.match(h.props.mode, {
+			Login: ({ redirect, ssoFailed }) =>
+				loginView(h, view, redirect, ssoFailed),
+			Setup: () => setupView(h, view),
+			Invite: () =>
+				inviteView(h, view, inviteOf(h.props.mode, h.queries.invite)),
+		});
+
+		return authShellView(h, [themeButton(h, hub)], [card]);
+	},
+});

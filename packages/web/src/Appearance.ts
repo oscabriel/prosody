@@ -1,3 +1,4 @@
+import { Command, Component } from "@effect/ui";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Effect, Option, Schema } from "effect";
 
@@ -227,3 +228,21 @@ export const forgetLastRoom: Effect.Effect<void> = Effect.try({
 	},
 	catch: () => new StorageRefused(),
 }).pipe(Effect.ignore);
+
+export const ApplyAppearance = Command.make(
+	"ApplyAppearance",
+	{ args: { appearance: Appearance } },
+	({ appearance }) =>
+		Effect.sync(() => {
+			applyAppearance(appearance);
+		}).pipe(
+			Effect.andThen(saveAppearance(appearance)),
+			Effect.as(Component.noop)
+		)
+);
+
+export const SaveShelfLayout = Command.make(
+	"SaveShelfLayout",
+	{ args: { layout: ShelfLayout } },
+	({ layout }) => saveShelfLayout(layout).pipe(Effect.as(Component.noop))
+);

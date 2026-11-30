@@ -1,14 +1,16 @@
+import { Command } from "@effect/ui";
+import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Contents } from "@prosody/domain/Reading/Copy";
 import { Effect, Option, Schema, Stream } from "effect";
-import { Command } from "foldkit";
-import { modifyFields } from "foldkit/struct";
 
+import { doing } from "./Connection.ts";
+import type { HubNext } from "./Connection.ts";
 import { bodyOf, copyUrl, filesOf, kindOf } from "./Copy.ts";
-import { DeviceCopy, Message } from "./Model.ts";
-import type { Copying, DeviceCopies, Model } from "./Model.ts";
+import { HubMessage } from "./HubContract.ts";
+import type { HubModel } from "./HubContract.ts";
+import { DeviceCopy } from "./Model.ts";
+import type { Copying, DeviceCopies } from "./Model.ts";
 import { cacheOf, PIECE, pieceOf, recordOf, workOfCache } from "./OnDevice.ts";
-import { entryOf } from "./Steps.ts";
-import type { Return } from "./Steps.ts";
 
 class CopyFailed extends Schema.TaggedError<CopyFailed>()("CopyFailed", {
 	reason: Schema.String,
@@ -184,10 +186,10 @@ const keepPiece = (cache: Cache, audio: string, index: number, size: number) =>
 	});
 
 export const keepCopy = (
-	work: string,
+	work: WorkId,
 	title: string,
 	author: string
-): Stream.Stream<Message> =>
+): Stream.Stream<HubMessage> =>
 	Stream.unwrap(
 		Effect.gen(function* () {
 			const cache = yield* attempt(
@@ -203,7 +205,7 @@ export const keepCopy = (
 
 				return attempt(async () => {
 					await cache.put(recordOf(work), Response.json(copy));
-				}).pipe(Effect.as(Message.KeptCopy({ work, copy })));
+				}).pipe(Effect.as(HubMessage.KeptCopy({ work, copy })));
 			};
 
 			if (contents.audio === null) {
@@ -221,7 +223,7 @@ export const keepCopy = (
 				Stream.mapEffect((index) =>
 					keepPiece(cache, audio, index, size).pipe(
 						Effect.as(
-							Message.CopiedPart({
+							HubMessage.CopiedPart({
 								work,
 								done: Math.min(size, (index + 1) * PIECE),
 								of: size,
@@ -235,87 +237,74 @@ export const keepCopy = (
 		})
 	).pipe(
 		Stream.catchTag("CopyFailed", ({ reason }) =>
-			Stream.succeed(Message.FailedCopy({ work, reason }))
+			Stream.succeed(HubMessage.FailedCopy({ work, reason }))
 		)
 	);
 
-export const RemoveCopy = Command.define("RemoveCopy", {
-	args: { work: Schema.String },
-	messages: [Message.RemovedCopy],
-	execute: ({ work }) =>
+export const RemoveCopy = Command.make(
+	"RemoveCopy",
+	{ args: { work: WorkId } },
+	({ work }) =>
 		attempt(async () => await caches.delete(cacheOf(work))).pipe(
 			Effect.ignore,
-			Effect.as(Message.RemovedCopy({ work }))
-		),
-});
+			Effect.as(HubMessage.RemovedCopy({ work }))
+		)
+);
 
-export const startCopy = (model: Model): Return =>
-	Option.match(model.room, {
-		onNone: () => ({ model }),
-		onSome: ({ work }) => {
-			if (Option.exists(model.copying, ({ problem }) => problem === null)) {
-				return { model };
-			}
+export interface CopyAsked {
+	readonly work: WorkId;
+	readonly title: string;
+	readonly author: string;
+}
 
-			const entry = Option.getOrUndefined(entryOf(model, work));
-
-			return {
-				model: modifyFields(model, {
-					copying: () =>
-						Option.some({
-							work,
-							title: entry?.title ?? "",
-							author: entry?.author ?? "",
-							done: 0,
-							of: 0,
-							problem: null,
-						}),
+export const startCopy = (model: HubModel, asked: CopyAsked): HubModel =>
+	Option.exists(model.copying, ({ problem }) => problem === null)
+		? model
+		: {
+				...model,
+				copying: Option.some({
+					work: asked.work,
+					title: asked.title,
+					author: asked.author,
+					done: 0,
+					of: 0,
+					problem: null,
 				}),
 			};
-		},
-	});
 
 export const changeCopying = (
-	model: Model,
+	model: HubModel,
 	work: string,
 	change: (copying: Copying) => Copying
-): Return => ({
-	model: modifyFields(model, {
-		copying: () =>
-			Option.map(model.copying, (copying) =>
-				copying.work === work ? change(copying) : copying
-			),
-	}),
+): HubModel => ({
+	...model,
+	copying: Option.map(model.copying, (copying) =>
+		copying.work === work ? change(copying) : copying
+	),
 });
 
 export const keptCopy = (
-	model: Model,
+	model: HubModel,
 	work: string,
 	copy: DeviceCopy
-): Return => ({
-	model: modifyFields(model, {
-		copies: () => ({ ...model.copies, [work]: copy }),
-		copying: () => Option.none(),
-	}),
+): HubModel => ({
+	...model,
+	copies: { ...model.copies, [work]: copy },
+	copying: Option.none(),
 });
 
-export const removeCopy = (model: Model): Return =>
-	Option.match(model.room, {
-		onNone: () => ({ model }),
-		onSome: ({ work }) => ({
-			model: modifyFields(model, {
-				copying: () =>
-					Option.filter(model.copying, (copying) => copying.work !== work),
-			}),
-			commands: [RemoveCopy({ work })],
-		}),
-	});
+export const removeCopy = (model: HubModel, work: WorkId): HubNext =>
+	doing(
+		{
+			...model,
+			copying: Option.filter(model.copying, (copying) => copying.work !== work),
+		},
+		RemoveCopy.make({ work })
+	);
 
-export const withoutCopy = (model: Model, work: string): Return => ({
-	model: modifyFields(model, {
-		copies: () =>
-			Object.fromEntries(
-				Object.entries(model.copies).filter(([id]) => id !== work)
-			),
-	}),
+export const withoutCopy = (model: HubModel, work: string): HubModel => ({
+	...model,
+	copies: Object.fromEntries(
+		Object.entries(model.copies).filter(([id]) => id !== work)
+	),
 });

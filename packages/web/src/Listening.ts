@@ -1,8 +1,10 @@
+import type { View } from "@effect/ui";
+import type { Html } from "@effect/ui/html";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { Option } from "effect";
-import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
 
 import { copyUrl, kindOf } from "./Copy.ts";
+import type { HubShared } from "./HubContract.ts";
 import {
 	arrowDownIcon,
 	chevUpIcon,
@@ -17,13 +19,14 @@ import {
 	skipAheadIcon,
 	skipBackIcon,
 } from "./Icons.ts";
-import { Message } from "./Model.ts";
-import type { Model, Room, RoomPanel } from "./Model.ts";
+import type { RoomPanel } from "./Model.ts";
 import { keepingOf } from "./Moves.ts";
 import { percentOf, sizeIn } from "./OnDevice.ts";
 import { Listen, PLAYER, Scrub, SKIP_AHEAD, SKIP_BACK } from "./Player.ts";
+import { RoomMessage } from "./RoomContract.ts";
+import type { Room } from "./RoomContract.ts";
 import { isOpen, openerId, panelId, sheetOpenerId } from "./RoomPanels.ts";
-import { closeButtonView, fillOf, Flick } from "./RoomParts.ts";
+import { ariaBool, closeButtonView, fillOf, Flick } from "./RoomParts.ts";
 import { bookEnd, chapterBeside, chapterStartOf } from "./Rooms.ts";
 import { SLEEP_CHOICES, sleepLabel, sleepTag } from "./RoomSleep.ts";
 import { FASTEST, rateLabel, SLOWEST } from "./RoomUpdate.ts";
@@ -31,6 +34,8 @@ import { chapterOf, entryOf, titleOf } from "./Steps.ts";
 import { alignedOf, lengthOf, sectionBounds, timeIn } from "./Timeline.ts";
 import type { Stretch } from "./Timeline.ts";
 import { coverView } from "./Ui.ts";
+
+type H = Html.H<RoomMessage>;
 
 const PRESETS: ReadonlyArray<number> = [0.8, 1, 1.25, 1.5, 1.75, 2];
 
@@ -107,67 +112,48 @@ export const hearingOf = (
 };
 
 export const audioView = (
+	h: H,
 	room: Room,
 	contents: Contents,
-	timeline: Timeline,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	contents.audio === null
-		? []
-		: [
-				h.keyed("audio")(
-					PLAYER,
-					[
-						h.Id(PLAYER),
-						h.Src(
-							copyUrl(
-								room.work,
-								`audio/${encodeURIComponent(contents.audio)}${room.isKeptHere ? "?kept" : ""}`
-							)
-						),
-						h.Preload("metadata"),
-						h.DataAttribute("resume-time", String(room.time)),
-						h.DataAttribute("rate", String(room.rate)),
-						h.DataAttribute(
-							"floor",
-							String(chapterStartOf(room, contents, timeline))
-						),
-						h.OnMount(Listen()),
-					],
-					[]
-				),
-			];
+	timeline: Timeline
+) =>
+	contents.audio !== null &&
+	h.audio
+		.key(PLAYER)
+		.id(PLAYER)
+		.attrs({
+			src: copyUrl(
+				room.work,
+				`audio/${encodeURIComponent(contents.audio)}${room.isKeptHere ? "?kept" : ""}`
+			),
+			preload: "metadata",
+			"data-resume-time": String(room.time),
+			"data-rate": String(room.rate),
+			"data-floor": String(chapterStartOf(room, contents, timeline)),
+		})
+		.onMount(Listen());
 
-const scrubberView = (
-	id: string,
-	label: string,
-	hearing: Hearing,
-	h: HtmlBuilder<Message>
-): Html => {
+const scrubberView = (h: H, id: string, label: string, hearing: Hearing) => {
 	const max = Math.max(1, Math.round(hearing.length));
 	const value = Math.min(max, Math.round(hearing.within));
 
-	return h.div(
-		[h.Class("scrubber-wrap")],
-		[
-			h.label([h.Class("sr-only"), h.For(id)], [label]),
-			h.input([
-				h.Id(id),
-				h.Class("scrubber"),
-				h.Type("range"),
-				h.Min("0"),
-				h.Max(String(max)),
-				h.Step("1"),
-				h.Value(String(value)),
-				h.Disabled(hearing.length <= 0),
-				h.AriaValuetext(
-					`${clockOf(hearing.within)} of ${clockOf(hearing.length)}`
-				),
-				h.DataAttribute("start", String(hearing.stretch?.start ?? 0)),
-				h.Style({ "--val": fillOf(value, max) }),
-				h.OnMount(Scrub()),
-			]),
-		]
+	return h.div.class("scrubber-wrap").children(
+		h.label.class("sr-only").attr("for", id).children(label),
+		h.input
+			.id(id)
+			.class("scrubber")
+			.attrs({
+				type: "range",
+				min: "0",
+				max: String(max),
+				step: "1",
+				"aria-valuetext": `${clockOf(hearing.within)} of ${clockOf(hearing.length)}`,
+				"data-start": String(hearing.stretch?.start ?? 0),
+			})
+			.value(String(value))
+			.disabled(hearing.length <= 0)
+			.style({ "--val": fillOf(value, max) })
+			.onMount(Scrub())
 	);
 };
 
@@ -177,289 +163,255 @@ const playClassOf = (room: Room, large: boolean): string => {
 	return room.audioStatus === "loading" ? `${size} is-loading` : size;
 };
 
-const playButtonView = (
-	room: Room,
-	large: boolean,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.button(
-		[
-			h.Type("button"),
-			h.Class(playClassOf(room, large)),
-			h.AriaBusy(room.audioStatus === "loading"),
-			h.AriaLabel(room.isPlaying ? "Pause" : "Play"),
-			h.OnClick(
-				room.isPlaying ? Message.ClickedPause() : Message.ClickedPlay()
-			),
-		],
-		[
+const playButtonView = (h: H, room: Room, large: boolean) =>
+	h.button
+		.class(playClassOf(room, large))
+		.attrs({
+			type: "button",
+			"aria-busy": ariaBool(room.audioStatus === "loading"),
+			"aria-label": room.isPlaying ? "Pause" : "Play",
+		})
+		.on("click", () =>
+			room.isPlaying ? RoomMessage.ClickedPause() : RoomMessage.ClickedPlay()
+		)
+		.children(
 			room.isPlaying
 				? pauseIcon(h, large ? 24 : 20)
-				: playIcon(h, large ? 24 : 20),
-		]
-	);
+				: playIcon(h, large ? 24 : 20)
+		);
 
-const skipButtonsView = (h: HtmlBuilder<Message>): readonly [Html, Html] => [
-	h.button(
-		[
-			h.Type("button"),
-			h.Class("icon-btn"),
-			h.AriaLabel(`Skip back ${SKIP_BACK} seconds`),
-			h.OnClick(Message.ClickedSkip({ seconds: -SKIP_BACK })),
-		],
-		[skipBackIcon(h)]
-	),
-	h.button(
-		[
-			h.Type("button"),
-			h.Class("icon-btn"),
-			h.AriaLabel(`Skip forward ${SKIP_AHEAD} seconds`),
-			h.OnClick(Message.ClickedSkip({ seconds: SKIP_AHEAD })),
-		],
-		[skipAheadIcon(h)]
-	),
-];
+const skipBackView = (h: H) =>
+	h.button
+		.class("icon-btn")
+		.attrs({ type: "button", "aria-label": `Skip back ${SKIP_BACK} seconds` })
+		.on("click", () => RoomMessage.ClickedSkip({ seconds: -SKIP_BACK }))
+		.children(skipBackIcon(h));
+
+const skipAheadView = (h: H) =>
+	h.button
+		.class("icon-btn")
+		.attrs({
+			type: "button",
+			"aria-label": `Skip forward ${SKIP_AHEAD} seconds`,
+		})
+		.on("click", () => RoomMessage.ClickedSkip({ seconds: SKIP_AHEAD }))
+		.children(skipAheadIcon(h));
 
 const chapterButtonView = (
+	h: H,
 	to: number | undefined,
 	label: string,
-	icon: Html,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.button(
-		[
-			h.Type("button"),
-			h.Class("icon-btn"),
-			h.AriaLabel(label),
-			h.Disabled(to === undefined),
-			h.OnClick(
-				to === undefined
-					? Message.CompletedRoomDom()
-					: Message.ClickedChapter({ index: to })
-			),
-		],
-		[icon]
-	);
+	icon: View.Input<RoomMessage>
+) => {
+	const button = h.button
+		.class("icon-btn")
+		.attrs({ type: "button", "aria-label": label })
+		.disabled(to === undefined);
+
+	return (
+		to === undefined
+			? button
+			: button.on("click", () => RoomMessage.ClickedChapter({ index: to }))
+	).children(icon);
+};
 
 const transportView = (
+	h: H,
 	room: Room,
 	contents: Contents,
 	timeline: Timeline,
-	chapter: number,
-	h: HtmlBuilder<Message>
-): Html => {
-	const [back, ahead] = skipButtonsView(h);
-
-	return h.div(
-		[h.Class("audio-transport")],
-		[
+	chapter: number
+) =>
+	h.div
+		.class("audio-transport")
+		.children(
 			chapterButtonView(
+				h,
 				chapterBeside(contents, timeline, chapter, -1),
 				"Previous chapter",
-				prevChapIcon(h),
-				h
+				prevChapIcon(h)
 			),
-			back,
-			playButtonView(room, true, h),
-			ahead,
+			skipBackView(h),
+			playButtonView(h, room, true),
+			skipAheadView(h),
 			chapterButtonView(
+				h,
 				chapterBeside(contents, timeline, chapter, 1),
 				"Next chapter",
-				nextChapIcon(h),
-				h
-			),
-		]
-	);
-};
-
-const utilityView = (
-	id: string,
-	message: Message,
-	lead: Html,
-	label: string,
-	more: ReadonlyArray<Attribute<Message>>,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.button(
-		[h.Type("button"), h.Id(id), h.OnClick(message), ...more],
-		[lead, h.span([], [label])]
-	);
+				nextChapIcon(h)
+			)
+		);
 
 const keepUtilityView = (
-	model: Model,
+	h: H,
+	hub: HubShared,
 	room: Room,
 	id: string,
-	fromSheet: boolean,
-	h: HtmlBuilder<Message>
-): Html => {
-	const keeping = keepingOf(model, room);
+	fromSheet: boolean
+) => {
+	const keeping = keepingOf(hub, room);
 
-	const toMenu = Message.OpenedPanel({
+	const toMenu = RoomMessage.OpenedPanel({
 		panel: "menu",
 		fromPlayerSheet: fromSheet,
 	});
 
 	if (keeping.kept !== undefined) {
-		return utilityView(
-			id,
-			toMenu,
-			h.span([h.Class("util-ok")], [keptIcon(h, 18)]),
-			sizeIn(keeping.kept.bytes),
-			[h.Class("util-btn is-active"), h.AriaLabel("Kept on this device")],
-			h
-		);
+		return h.button
+			.id(id)
+			.class("util-btn is-active")
+			.attrs({ type: "button", "aria-label": "Kept on this device" })
+			.on("click", () => toMenu)
+			.children(
+				h.span.class("util-ok").children(keptIcon(h, 18)),
+				h.span.children(sizeIn(keeping.kept.bytes))
+			);
 	}
 
 	if (Option.isSome(keeping.copying)) {
 		const { done, of } = keeping.copying.value;
 
-		return utilityView(
-			id,
-			toMenu,
-			downloadIcon(h),
-			of > 0 ? `${percentOf(done, of)}%` : "Keeping…",
-			[h.Class("util-btn is-active"), h.AriaLabel("Keeping on this device")],
-			h
-		);
+		return h.button
+			.id(id)
+			.class("util-btn is-active")
+			.attrs({ type: "button", "aria-label": "Keeping on this device" })
+			.on("click", () => toMenu)
+			.children(
+				downloadIcon(h),
+				h.span.children(of > 0 ? `${percentOf(done, of)}%` : "Keeping…")
+			);
 	}
 
-	return utilityView(
-		id,
-		keeping.isBusy ? toMenu : Message.ClickedKeepCopy(),
-		downloadIcon(h),
-		"Keep",
-		[
-			h.Class("util-btn"),
-			h.AriaLabel("Keep on this device"),
-			h.Disabled(!keeping.canKeep && !keeping.isBusy),
-		],
-		h
-	);
+	return h.button
+		.id(id)
+		.class("util-btn")
+		.attrs({ type: "button", "aria-label": "Keep on this device" })
+		.disabled(!keeping.canKeep && !keeping.isBusy)
+		.on("click", () =>
+			keeping.isBusy ? toMenu : RoomMessage.ClickedKeepCopy()
+		)
+		.children(downloadIcon(h), h.span.children("Keep"));
 };
 
 const utilitiesView = (
-	model: Model,
+	h: H,
+	hub: HubShared,
 	room: Room,
-	fromSheet: boolean,
-	h: HtmlBuilder<Message>
-): Html => {
+	fromSheet: boolean
+) => {
 	const idOf = fromSheet ? sheetOpenerId : openerId;
 
-	const open = (panel: RoomPanel): Message =>
-		Message.OpenedPanel({ panel, fromPlayerSheet: fromSheet });
+	const open = (panel: RoomPanel): RoomMessage =>
+		RoomMessage.OpenedPanel({ panel, fromPlayerSheet: fromSheet });
 
-	return h.div(
-		[h.Class("audio-utilities")],
-		[
-			utilityView(
-				idOf("speed"),
-				open("speed"),
-				h.span([h.Class("util-value tabular")], [rateLabel(room.rate)]),
-				"Speed",
-				[
-					h.Class("util-btn"),
-					h.AriaLabel(`Playback speed ${rateLabel(room.rate)}`),
-					h.AriaExpanded(isOpen(room, "speed")),
-				],
-				h
+	return h.div.class("audio-utilities").children(
+		h.button
+			.id(idOf("speed"))
+			.class("util-btn")
+			.attrs({
+				type: "button",
+				"aria-label": `Playback speed ${rateLabel(room.rate)}`,
+				"aria-expanded": ariaBool(isOpen(room, "speed")),
+			})
+			.on("click", () => open("speed"))
+			.children(
+				h.span.class("util-value tabular").children(rateLabel(room.rate)),
+				h.span.children("Speed")
 			),
-			utilityView(
-				idOf("sleep"),
-				open("sleep"),
-				moonIcon(h),
-				sleepLabel(room),
-				[
-					h.Class(
-						sleepLabel(room) === "Sleep" ? "util-btn" : "util-btn is-active"
-					),
-					h.AriaExpanded(isOpen(room, "sleep")),
-				],
-				h
-			),
-			utilityView(
-				idOf("toc"),
-				open("toc"),
-				contentsIcon(h, 18),
-				"Contents",
-				[h.Class("util-btn"), h.AriaExpanded(isOpen(room, "toc"))],
-				h
-			),
-			keepUtilityView(
-				model,
-				room,
-				fromSheet ? sheetOpenerId("menu") : "room-keep",
-				fromSheet,
-				h
-			),
-		]
+		h.button
+			.id(idOf("sleep"))
+			.class(sleepLabel(room) === "Sleep" ? "util-btn" : "util-btn is-active")
+			.attrs({
+				type: "button",
+				"aria-expanded": ariaBool(isOpen(room, "sleep")),
+			})
+			.on("click", () => open("sleep"))
+			.children(moonIcon(h), h.span.children(sleepLabel(room))),
+		h.button
+			.id(idOf("toc"))
+			.class("util-btn")
+			.attrs({
+				type: "button",
+				"aria-expanded": ariaBool(isOpen(room, "toc")),
+			})
+			.on("click", () => open("toc"))
+			.children(contentsIcon(h, 18), h.span.children("Contents")),
+		keepUtilityView(
+			h,
+			hub,
+			room,
+			fromSheet ? sheetOpenerId("menu") : "room-keep",
+			fromSheet
+		)
 	);
 };
 
-const readoutView = (hearing: Hearing, h: HtmlBuilder<Message>): Html =>
-	h.div(
-		[h.Class("audio-times tabular")],
-		[
-			h.span([], [clockOf(hearing.within)]),
-			h.span([], [`${leftOf(hearing.leftInBook)} in book`]),
-			h.span([], [`-${clockOf(hearing.leftInChapter)}`]),
-		]
-	);
+const readoutView = (h: H, hearing: Hearing) =>
+	h.div
+		.class("audio-times tabular")
+		.children(
+			h.span.children(clockOf(hearing.within)),
+			h.span.children(`${leftOf(hearing.leftInBook)} in book`),
+			h.span.children(`-${clockOf(hearing.leftInChapter)}`)
+		);
 
-const bookLine = (model: Model, room: Room): string => {
-	const entry = Option.getOrUndefined(entryOf(model, room.work));
+const bookLine = (hub: HubShared, room: Room): string => {
+	const entry = Option.getOrUndefined(entryOf(hub, room.work));
 
 	return [entry?.title ?? "", entry?.author ?? ""]
 		.filter((part) => part !== "")
 		.join(" · ");
 };
 
+const titleIn = (hub: HubShared, room: Room): string =>
+	Option.getOrUndefined(entryOf(hub, room.work))?.title ?? "";
+
 export const listeningView = (
-	model: Model,
+	h: H,
+	hub: HubShared,
 	room: Room,
 	contents: Contents,
-	timeline: Timeline,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
+	timeline: Timeline
+) => {
 	const hearing = hearingOf(room, contents, timeline);
-	const title = Option.getOrUndefined(entryOf(model, room.work))?.title ?? "";
 
 	return [
-		coverView(
-			room.work,
-			title,
-			contents.cover !== null,
-			[],
-			h,
-			"audio-cover is-square"
-		),
-		h.div(
-			[h.Class("audio-stage-body")],
-			[
-				h.div(
-					[h.Class("audio-titles")],
-					[
-						h.p(
-							[h.Class("audio-kicker tabular")],
-							[`Chapter ${hearing.chapter + 1} of ${contents.chapters.length}`]
-						),
-						h.h2([h.Class("audio-chapter"), h.Dir("auto")], [hearing.title]),
-						h.p(
-							[h.Class("audio-book"), h.Dir("auto")],
-							[bookLine(model, room)]
-						),
-					]
-				),
-				h.div(
-					[h.Class("audio-scrubber-block")],
-					[
-						scrubberView("audio-range", "Chapter timeline", hearing, h),
-						readoutView(hearing, h),
-					]
-				),
-				transportView(room, contents, timeline, hearing.chapter, h),
-				utilitiesView(model, room, false, h),
-			]
-		),
+		coverView(h, {
+			work: room.work,
+			title: titleIn(hub, room),
+			hasCopy: contents.cover !== null,
+			badges: [],
+			extraClass: "audio-cover is-square",
+		}),
+		h.div
+			.class("audio-stage-body")
+			.children(
+				h.div
+					.class("audio-titles")
+					.children(
+						h.p
+							.class("audio-kicker tabular")
+							.children(
+								`Chapter ${hearing.chapter + 1} of ${contents.chapters.length}`
+							),
+						h.h2
+							.class("audio-chapter")
+							.attr("dir", "auto")
+							.children(hearing.title),
+						h.p
+							.class("audio-book")
+							.attr("dir", "auto")
+							.children(bookLine(hub, room))
+					),
+				h.div
+					.class("audio-scrubber-block")
+					.children(
+						scrubberView(h, "audio-range", "Chapter timeline", hearing),
+						readoutView(h, hearing)
+					),
+				transportView(h, room, contents, timeline, hearing.chapter),
+				utilitiesView(h, hub, room, false)
+			),
 	];
 };
 
@@ -469,39 +421,31 @@ export const offersBackToAudio = (room: Room): boolean =>
 export const isDockTucked = (room: Room): boolean =>
 	!room.isPlaying && room.chromeHidden;
 
-const backToAudioView = (
-	room: Room,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	offersBackToAudio(room)
-		? [
-				h.button(
-					[
-						h.Type("button"),
-						h.Class("dock-follow"),
-						h.AriaLabel("Back to audio"),
-						h.Title("Back to audio (F)"),
-						h.OnClick(Message.ClickedBackToPlaying()),
-					],
-					[
-						arrowDownIcon(h, 16),
-						h.span([h.Class("dock-follow-label")], ["Back to audio"]),
-					]
-				),
-			]
-		: [];
+const backToAudioView = (h: H, room: Room) =>
+	offersBackToAudio(room) &&
+	h.button
+		.class("dock-follow")
+		.attrs({
+			type: "button",
+			"aria-label": "Back to audio",
+			title: "Back to audio (F)",
+		})
+		.on("click", () => RoomMessage.ClickedBackToPlaying())
+		.children(
+			arrowDownIcon(h, 16),
+			h.span.class("dock-follow-label").children("Back to audio")
+		);
 
 export const dockView = (
+	h: H,
 	room: Room,
 	contents: Contents,
 	timeline: Timeline,
-	percent: string,
-	h: HtmlBuilder<Message>
-): Html => {
+	percent: string
+) => {
 	const hearing = hearingOf(room, contents, timeline);
-	const [back, ahead] = skipButtonsView(h);
 
-	const toSheet = Message.OpenedPanel({
+	const toSheet = RoomMessage.OpenedPanel({
 		panel: "player",
 		fromPlayerSheet: false,
 	});
@@ -511,301 +455,245 @@ export const dockView = (
 			? `${clockOf(hearing.within)} · ${leftOf(hearing.leftInChapter)}${percent}`
 			: "No aligned audio";
 
-	return h.keyed("div")(
-		"dock",
-		[
-			h.Class(isDockTucked(room) ? "player-dock is-hidden" : "player-dock"),
-			h.Role("region"),
-			h.AriaLabel("Player"),
-			h.OnFocusEnter(Message.SetChromeHidden({ hidden: false })),
-		],
-		[
-			h.div(
-				[h.Class("player-dock-card")],
-				[
-					h.div(
-						[h.Class("dock-scrubber")],
-						[scrubberView("dock-range", "Chapter progress", hearing, h)]
-					),
-					h.div(
-						[h.Class("dock-row")],
-						[
-							h.div(
-								[h.Class("dock-transport")],
-								[back, playButtonView(room, false, h), ahead]
-							),
-							h.button(
-								[
-									h.Type("button"),
-									h.Id(openerId("player")),
-									h.Class("dock-info"),
-									h.AriaLabel(`Open full player. ${hearing.title}, ${times}`),
-									h.AriaExpanded(isOpen(room, "player")),
-									h.OnClick(toSheet),
-								],
-								[
-									h.span(
-										[h.Class("dock-chapter"), h.Dir("auto")],
-										[hearing.title]
-									),
-									h.span(
-										[h.Class("dock-time tabular")],
-										[`${times}${sleepTag(room)}`]
-									),
-								]
-							),
-							h.div(
-								[h.Class("dock-actions")],
-								[
-									...backToAudioView(room, h),
-									h.button(
-										[
-											h.Type("button"),
-											h.Id(openerId("speed")),
-											h.Class("icon-btn rate-pill tabular"),
-											h.AriaLabel(`Playback speed ${rateLabel(room.rate)}`),
-											h.AriaExpanded(isOpen(room, "speed")),
-											h.OnClick(
-												Message.OpenedPanel({
-													panel: "speed",
-													fromPlayerSheet: false,
-												})
-											),
-										],
-										[rateLabel(room.rate)]
-									),
-									h.button(
-										[
-											h.Type("button"),
-											h.Class("icon-btn dock-expand-chevron"),
-											h.AriaLabel("Open full player"),
-											h.OnClick(toSheet),
-										],
-										[chevUpIcon(h)]
-									),
-								]
-							),
-						]
-					),
-				]
-			),
-		]
-	);
+	return h.div
+		.key("dock")
+		.class(isDockTucked(room) ? "player-dock is-hidden" : "player-dock")
+		.attrs({ role: "region", "aria-label": "Player" })
+		.on("focusin", ({ within }) =>
+			within ? undefined : RoomMessage.SetChromeHidden({ hidden: false })
+		)
+		.children(
+			h.div.class("player-dock-card").children(
+				h.div
+					.class("dock-scrubber")
+					.children(scrubberView(h, "dock-range", "Chapter progress", hearing)),
+				h.div.class("dock-row").children(
+					h.div
+						.class("dock-transport")
+						.children(
+							skipBackView(h),
+							playButtonView(h, room, false),
+							skipAheadView(h)
+						),
+					h.button
+						.id(openerId("player"))
+						.class("dock-info")
+						.attrs({
+							type: "button",
+							"aria-label": `Open full player. ${hearing.title}, ${times}`,
+							"aria-expanded": ariaBool(isOpen(room, "player")),
+						})
+						.on("click", () => toSheet)
+						.children(
+							h.span
+								.class("dock-chapter")
+								.attr("dir", "auto")
+								.children(hearing.title),
+							h.span
+								.class("dock-time tabular")
+								.children(`${times}${sleepTag(room)}`)
+						),
+					h.div.class("dock-actions").children(
+						backToAudioView(h, room),
+						h.button
+							.id(openerId("speed"))
+							.class("icon-btn rate-pill tabular")
+							.attrs({
+								type: "button",
+								"aria-label": `Playback speed ${rateLabel(room.rate)}`,
+								"aria-expanded": ariaBool(isOpen(room, "speed")),
+							})
+							.on("click", () =>
+								RoomMessage.OpenedPanel({
+									panel: "speed",
+									fromPlayerSheet: false,
+								})
+							)
+							.children(rateLabel(room.rate)),
+						h.button
+							.class("icon-btn dock-expand-chevron")
+							.attrs({ type: "button", "aria-label": "Open full player" })
+							.on("click", () => toSheet)
+							.children(chevUpIcon(h))
+					)
+				)
+			)
+		);
 };
 
 export const playerSheetView = (
-	model: Model,
+	h: H,
+	hub: HubShared,
 	room: Room,
 	contents: Contents,
-	timeline: Timeline,
-	h: HtmlBuilder<Message>
-): Html => {
+	timeline: Timeline
+) => {
 	const hearing = hearingOf(room, contents, timeline);
-	const title = Option.getOrUndefined(entryOf(model, room.work))?.title ?? "";
 
-	return h.keyed("section")(
-		"player",
-		[
-			h.Id(panelId("player")),
-			h.Class("sheet-bottom"),
-			h.Role("dialog"),
-			h.AriaLabel("Audio player"),
-		],
-		[
-			h.div(
-				[h.Class("sheet-top"), h.OnMount(Flick())],
-				[
-					h.div([h.Class("sheet-grabber"), h.AriaHidden(true)], []),
-					h.div(
-						[h.Class("sheet-head")],
-						[
-							h.h2([h.Class("sheet-title")], ["Now listening"]),
-							closeButtonView("Collapse player", h),
-						]
+	return h.section
+		.key("player")
+		.id(panelId("player"))
+		.class("sheet-bottom")
+		.attrs({ role: "dialog", "aria-label": "Audio player" })
+		.children(
+			h.div
+				.class("sheet-top")
+				.onMount(Flick())
+				.children(
+					h.div.class("sheet-grabber").attr("aria-hidden", "true"),
+					h.div
+						.class("sheet-head")
+						.children(
+							h.h2.class("sheet-title").children("Now listening"),
+							closeButtonView(h, "Collapse player")
+						)
+				),
+			h.div.class("sheet-body player-sheet-body").children(
+				coverView(h, {
+					work: room.work,
+					title: titleIn(hub, room),
+					hasCopy: contents.cover !== null,
+					badges: [],
+					extraClass: "audio-cover is-sheet",
+				}),
+				h.div
+					.class("audio-titles")
+					.children(
+						h.h3
+							.class("audio-chapter")
+							.attr("dir", "auto")
+							.children(hearing.title),
+						h.p
+							.class("audio-book")
+							.attr("dir", "auto")
+							.children(bookLine(hub, room))
 					),
-				]
-			),
-			h.div(
-				[h.Class("sheet-body player-sheet-body")],
-				[
-					coverView(
-						room.work,
-						title,
-						contents.cover !== null,
-						[],
-						h,
-						"audio-cover is-sheet"
+				h.div
+					.class("audio-scrubber-block")
+					.children(
+						scrubberView(h, "sheet-range", "Chapter timeline", hearing),
+						readoutView(h, hearing)
 					),
-					h.div(
-						[h.Class("audio-titles")],
-						[
-							h.h3([h.Class("audio-chapter"), h.Dir("auto")], [hearing.title]),
-							h.p(
-								[h.Class("audio-book"), h.Dir("auto")],
-								[bookLine(model, room)]
-							),
-						]
-					),
-					h.div(
-						[h.Class("audio-scrubber-block")],
-						[
-							scrubberView("sheet-range", "Chapter timeline", hearing, h),
-							readoutView(hearing, h),
-						]
-					),
-					transportView(room, contents, timeline, hearing.chapter, h),
-					utilitiesView(model, room, true, h),
-				]
-			),
-		]
-	);
+				transportView(h, room, contents, timeline, hearing.chapter),
+				utilitiesView(h, hub, room, true)
+			)
+		);
 };
 
-export const speedView = (
-	room: Room,
-	isCentered: boolean,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.keyed("div")(
-		"speed",
-		[
-			h.Id(panelId("speed")),
-			h.Class(
-				isCentered ? "popover from-bottom is-centered" : "popover from-bottom"
-			),
-			h.Role("dialog"),
-			h.AriaLabel("Playback speed"),
-		],
-		[
-			h.div(
-				[h.Class("popover-head")],
-				[
-					h.h2([h.Class("popover-title")], ["Playback speed"]),
-					h.span(
-						[h.Class("popover-value tabular")],
-						[`${room.rate.toFixed(2)}×`]
-					),
-				]
-			),
-			h.div(
-				[h.Class("scrubber-wrap")],
-				[
-					h.label([h.Class("sr-only"), h.For("speed-range")], ["Speed"]),
-					h.input([
-						h.Id("speed-range"),
-						h.Class("scrubber"),
-						h.Type("range"),
-						h.Min(String(SLOWEST)),
-						h.Max(String(FASTEST)),
-						h.Step("0.05"),
-						h.Value(String(room.rate)),
-						h.AriaValuetext(`${room.rate.toFixed(2)} times`),
-						h.Style({
-							"--val": fillOf(room.rate - SLOWEST, FASTEST - SLOWEST),
-						}),
-						h.OnInput((value) => Message.SetSpeed({ rate: Number(value) })),
-					]),
-				]
-			),
-			h.div(
-				[h.Class("speed-presets")],
-				PRESETS.map((rate) =>
-					h.button(
-						[
-							h.Type("button"),
-							h.Class("chip"),
-							h.AriaPressed(String(Math.abs(rate - room.rate) < 0.01)),
-							h.OnClick(Message.SetSpeed({ rate })),
-						],
-						[rateLabel(rate)]
+const popoverClassOf = (isCentered: boolean): string =>
+	isCentered ? "popover from-bottom is-centered" : "popover from-bottom";
+
+export const speedView = (h: H, room: Room, isCentered: boolean) =>
+	h.div
+		.key("speed")
+		.id(panelId("speed"))
+		.class(popoverClassOf(isCentered))
+		.attrs({ role: "dialog", "aria-label": "Playback speed" })
+		.children(
+			h.div
+				.class("popover-head")
+				.children(
+					h.h2.class("popover-title").children("Playback speed"),
+					h.span
+						.class("popover-value tabular")
+						.children(`${room.rate.toFixed(2)}×`)
+				),
+			h.div.class("scrubber-wrap").children(
+				h.label.class("sr-only").attr("for", "speed-range").children("Speed"),
+				h.input
+					.id("speed-range")
+					.class("scrubber")
+					.attrs({
+						type: "range",
+						min: String(SLOWEST),
+						max: String(FASTEST),
+						step: "0.05",
+						"aria-valuetext": `${room.rate.toFixed(2)} times`,
+					})
+					.value(String(room.rate))
+					.style({
+						"--val": fillOf(room.rate - SLOWEST, FASTEST - SLOWEST),
+					})
+					.on("input", ({ value }) =>
+						RoomMessage.SetSpeed({ rate: Number(value) })
 					)
-				)
 			),
-		]
-	);
+			h.div.class("speed-presets").children(
+				PRESETS.map((rate) =>
+					h.button
+						.class("chip")
+						.attrs({
+							type: "button",
+							"aria-pressed": ariaBool(Math.abs(rate - room.rate) < 0.01),
+						})
+						.on("click", () => RoomMessage.SetSpeed({ rate }))
+						.children(rateLabel(rate))
+				)
+			)
+		);
 
 const sleepChoiceView = (
+	h: H,
 	label: string,
 	isPressed: boolean,
-	message: Message,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.button(
-		[
-			h.Type("button"),
-			h.Class("menu-item"),
-			h.AriaPressed(String(isPressed)),
-			h.OnClick(message),
-		],
-		[label]
-	);
+	message: RoomMessage
+) =>
+	h.button
+		.class("menu-item")
+		.attrs({ type: "button", "aria-pressed": ariaBool(isPressed) })
+		.on("click", () => message)
+		.children(label);
 
-export const sleepView = (
-	room: Room,
-	isCentered: boolean,
-	h: HtmlBuilder<Message>
-): Html => {
+export const sleepView = (h: H, room: Room, isCentered: boolean) => {
 	const isOff = !room.sleepEndOfChapter && Option.isNone(room.sleepMinutes);
 
-	const left = Option.match(room.sleepLeft, {
-		onNone: () => [],
-		onSome: (minutes) => [
-			h.span(
-				[h.Class("popover-value tabular")],
-				[minutes === 1 ? "1 minute left" : `${minutes} minutes left`]
-			),
-		],
-	});
-
-	return h.keyed("div")(
-		"sleep",
-		[
-			h.Id(panelId("sleep")),
-			h.Class(
-				isCentered ? "popover from-bottom is-centered" : "popover from-bottom"
-			),
-			h.Role("dialog"),
-			h.AriaLabel("Sleep timer"),
-		],
-		[
-			h.div(
-				[h.Class("popover-head")],
-				[h.h2([h.Class("popover-title")], ["Sleep timer"]), ...left]
-			),
-			h.div(
-				[h.Class("sleep-list")],
-				[
-					sleepChoiceView(
-						"Off",
-						isOff,
-						Message.SetSleepTimer({
-							minutes: Option.none(),
-							endOfChapter: false,
-						}),
-						h
-					),
-					...SLEEP_CHOICES.map((minutes) =>
-						sleepChoiceView(
-							`${minutes} minutes`,
-							Option.exists(room.sleepMinutes, (set) => set === minutes),
-							Message.SetSleepTimer({
-								minutes: Option.some(minutes),
-								endOfChapter: false,
-							}),
-							h
-						)
-					),
-					sleepChoiceView(
-						"End of chapter",
-						room.sleepEndOfChapter,
-						Message.SetSleepTimer({
-							minutes: Option.none(),
-							endOfChapter: true,
-						}),
-						h
-					),
-				]
-			),
-		]
+	const left = Option.getOrUndefined(
+		Option.map(room.sleepLeft, (minutes) =>
+			h.span
+				.class("popover-value tabular")
+				.children(minutes === 1 ? "1 minute left" : `${minutes} minutes left`)
+		)
 	);
+
+	return h.div
+		.key("sleep")
+		.id(panelId("sleep"))
+		.class(popoverClassOf(isCentered))
+		.attrs({ role: "dialog", "aria-label": "Sleep timer" })
+		.children(
+			h.div
+				.class("popover-head")
+				.children(h.h2.class("popover-title").children("Sleep timer"), left),
+			h.div.class("sleep-list").children(
+				sleepChoiceView(
+					h,
+					"Off",
+					isOff,
+					RoomMessage.SetSleepTimer({
+						minutes: Option.none(),
+						endOfChapter: false,
+					})
+				),
+				SLEEP_CHOICES.map((minutes) =>
+					sleepChoiceView(
+						h,
+						`${minutes} minutes`,
+						Option.exists(room.sleepMinutes, (set) => set === minutes),
+						RoomMessage.SetSleepTimer({
+							minutes: Option.some(minutes),
+							endOfChapter: false,
+						})
+					)
+				),
+				sleepChoiceView(
+					h,
+					"End of chapter",
+					room.sleepEndOfChapter,
+					RoomMessage.SetSleepTimer({
+						minutes: Option.none(),
+						endOfChapter: true,
+					})
+				)
+			)
+		);
 };

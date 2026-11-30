@@ -43,8 +43,8 @@ Use `pnpm run deploy` rather than `pnpm deploy` (which is a different built-in p
 | `packages/server` | The Api, sign-in (`Session`, `AuthRoutes`, `OidcClient`, `AuthStore`), and adapters for external services. |
 | `packages/press` | The only service that touches book files: walks the library, builds reading copies and shelves fetched books. |
 | `packages/aligner` | Local forced alignment: Parakeet CTC maps each sentence to the audio, and Whisper spot-checks the result. |
-| `packages/web` | The reader web app (Foldkit) and its service worker for offline use and kept copies. |
-| `packages/site` | The public landing page, docs and blog (Foldkit), built to static pages for Cloudflare. |
+| `packages/web` | The reader web app (Effect UI) and its service worker for offline use and kept copies. |
+| `packages/site` | The public landing page, docs and blog (Effect UI), built to static pages for Cloudflare. |
 
 Everything is written in TypeScript on [Effect](https://effect.website). The model runs on [Alchemy](https://github.com/alchemy-run/alchemy)'s domain framework and Effect Cluster with Postgres, deployed as Docker swarm services from [`alchemy.run.ts`](alchemy.run.ts).
 

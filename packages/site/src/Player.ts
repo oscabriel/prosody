@@ -1,14 +1,9 @@
-import { Effect, Schema, Stream } from "effect";
-import { Command, Mount } from "foldkit";
+import { Command, Component, Mount } from "@effect/ui";
+import { Cause, Effect, Schema, Stream } from "effect";
 
-import { Message } from "./Model.ts";
+import { SiteMessage } from "./Model.ts";
 
 export const PLAYER = "passage-player";
-
-class PlayRefused extends Schema.TaggedError<PlayRefused>()(
-	"PlayRefused",
-	{}
-) {}
 
 const player = (): HTMLAudioElement | undefined => {
 	const element = document.querySelector(`#${PLAYER}`);
@@ -17,56 +12,47 @@ const player = (): HTMLAudioElement | undefined => {
 };
 
 const startPlaying = (audio: HTMLAudioElement | undefined) =>
-	Effect.tryPromise({
-		try: async () => {
-			await audio?.play();
-		},
-		catch: () => new PlayRefused(),
-	}).pipe(Effect.ignore);
+	audio === undefined
+		? Effect.void
+		: Effect.tryPromise({
+				try: async () => {
+					await audio.play();
+				},
+				catch: (cause) => new Cause.UnknownError(cause),
+			}).pipe(Effect.ignore);
 
-export const Listen = Mount.defineStream("Listen", {
-	messages: [Message.Played, Message.Paused, Message.Ticked],
-	execute: ({ element }) => {
-		if (!(element instanceof HTMLAudioElement)) {
-			return Stream.empty;
-		}
-
-		const audio = element;
-
+export const Listen = Mount.makeStream(
+	"Listen",
+	{},
+	(audio: HTMLAudioElement) => {
 		const played = Stream.fromEventListener(audio, "play").pipe(
-			Stream.map(() => Message.Played())
+			Stream.map(() => SiteMessage.Played())
 		);
 
 		const paused = Stream.fromEventListener(audio, "pause").pipe(
-			Stream.map(() => Message.Paused())
+			Stream.map(() => SiteMessage.Paused())
 		);
 
 		const ticked = Stream.fromEventListener(audio, "timeupdate").pipe(
-			Stream.map(() => Message.Ticked({ time: audio.currentTime }))
+			Stream.map(() => SiteMessage.Ticked({ time: audio.currentTime }))
 		);
 
 		return Stream.merge(played, Stream.merge(paused, ticked));
-	},
-});
+	}
+);
 
-export const Play = Command.define("Play", {
-	messages: [Message.CompletedPlayer],
-	execute: Effect.suspend(() => startPlaying(player())).pipe(
-		Effect.as(Message.CompletedPlayer())
-	),
-});
+export const Play = Command.make("Play", {}, () =>
+	Effect.suspend(() => startPlaying(player())).pipe(Effect.as(Component.noop))
+);
 
-export const Pause = Command.define("Pause", {
-	messages: [Message.CompletedPlayer],
-	execute: Effect.sync(() => player()?.pause()).pipe(
-		Effect.as(Message.CompletedPlayer())
-	),
-});
+export const Pause = Command.make("Pause", {}, () =>
+	Effect.sync(() => player()?.pause()).pipe(Effect.as(Component.noop))
+);
 
-export const PlayFrom = Command.define("PlayFrom", {
-	args: { time: Schema.Finite },
-	messages: [Message.CompletedPlayer],
-	execute: ({ time }) =>
+export const PlayFrom = Command.make(
+	"PlayFrom",
+	{ args: { time: Schema.Finite } },
+	({ time }) =>
 		Effect.gen(function* () {
 			const audio = player();
 
@@ -76,6 +62,6 @@ export const PlayFrom = Command.define("PlayFrom", {
 
 			yield* startPlaying(audio);
 
-			return Message.CompletedPlayer();
-		}),
-});
+			return Component.noop;
+		})
+);

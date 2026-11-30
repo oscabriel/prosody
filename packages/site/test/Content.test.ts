@@ -1,25 +1,15 @@
-import { readdirSync, readFileSync } from "node:fs";
-
+import { MarkdownParser } from "@effect/ui/html";
 import { describe, expect, it } from "@effect/vitest";
-import { parseMarkdownWithFrontmatter } from "@foldkit/markdown/vite";
 import { Option } from "effect";
-import { fromString } from "foldkit/url";
 
 import { Frontmatter } from "../src/Frontmatter.ts";
 import { PASSAGE, sentenceAt } from "../src/Passage.ts";
-import { AppRoute, urlToAppRoute } from "../src/Route.ts";
+import { AppRoute, routeOf } from "../src/Route.ts";
+import { ON_DISK, sourcesIn } from "./OnDisk.ts";
 
-const CONTENT = `${import.meta.dirname}/../content`;
+const docs = sourcesIn("docs");
 
-const written = (folder: string) =>
-	readdirSync(`${CONTENT}/${folder}`).map((file) => ({
-		slug: file.replace(/\.md$/u, ""),
-		source: readFileSync(`${CONTENT}/${folder}/${file}`, "utf-8"),
-	}));
-
-const docs = written("docs");
-
-const posts = written("blog");
+const posts = sourcesIn("blog");
 
 const paths = new Set([
 	"/",
@@ -34,17 +24,20 @@ const linksIn = (source: string): Array<string> =>
 		(match) => match.groups?.path ?? ""
 	);
 
-const routeOf = (path: string) =>
-	Option.map(fromString(`https://prosody.example.com${path}`), urlToAppRoute);
+const parsed = (path: string) => AppRoute.parse(path);
+
+const shown = (path: string) =>
+	Option.map(AppRoute.parse(path), (route) => routeOf(ON_DISK, route));
 
 describe("the site's pages", () => {
 	it("each say what they are, in words the build accepts", () => {
 		for (const { source } of [...docs, ...posts]) {
-			const { maybeFrontmatter } = parseMarkdownWithFrontmatter(source, {
-				frontmatter: Frontmatter,
-			});
+			const { frontmatter } = MarkdownParser.parseMarkdownWithFrontmatter(
+				source,
+				{ frontmatter: Frontmatter }
+			);
 
-			expect(Option.isSome(maybeFrontmatter)).toBeTruthy();
+			expect(Option.isSome(frontmatter)).toBeTruthy();
 		}
 	});
 
@@ -69,23 +62,38 @@ describe("the site's pages", () => {
 
 describe("the site's addresses", () => {
 	it("are the docs, a page of them, the blog and a post", () => {
-		expect(routeOf("/docs")).toStrictEqual(Option.some(AppRoute.Docs()));
-		expect(routeOf("/docs/installing")).toStrictEqual(
-			Option.some(AppRoute.Doc({ slug: "installing" }))
+		expect(parsed("/docs")).toStrictEqual(Option.some(AppRoute.Docs()));
+		expect(parsed("/docs/installing")).toStrictEqual(
+			Option.some(AppRoute.Doc({ params: { slug: "installing" } }))
 		);
-		expect(routeOf("/blog/introducing-prosody")).toStrictEqual(
-			Option.some(AppRoute.Post({ slug: "introducing-prosody" }))
+		expect(parsed("/blog/introducing-prosody")).toStrictEqual(
+			Option.some(AppRoute.Post({ params: { slug: "introducing-prosody" } }))
 		);
-		expect(routeOf("/nowhere/at/all")).toStrictEqual(
-			Option.some(AppRoute.NotFound({ path: "/nowhere/at/all" }))
+		expect(parsed("/nowhere/at/all")).toStrictEqual(
+			Option.some(AppRoute.NotFound({ params: { "*": "nowhere/at/all" } }))
+		);
+	});
+
+	it("show a page that is not written as not found", () => {
+		expect(shown("/docs/installing")).toStrictEqual(
+			Option.some(AppRoute.Doc({ params: { slug: "installing" } }))
+		);
+		expect(shown("/docs/nowhere")).toStrictEqual(
+			Option.some(AppRoute.NotFound({ params: { "*": "docs/nowhere" } }))
+		);
+		expect(shown("/docs/index")).toStrictEqual(
+			Option.some(AppRoute.NotFound({ params: { "*": "docs/index" } }))
+		);
+		expect(shown("/blog/nowhere")).toStrictEqual(
+			Option.some(AppRoute.NotFound({ params: { "*": "blog/nowhere" } }))
 		);
 	});
 });
 
 describe("an address with a slash at its end", () => {
 	it("is the same page as without it", () => {
-		expect(routeOf("/blog/")).toStrictEqual(Option.some(AppRoute.Blog()));
-		expect(routeOf("/")).toStrictEqual(Option.some(AppRoute.Home()));
+		expect(parsed("/blog/")).toStrictEqual(Option.some(AppRoute.Blog()));
+		expect(parsed("/")).toStrictEqual(Option.some(AppRoute.Home()));
 	});
 });
 

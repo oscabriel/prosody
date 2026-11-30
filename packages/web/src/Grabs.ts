@@ -1,85 +1,86 @@
-import * as DomainFoldkit from "@alchemy.run/domain/Foldkit";
+import { Command } from "@effect/ui";
 import { GrabId } from "@prosody/domain/Acquisition/Grab.id";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Match, Option } from "effect";
-import { Command } from "foldkit";
-import { modifyFields } from "foldkit/struct";
 
-import { Message } from "./Model.ts";
-import type { GrabMove, Model } from "./Model.ts";
-import { Prosody } from "./Prosody.ts";
-import type { Return } from "./Steps.ts";
-import { showToast } from "./Ui.ts";
-import { wantTitleOf, whileOnline } from "./Wants.ts";
+import { DeskPageDef, withProblem } from "./DeskUpdate.ts";
+import { HubKey } from "./HubContract.ts";
+import type { HubShared } from "./HubContract.ts";
+import type { GrabMove } from "./Model.ts";
+import {
+	AbandonGrab,
+	GrabRelease,
+	ReleasePayload,
+	ResumeGrab,
+} from "./Prosody.ts";
+import {
+	clearProblem,
+	OFFLINE_PROBLEM,
+	toastOf,
+	toOutcome,
+	wantTitleOf,
+} from "./Wants.ts";
 
-const toMessage = (result: typeof Prosody.Message.Type) =>
-	Message.ReceivedResult({ result });
-
-const allocate = (model: Model) => {
-	const allocation = DomainFoldkit.next(model.commandIds);
-
-	return {
-		commandId: allocation.commandId,
-		model: modifyFields(model, {
-			commandIds: () => allocation.commandIds,
-			desk: (desk) => ({ ...desk, problem: Option.none() }),
-		}),
-	};
-};
-
-const grabTitleOf = (model: Model, grab: string): string =>
-	Option.match(model.wanted, {
+const grabTitleOf = (wanted: HubShared["wanted"], grab: string): string =>
+	Option.match(wanted, {
 		onNone: () => "the grab",
 		onSome: ({ grabs }) => grabs[grab]?.title ?? "the grab",
 	});
 
-export const sendGrab = (model: Model, work: string, release: string): Return =>
-	whileOnline(model, () => {
-		const { commandId, model: next } = allocate(model);
+export const clickedGrab = DeskPageDef.update(
+	"ClickedGrab",
+	($, { work, release }) =>
+		$.reads.hub.isOnline
+			? $.set(clearProblem($.model))
+					.run(
+						GrabRelease.make({
+							target: WorkId.make(work),
+							input: { release },
+						}).pipe(Command.map(toOutcome))
+					)
+					.send(
+						HubKey,
+						toastOf(`Grabbed ${wantTitleOf($.reads.hub.wanted, work)}`)
+					)
+			: withProblem($.model, OFFLINE_PROBLEM)
+);
 
-		return {
-			model: showToast(next, `Grabbed ${wantTitleOf(model, work)}`),
-			commands: [
-				Command.mapMessage(
-					Prosody.GrabRelease({
-						target: WorkId.make(work),
-						input: { release },
-						commandId,
-					}),
-					toMessage
-				),
-			],
-		};
-	});
+const commandOf = (grab: string, move: GrabMove) => {
+	const args = { target: GrabId.make(grab), input: {} };
 
-export const sendGrabMove = (
-	model: Model,
-	grab: string,
-	move: GrabMove
-): Return => whileOnline(model, () => movingGrab(model, grab, move));
-
-const movingGrab = (model: Model, grab: string, move: GrabMove): Return => {
-	const { commandId, model: next } = allocate(model);
-	const args = { target: GrabId.make(grab), input: {}, commandId };
-
-	const command = Match.value(move).pipe(
+	return Match.value(move).pipe(
 		Match.when("resume", () =>
-			Command.mapMessage(Prosody.ResumeGrab(args), toMessage)
+			ResumeGrab.make(args).pipe(Command.map(toOutcome))
 		),
 		Match.when("abandon", () =>
-			Command.mapMessage(Prosody.AbandonGrab(args), toMessage)
+			AbandonGrab.make(args).pipe(Command.map(toOutcome))
 		),
 		Match.when("release", () =>
-			Command.mapMessage(Prosody.ReleasePayload(args), toMessage)
+			ReleasePayload.make(args).pipe(Command.map(toOutcome))
 		),
 		Match.exhaustive
 	);
-
-	return {
-		model:
-			move === "resume"
-				? showToast(next, `Resumed ${grabTitleOf(model, grab)}`)
-				: next,
-		commands: [command],
-	};
 };
+
+const TOAST: Readonly<Record<GrabMove, (title: string) => string>> = {
+	resume: (title) => `Resumed ${title}`,
+	abandon: () => "Abandoned grab",
+	release: () => "Released payload",
+};
+
+export const movingGrab = (grab: string, move: GrabMove) =>
+	DeskPageDef.update(($) =>
+		$.reads.hub.isOnline
+			? $.set(clearProblem($.model))
+					.run(commandOf(grab, move))
+					.send(
+						HubKey,
+						toastOf(TOAST[move](grabTitleOf($.reads.hub.wanted, grab)))
+					)
+			: withProblem($.model, OFFLINE_PROBLEM)
+	);
+
+export const clickedGrabMove = DeskPageDef.update(
+	"ClickedGrabMove",
+	($, { grab, move }) => $.combine(movingGrab(grab, move))
+);

@@ -1,80 +1,51 @@
-import * as DomainFoldkit from "@alchemy.run/domain/Foldkit";
+import { Command } from "@effect/ui";
 import { WorkId } from "@prosody/domain/Library/Work.id";
-import type { ReaderId } from "@prosody/domain/Reader.id";
 import type { Standing } from "@prosody/domain/Reading/Nightstand.view";
 import { readingOf } from "@prosody/domain/Reading/Reading.id";
-import { Clock, Effect, Match, Option, Schema } from "effect";
-import { Command } from "foldkit";
-import { modifyFields } from "foldkit/struct";
+import { Clock, Effect, Match, Option } from "effect";
 
-import { Message, Move } from "./Model.ts";
-import type { Model } from "./Model.ts";
-import { Prosody } from "./Prosody.ts";
-import { readerIn } from "./Readers.ts";
-import type { Return } from "./Steps.ts";
+import { HubRequest } from "./HubContract.ts";
+import type { HubShared } from "./HubContract.ts";
+import { Move } from "./Model.ts";
+import { RoomMessage } from "./RoomContract.ts";
+import { userIn } from "./Ui.ts";
 
-export const Stamp = Command.define("Stamp", {
-	args: { work: Schema.String, move: Move },
-	messages: [Message.Stamped],
-	execute: ({ work, move }) =>
+export const Stamp = Command.make(
+	"Stamp",
+	{ args: { work: WorkId, move: Move } },
+	({ work, move }) =>
 		Effect.map(Clock.currentTimeMillis, (at) =>
-			Message.Stamped({ work, move, at })
-		),
-});
+			RoomMessage.Stamped({ work, move, at })
+		)
+);
 
-const toMessage = (result: typeof Prosody.Message.Type) =>
-	Message.ReceivedResult({ result });
-
-const sendMoveAs = (
-	model: Model,
-	reader: ReaderId,
-	work: string,
+export const moveRequestsOf = (
+	hub: HubShared,
+	work: WorkId,
 	move: Move,
 	at: number
-): Return => {
-	const allocation = DomainFoldkit.next(model.commandIds);
+): ReadonlyArray<HubRequest> =>
+	Option.match(userIn(hub), {
+		onNone: () => [],
+		onSome: (user) => {
+			const args = { target: readingOf(user.id, work), at };
 
-	const args = {
-		target: readingOf(reader, WorkId.make(work)),
-		input: { at },
-		commandId: allocation.commandId,
-	};
-
-	const command = Match.value(move).pipe(
-		Match.when("open", () =>
-			Command.mapMessage(Prosody.OpenBook(args), toMessage)
-		),
-		Match.when("finish", () =>
-			Command.mapMessage(Prosody.FinishBook(args), toMessage)
-		),
-		Match.when("setAside", () =>
-			Command.mapMessage(Prosody.SetAside(args), toMessage)
-		),
-		Match.exhaustive
-	);
-
-	return {
-		model: modifyFields(model, { commandIds: () => allocation.commandIds }),
-		commands: [command],
-	};
-};
-
-export const sendMove = (
-	model: Model,
-	work: string,
-	move: Move,
-	at: number
-): Return =>
-	Option.match(readerIn(model), {
-		onNone: () => ({ model }),
-		onSome: (reader) => sendMoveAs(model, reader, work, move, at),
+			return [
+				Match.value(move).pipe(
+					Match.when("open", () => HubRequest.RequestedOpenBook(args)),
+					Match.when("finish", () => HubRequest.RequestedFinishBook(args)),
+					Match.when("setAside", () => HubRequest.RequestedSetAside(args)),
+					Match.exhaustive
+				),
+			];
+		},
 	});
 
 export const standingOf = (
-	model: Model,
+	hub: HubShared,
 	work: string
 ): Option.Option<Standing> =>
-	Option.flatMap(model.nightstand, ({ works }) =>
+	Option.flatMap(hub.nightstand, ({ works }) =>
 		Option.fromUndefinedOr(works[work])
 	);
 

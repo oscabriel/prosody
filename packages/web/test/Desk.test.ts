@@ -1,29 +1,52 @@
-import * as DomainFoldkit from "@alchemy.run/domain/Foldkit";
-import { describe, expect, it } from "@effect/vitest";
+import { Component } from "@effect/ui";
+import { Story } from "@effect/ui/testing";
+import { assert, describe, expect, it } from "@effect/vitest";
+import { GrabId } from "@prosody/domain/Acquisition/Grab.id";
 import { OBLIGATION } from "@prosody/domain/Acquisition/ReleasePayload.command";
 import type { GrabbedRelease } from "@prosody/domain/Acquisition/Wanted.view";
 import { Shelfmark } from "@prosody/domain/Library/Shelfmark";
-import { Option } from "effect";
+import { WorkId } from "@prosody/domain/Library/Work.id";
+import { Effect, Option } from "effect";
 
-import { DEFAULT_APPEARANCE } from "../src/Appearance.ts";
+import { DeskPage, DeskPageMessage } from "../src/Desk.ts";
+import { FocusOnDesk, INITIAL_DESK_PAGE, MintWork } from "../src/DeskUpdate.ts";
+import type { DeskPageModel } from "../src/DeskUpdate.ts";
 import {
 	activityOf,
 	groupsOf,
 	isReleasable,
 	seedingOf,
 } from "../src/Grabbed.ts";
-import { update } from "../src/Main.ts";
+import { HubKey, HubRequest } from "../src/HubContract.ts";
+import type { HubShared } from "../src/HubContract.ts";
+import { ConfirmAction } from "../src/Model.ts";
 import {
-	ConfirmAction,
-	DEFAULT_DESK_UI,
-	DEFAULT_SHELF_UI,
-	Message,
-	Model,
-} from "../src/Model.ts";
+	AbandonGrab,
+	AbandonGrabOutcome,
+	GrabRelease,
+	GrabReleaseOutcome,
+	ReleasePayload,
+	ReleasePayloadOutcome,
+	ResumeGrab,
+	ResumeGrabOutcome,
+	SearchAgain,
+	SearchAgainOutcome,
+	WantBook,
+	WantBookOutcome,
+	WithdrawWant,
+	WithdrawWantOutcome,
+} from "../src/Prosody.ts";
 import { AppRoute } from "../src/Route.ts";
+import { OFFLINE_PROBLEM } from "../src/Wants.ts";
+import { hubSharedAs, RECEIPT } from "./Fixtures.ts";
+import { adminAda } from "./Readers.ts";
+
+const PIRANESI = WorkId.make("w-0123456789ab");
+
+const grabOf = (n: number) => GrabId.make(`${PIRANESI}.${n}`);
 
 const grabbed = (change: Partial<GrabbedRelease>): GrabbedRelease => ({
-	work: "w-0123456789ab",
+	work: PIRANESI,
 	title: "Piranesi",
 	author: "Susanna Clarke",
 	release: {
@@ -47,38 +70,24 @@ const grabbed = (change: Partial<GrabbedRelease>): GrabbedRelease => ({
 });
 
 const onTheShelf = {
-	work: "w-0123456789ab",
+	work: PIRANESI,
 	shelfmark: Shelfmark.make("Susanna Clarke/Piranesi"),
 };
 
 const grabs = {
-	"w-0123456789ab.1": grabbed({
-		state: "downloading",
-		percent: 64,
-		arrived: null,
-	}),
-	"w-0123456789ab.2": grabbed({ state: "stalled", percent: 18, arrived: null }),
-	"w-0123456789ab.3": grabbed({ seeded: 48, note: "It has no .epub file" }),
-	"w-0123456789ab.4": grabbed({ seeded: 1 }),
-	"w-0123456789ab.5": grabbed({ seeded: OBLIGATION.hours, shelf: onTheShelf }),
-	"w-0123456789ab.6": grabbed({ seeded: 36, shelf: onTheShelf }),
+	[grabOf(1)]: grabbed({ state: "downloading", percent: 64, arrived: null }),
+	[grabOf(2)]: grabbed({ state: "stalled", percent: 18, arrived: null }),
+	[grabOf(3)]: grabbed({ seeded: 48, note: "It has no .epub file" }),
+	[grabOf(4)]: grabbed({ seeded: 1 }),
+	[grabOf(5)]: grabbed({ seeded: OBLIGATION.hours, shelf: onTheShelf }),
+	[grabOf(6)]: grabbed({ seeded: 36, shelf: onTheShelf }),
 };
 
-const atDesk = Model.make({
+const atDesk: HubShared = hubSharedAs(adminAda, {
 	route: AppRoute.Desk(),
-	commandIds: DomainFoldkit.CommandIds.make({ session: "s", sent: 0 }),
-	isOnline: true,
-	places: {},
-	copies: {},
-	copying: Option.none(),
-	shelf: Option.none(),
-	hasAnswered: false,
-	error: Option.none(),
-	nightstand: Option.none(),
-	room: Option.none(),
 	wanted: Option.some({
 		wants: {
-			"w-0123456789ab": {
+			[PIRANESI]: {
 				title: "piranesi",
 				author: "clarke",
 				at: 0,
@@ -89,7 +98,7 @@ const atDesk = Model.make({
 			},
 		},
 		catalogue: {
-			"w-0123456789ab": {
+			[PIRANESI]: {
 				title: "Piranesi",
 				author: "Susanna Clarke",
 				description: { year: 2020, openLibrary: null, recording: null },
@@ -97,62 +106,96 @@ const atDesk = Model.make({
 		},
 		grabs,
 	}),
-	desk: {
-		title: "",
-		author: "",
-		correcting: Option.none(),
-		problem: Option.none(),
-	},
-	appearance: DEFAULT_APPEARANCE,
-	systemDark: false,
-	toast: Option.none(),
-	confirm: Option.none(),
-	announcement: "",
-	shelfUi: DEFAULT_SHELF_UI,
-	deskUi: DEFAULT_DESK_UI,
 });
 
-const names = (commands: ReadonlyArray<{ readonly name: string }>) =>
-	commands.map((command) => command.name);
+const offline: HubShared = { ...atDesk, isOnline: false };
 
-const toastOf = (model: Model) =>
-	Option.map(model.toast, (toast) => toast.message);
+const succeeded = { commandId: "s:1", reply: undefined, receipt: RECEIPT };
+
+const toast = (message: string) =>
+	HubRequest.RequestedToast({ message, action: Option.none() });
+
+const deskStory = (model: DeskPageModel = INITIAL_DESK_PAGE, hub = atDesk) =>
+	Effect.map(Story.make(DeskPage, {}), (s) =>
+		s.given(model, undefined, [[HubKey, hub]])
+	);
+
+const asking = (action: ConfirmAction): DeskPageModel => ({
+	...INITIAL_DESK_PAGE,
+	confirm: Option.some(action),
+});
+
+const WITHDRAW = ConfirmAction.Withdraw({ work: PIRANESI, title: "Piranesi" });
+
+const ABANDON = ConfirmAction.Abandon({ grab: grabOf(1), title: "Piranesi" });
+
+const RELEASE = ConfirmAction.Release({ grab: grabOf(5), title: "Piranesi" });
 
 describe("the desk's two lists", () => {
-	it("opens on what is wanted, and turns to the grabs", () => {
-		expect(atDesk.deskUi.tab).toBe("wants");
+	it.effect("opens on what is wanted, and turns to the grabs", () =>
+		Effect.gen(function* () {
+			const s = yield* deskStory();
 
-		const { model, commands } = update(
-			atDesk,
-			Message.SelectedDeskTab({ tab: "grabs" })
-		);
+			assert.strictEqual(s.model.deskUi.tab, "wants");
 
-		expect(model.deskUi.tab).toBe("grabs");
-		expect(names(commands ?? [])).toStrictEqual(["FocusOnDesk"]);
-	});
+			s.send(DeskPageMessage.SelectedDeskTab({ tab: "grabs" })).expectNone();
 
-	it("turns back to the wants when a book is asked for, and says so", () => {
-		const onGrabs: Model = {
-			...atDesk,
-			deskUi: { tab: "grabs" },
-			desk: { ...atDesk.desk, title: "The Odyssey", author: "Homer" },
-		};
+			assert.strictEqual(s.model.deskUi.tab, "grabs");
 
-		const { model } = update(onGrabs, Message.SubmittedWant());
+			s.send(DeskPageMessage.ClickedViewGrabs()).expectExact(
+				FocusOnDesk.make({ id: "tab-grabs" })
+			);
 
-		expect(model.deskUi.tab).toBe("wants");
-		expect(toastOf(model)).toStrictEqual(
-			Option.some("Added “The Odyssey” — searching for offers")
-		);
-	});
+			s.resolve(FocusOnDesk, Component.noop);
+		})
+	);
 
-	it("stays on the grabs when the book could not be asked for", () => {
-		const onGrabs: Model = { ...atDesk, deskUi: { tab: "grabs" } };
-		const { model } = update(onGrabs, Message.SubmittedWant());
+	it.effect(
+		"turns back to the wants when a book is asked for, and says so",
+		() =>
+			Effect.gen(function* () {
+				const s = yield* deskStory({
+					...INITIAL_DESK_PAGE,
+					deskUi: { tab: "grabs" },
+					desk: {
+						...INITIAL_DESK_PAGE.desk,
+						title: "The Odyssey",
+						author: "Homer",
+					},
+				});
 
-		expect(model.deskUi.tab).toBe("grabs");
-		expect(toastOf(model)).toStrictEqual(Option.none());
-	});
+				s.send(DeskPageMessage.SubmittedWant())
+					.sent(HubKey, toast("Added “The Odyssey” — searching for offers"))
+					.expectExact(
+						MintWork.make({ title: "The Odyssey", author: "Homer" })
+					);
+
+				assert.strictEqual(s.model.deskUi.tab, "wants");
+
+				s.resolve(
+					MintWork,
+					DeskPageMessage.MintedWork({
+						work: "w-000000000001",
+						title: "The Odyssey",
+						author: "Homer",
+					})
+				).resolve(WantBook, WantBookOutcome.Succeeded(succeeded));
+			})
+	);
+
+	it.effect("stays on the grabs when the book could not be asked for", () =>
+		Effect.gen(function* () {
+			const s = yield* deskStory({
+				...INITIAL_DESK_PAGE,
+				deskUi: { tab: "grabs" },
+			});
+
+			s.send(DeskPageMessage.SubmittedWant()).expectNone();
+
+			assert.strictEqual(s.model.deskUi.tab, "grabs");
+			assert.deepStrictEqual(s.current.sent, []);
+		})
+	);
 });
 
 describe("the grabs on the desk", () => {
@@ -160,20 +203,20 @@ describe("the grabs on the desk", () => {
 		const { active, shelved } = groupsOf(grabs);
 
 		expect(active.map(([grab]) => grab)).toStrictEqual([
-			"w-0123456789ab.5",
-			"w-0123456789ab.4",
-			"w-0123456789ab.3",
-			"w-0123456789ab.2",
-			"w-0123456789ab.1",
+			grabOf(5),
+			grabOf(4),
+			grabOf(3),
+			grabOf(2),
+			grabOf(1),
 		]);
-		expect(shelved.map(([grab]) => grab)).toStrictEqual(["w-0123456789ab.6"]);
+		expect(shelved.map(([grab]) => grab)).toStrictEqual([grabOf(6)]);
 	});
 
 	it("counts the downloads, the stalls and the payloads ready to release", () => {
 		expect(activityOf(grabs)).toBe(
 			"1 downloading · 1 stalled · 1 ready to release"
 		);
-		expect(activityOf({ "w-0123456789ab.4": grabbed({ seeded: 1 }) })).toBe("");
+		expect(activityOf({ [grabOf(4)]: grabbed({ seeded: 1 }) })).toBe("");
 		expect(activityOf({})).toBe("");
 	});
 
@@ -204,175 +247,163 @@ describe("the grabs on the desk", () => {
 });
 
 describe("what the desk asks before it acts", () => {
-	it("asks before withdrawing a want, and withdraws on yes", () => {
-		const asked = update(
-			atDesk,
-			Message.RequestedConfirm({
-				action: ConfirmAction.Withdraw({
-					work: "w-0123456789ab",
-					title: "Piranesi",
-				}),
-			})
-		);
+	it.effect("asks before withdrawing a want, and withdraws on yes", () =>
+		Effect.gen(function* () {
+			const s = yield* deskStory();
 
-		expect(Option.isSome(asked.model.confirm)).toBeTruthy();
-		expect(names(asked.commands ?? [])).toStrictEqual(["OpenConfirmDialog"]);
+			s.send(
+				DeskPageMessage.RequestedConfirm({ action: WITHDRAW })
+			).expectNone();
 
-		const { model, commands } = update(asked.model, Message.ConfirmedAction());
+			assert.deepStrictEqual(s.model.confirm, Option.some(WITHDRAW));
 
-		expect(Option.isNone(model.confirm)).toBeTruthy();
-		expect(names(commands ?? [])).toStrictEqual([
-			"CloseConfirmThenFocus",
-			"WithdrawWant",
-		]);
-		expect(commands?.[0]?.args).toStrictEqual({ selector: "#tab-wants" });
-	});
+			s.send(DeskPageMessage.ConfirmedAction())
+				.expectExact(
+					FocusOnDesk.make({ id: "tab-wants" }),
+					WithdrawWant.make({ target: PIRANESI, input: {} })
+				)
+				.sent(HubKey, toast("Withdrew want"));
 
-	it("sends nothing when the connection dropped while it asked", () => {
-		const asked = update(
-			atDesk,
-			Message.RequestedConfirm({
-				action: ConfirmAction.Withdraw({
-					work: "w-0123456789ab",
-					title: "Piranesi",
-				}),
-			})
-		);
+			assert.isTrue(Option.isNone(s.model.confirm));
 
-		const { model, commands } = update(
-			Model.make({ ...asked.model, isOnline: false }),
-			Message.ConfirmedAction()
-		);
+			s.resolve(FocusOnDesk, Component.noop).resolve(
+				WithdrawWant,
+				WithdrawWantOutcome.Succeeded(succeeded)
+			);
+		})
+	);
 
-		expect(names(commands ?? [])).toStrictEqual(["CloseConfirmThenFocus"]);
-		expect(model.toast).toStrictEqual(Option.none());
-		expect(model.desk.problem).toStrictEqual(
-			Option.some("Can't reach the desk, so nothing was sent.")
-		);
-	});
+	it.effect("sends nothing when the connection dropped while it asked", () =>
+		Effect.gen(function* () {
+			const s = yield* deskStory(asking(WITHDRAW), offline);
 
-	it("grabs, resumes and searches again only while the desk answers", () => {
-		const offline = Model.make({ ...atDesk, isOnline: false });
+			s.send(DeskPageMessage.ConfirmedAction()).expectExact(
+				FocusOnDesk.make({ id: "tab-wants" })
+			);
 
-		const sent = [
-			update(offline, Message.ClickedSearchAgain({ work: "w-0123456789ab" })),
-			update(
-				offline,
-				Message.ClickedGrab({ work: "w-0123456789ab", release: "r-1" })
-			),
-			update(
-				offline,
-				Message.ClickedGrabMove({ grab: "w-0123456789ab.1", move: "resume" })
-			),
-		];
+			assert.deepStrictEqual(s.current.sent, []);
+			assert.deepStrictEqual(
+				s.model.desk.problem,
+				Option.some(OFFLINE_PROBLEM)
+			);
+			assert.strictEqual(
+				OFFLINE_PROBLEM,
+				"Can't reach the desk, so nothing was sent."
+			);
 
-		for (const { model, commands } of sent) {
-			expect(commands ?? []).toStrictEqual([]);
-			expect(model.toast).toStrictEqual(Option.none());
-			expect(model.commandIds).toStrictEqual(offline.commandIds);
-		}
-	});
+			s.resolve(FocusOnDesk, Component.noop);
+		})
+	);
 
-	it("sends nothing when the answer is no", () => {
-		const asked = update(
-			atDesk,
-			Message.RequestedConfirm({
-				action: ConfirmAction.Abandon({
-					grab: "w-0123456789ab.1",
-					title: "Piranesi",
-				}),
-			})
-		);
+	it.effect.each([
+		["searches again", DeskPageMessage.ClickedSearchAgain({ work: PIRANESI })],
+		["grabs", DeskPageMessage.ClickedGrab({ work: PIRANESI, release: "r-1" })],
+		[
+			"resumes",
+			DeskPageMessage.ClickedGrabMove({ grab: grabOf(1), move: "resume" }),
+		],
+	] as const)("%s only while the desk answers", ([, message]) =>
+		Effect.gen(function* () {
+			const s = yield* deskStory(INITIAL_DESK_PAGE, offline);
 
-		const { model, commands } = update(asked.model, Message.CancelledConfirm());
+			s.send(message).expectNone();
 
-		expect(Option.isNone(model.confirm)).toBeTruthy();
-		expect(names(commands ?? [])).toStrictEqual(["CloseConfirmDialog"]);
-	});
+			assert.deepStrictEqual(s.current.sent, []);
+			assert.deepStrictEqual(
+				s.model.desk.problem,
+				Option.some(OFFLINE_PROBLEM)
+			);
+		})
+	);
 
-	it("asks before abandoning a grab and before releasing a payload", () => {
-		const abandon = update(
-			update(
-				atDesk,
-				Message.RequestedConfirm({
-					action: ConfirmAction.Abandon({
-						grab: "w-0123456789ab.1",
-						title: "Piranesi",
-					}),
-				})
-			).model,
-			Message.ConfirmedAction()
-		);
+	it.effect("sends nothing when the answer is no", () =>
+		Effect.gen(function* () {
+			const s = yield* deskStory(asking(ABANDON));
 
-		const release = update(
-			update(
-				atDesk,
-				Message.RequestedConfirm({
-					action: ConfirmAction.Release({
-						grab: "w-0123456789ab.5",
-						title: "Piranesi",
-					}),
-				})
-			).model,
-			Message.ConfirmedAction()
-		);
+			s.send(DeskPageMessage.CancelledConfirm()).expectNone();
 
-		expect(names(abandon.commands ?? [])).toStrictEqual([
-			"CloseConfirmThenFocus",
-			"AbandonGrab",
-		]);
-		expect(names(release.commands ?? [])).toStrictEqual([
-			"CloseConfirmThenFocus",
-			"ReleasePayload",
-		]);
-	});
+			assert.isTrue(Option.isNone(s.model.confirm));
+		})
+	);
+
+	it.effect("asks before abandoning a grab", () =>
+		Effect.gen(function* () {
+			const s = yield* deskStory(asking(ABANDON));
+
+			s.send(DeskPageMessage.ConfirmedAction())
+				.expectExact(
+					FocusOnDesk.make({ id: "tab-wants" }),
+					AbandonGrab.make({ target: grabOf(1), input: {} })
+				)
+				.sent(HubKey, toast("Abandoned grab"))
+				.resolve(FocusOnDesk, Component.noop)
+				.resolve(AbandonGrab, AbandonGrabOutcome.Succeeded(succeeded));
+		})
+	);
+
+	it.effect("asks before releasing a payload, and goes back to the grabs", () =>
+		Effect.gen(function* () {
+			const s = yield* deskStory({
+				...asking(RELEASE),
+				deskUi: { tab: "grabs" },
+			});
+
+			s.send(DeskPageMessage.ConfirmedAction())
+				.expectExact(
+					FocusOnDesk.make({ id: "tab-grabs" }),
+					ReleasePayload.make({ target: grabOf(5), input: {} })
+				)
+				.sent(HubKey, toast("Released payload"))
+				.resolve(FocusOnDesk, Component.noop)
+				.resolve(ReleasePayload, ReleasePayloadOutcome.Succeeded(succeeded));
+		})
+	);
 });
 
 describe("what the desk says it did", () => {
-	it("names the book it searches for again", () => {
-		const { model } = update(
-			atDesk,
-			Message.ClickedSearchAgain({ work: "w-0123456789ab" })
-		);
+	it.effect("names the book it searches for again", () =>
+		Effect.gen(function* () {
+			const s = yield* deskStory();
 
-		expect(toastOf(model)).toStrictEqual(
-			Option.some("Searching again for Piranesi")
-		);
-	});
+			s.send(DeskPageMessage.ClickedSearchAgain({ work: PIRANESI }))
+				.expectExact(SearchAgain)
+				.sent(HubKey, toast("Searching again for Piranesi"))
+				.resolve(SearchAgain, SearchAgainOutcome.Succeeded(succeeded));
+		})
+	);
 
-	it("names the book it grabs and the grab it resumes", () => {
-		const grab = update(
-			atDesk,
-			Message.ClickedGrab({ work: "w-0123456789ab", release: "1_guid" })
-		);
+	it.effect("names the book it grabs and the grab it resumes", () =>
+		Effect.gen(function* () {
+			const s = yield* deskStory();
 
-		const resume = update(
-			atDesk,
-			Message.ClickedGrabMove({ grab: "w-0123456789ab.2", move: "resume" })
-		);
-
-		expect(toastOf(grab.model)).toStrictEqual(Option.some("Grabbed Piranesi"));
-		expect(toastOf(resume.model)).toStrictEqual(
-			Option.some("Resumed Piranesi")
-		);
-	});
+			s.send(DeskPageMessage.ClickedGrab({ work: PIRANESI, release: "1_guid" }))
+				.sent(HubKey, toast("Grabbed Piranesi"))
+				.resolve(GrabRelease, GrabReleaseOutcome.Succeeded(succeeded))
+				.send(
+					DeskPageMessage.ClickedGrabMove({ grab: grabOf(2), move: "resume" })
+				)
+				.sent(HubKey, toast("Resumed Piranesi"))
+				.resolve(ResumeGrab, ResumeGrabOutcome.Succeeded(succeeded));
+		})
+	);
 });
 
 describe("leaving a correction", () => {
-	it("goes to the title when it opens, and back to its button when put by", () => {
-		const opened = update(
-			atDesk,
-			Message.ClickedCorrect({ work: "w-0123456789ab" })
-		);
+	it.effect(
+		"goes to the title when it opens, and back to its button when put by",
+		() =>
+			Effect.gen(function* () {
+				const s = yield* deskStory();
 
-		expect(names(opened.commands ?? [])).toStrictEqual(["FocusOnDesk"]);
+				s.send(DeskPageMessage.ClickedCorrect({ work: PIRANESI }))
+					.expectExact(FocusOnDesk.make({ id: `correct-title-${PIRANESI}` }))
+					.resolve(FocusOnDesk, Component.noop)
+					.send(DeskPageMessage.ClickedCancelCorrection())
+					.expectExact(FocusOnDesk.make({ id: `correct-${PIRANESI}` }));
 
-		const { model, commands } = update(
-			opened.model,
-			Message.ClickedCancelCorrection()
-		);
+				assert.deepStrictEqual(s.model.desk.correcting, Option.none());
 
-		expect(model.desk.correcting).toStrictEqual(Option.none());
-		expect(names(commands ?? [])).toStrictEqual(["FocusOnDesk"]);
-	});
+				s.resolve(FocusOnDesk, Component.noop);
+			})
+	);
 });

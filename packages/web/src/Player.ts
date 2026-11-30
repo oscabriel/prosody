@@ -1,8 +1,9 @@
+import { Command, Component, Mount } from "@effect/ui";
 import { Clock, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
-import { Command, Dom, Mount, Render } from "foldkit";
 
 import { saveRate } from "./Appearance.ts";
-import { Message } from "./Model.ts";
+import { afterPaint } from "./Dom.ts";
+import { RoomMessage } from "./RoomContract.ts";
 
 export const PLAYER = "prosody-player";
 
@@ -56,7 +57,13 @@ export const rewindOf = (
 
 export const isSeekPending = (): boolean => seeking.isPending;
 
+type PlayerResult = RoomMessage | Component.Noop;
+
 const player = (): HTMLAudioElement | undefined => {
+	if (!("document" in globalThis)) {
+		return undefined;
+	}
+
 	const element = document.querySelector(`#${PLAYER}`);
 
 	return element instanceof HTMLAudioElement ? element : undefined;
@@ -254,18 +261,18 @@ export const resumeAudio = (
 		return yield* startPlaying(audio);
 	});
 
-const failedOr = (failure: Option.Option<string>) =>
+const failedOr = (failure: Option.Option<string>): PlayerResult =>
 	Option.match(failure, {
-		onNone: () => Message.CompletedPlayer(),
-		onSome: (reason) => Message.AudioFailed({ reason }),
+		onNone: (): PlayerResult => Component.noop,
+		onSome: (reason): PlayerResult => RoomMessage.AudioFailed({ reason }),
 	});
 
-const sessionIs = (state: MediaSessionPlaybackState) =>
+const sessionIs = (state: MediaSessionPlaybackState): Effect.Effect<void> =>
 	Effect.sync(() => {
 		navigator.mediaSession.playbackState = state;
 	});
 
-const showPosition = (audio: HTMLAudioElement) =>
+const showPosition = (audio: HTMLAudioElement): Effect.Effect<void> =>
 	Effect.try({
 		try: () => {
 			if (Number.isFinite(audio.duration) && audio.duration > 0) {
@@ -289,14 +296,10 @@ const ACTIONS: ReadonlyArray<MediaSessionAction> = [
 	"nexttrack",
 ];
 
-type Controlled =
-	| typeof Message.AudioFailed.Type
-	| typeof Message.PressedMediaChapter.Type;
-
 const takeControls = (
 	audio: HTMLAudioElement,
-	emit: (message: Controlled) => void
-) =>
+	emit: (message: RoomMessage) => void
+): Effect.Effect<void> =>
 	Effect.sync(() => {
 		const session = navigator.mediaSession;
 
@@ -306,7 +309,7 @@ const takeControls = (
 					Effect.tap((failure) =>
 						Effect.sync(() => {
 							if (Option.isSome(failure)) {
-								emit(Message.AudioFailed({ reason: failure.value }));
+								emit(RoomMessage.AudioFailed({ reason: failure.value }));
 							}
 						})
 					)
@@ -335,14 +338,14 @@ const takeControls = (
 			}
 		});
 		session.setActionHandler("previoustrack", () => {
-			emit(Message.PressedMediaChapter({ by: -1 }));
+			emit(RoomMessage.PressedMediaChapter({ by: -1 }));
 		});
 		session.setActionHandler("nexttrack", () => {
-			emit(Message.PressedMediaChapter({ by: 1 }));
+			emit(RoomMessage.PressedMediaChapter({ by: 1 }));
 		});
 	});
 
-const dropControls = Effect.sync(() => {
+const dropControls: Effect.Effect<void> = Effect.sync(() => {
 	const session = navigator.mediaSession;
 
 	for (const action of ACTIONS) {
@@ -356,8 +359,8 @@ const dropControls = Effect.sync(() => {
 	forget();
 });
 
-const controls = (audio: HTMLAudioElement): Stream.Stream<Controlled> =>
-	Stream.callback<Controlled>((queue) =>
+const controls = (audio: HTMLAudioElement): Stream.Stream<RoomMessage> =>
+	Stream.callback<RoomMessage>((queue) =>
 		Effect.acquireRelease(
 			takeControls(audio, (message) => {
 				Queue.offerUnsafe(queue, message);
@@ -372,171 +375,200 @@ const failureIn = (audio: HTMLAudioElement): string => {
 	return message === "" ? NOT_LOADED : message;
 };
 
-type Heard =
-	| Controlled
-	| typeof Message.Played.Type
-	| typeof Message.Paused.Type
-	| typeof Message.Ticked.Type
-	| typeof Message.AudioWaiting.Type
-	| typeof Message.AudioReady.Type
-	| typeof Message.AudioEnded.Type;
+const heard = (audio: HTMLAudioElement): Stream.Stream<RoomMessage> => {
+	const on = (type: keyof HTMLMediaElementEventMap) =>
+		Stream.fromEventListener(audio, type);
 
-export const Listen = Mount.defineStream("Listen", {
-	messages: [
-		Message.Played,
-		Message.Paused,
-		Message.Ticked,
-		Message.AudioWaiting,
-		Message.AudioReady,
-		Message.AudioFailed,
-		Message.AudioEnded,
-		Message.PressedMediaChapter,
-	],
-	execute: ({ element }) => {
-		if (!(element instanceof HTMLAudioElement)) {
+	const played = on("play").pipe(
+		Stream.tap(() =>
+			Effect.sync(() => {
+				lastKnown.pausedAt = 0;
+			})
+		),
+		Stream.tap(() => sessionIs("playing")),
+		Stream.tap(() => showPosition(audio)),
+		Stream.map(() => RoomMessage.Played({ at: Date.now() }))
+	);
+
+	const paused = on("pause").pipe(
+		Stream.tap(() =>
+			Effect.map(Clock.currentTimeMillis, (now) => {
+				learnPosition(audio);
+				lastKnown.pausedAt = audio.ended ? 0 : now;
+			})
+		),
+		Stream.tap(() => sessionIs("paused")),
+		Stream.tap(() => showPosition(audio)),
+		Stream.map(() =>
+			RoomMessage.Paused({ time: audio.currentTime, at: Date.now() })
+		)
+	);
+
+	const ticked = on("timeupdate").pipe(
+		Stream.tap(() => showPosition(audio)),
+		Stream.filter(() => !seeking.isPending),
+		Stream.tap(() =>
+			Effect.sync(() => {
+				learnPosition(audio);
+			})
+		),
+		Stream.map(() =>
+			RoomMessage.Ticked({ time: audio.currentTime, at: Date.now() })
+		)
+	);
+
+	const sought = on("seeked").pipe(
+		Stream.tap(() =>
+			Effect.sync(() => {
+				learnPosition(audio);
+				lastKnown.pausedAt = 0;
+			})
+		)
+	);
+
+	const rated = on("ratechange").pipe(
+		Stream.tap(() =>
+			Effect.sync(() => {
+				learnRate(audio);
+			})
+		)
+	);
+
+	const positioned = Stream.mergeAll([on("loadedmetadata"), sought, rated], {
+		concurrency: "unbounded",
+	}).pipe(
+		Stream.tap(() => showPosition(audio)),
+		Stream.drain
+	);
+
+	const waiting = Stream.merge(
+		on("waiting"),
+		on("stalled").pipe(
+			Stream.filter(() => audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)
+		)
+	).pipe(Stream.map(() => RoomMessage.AudioWaiting()));
+
+	const ready = Stream.merge(on("playing"), on("canplay")).pipe(
+		Stream.map(() => RoomMessage.AudioReady())
+	);
+
+	const failed = on("error").pipe(
+		Stream.map(() => RoomMessage.AudioFailed({ reason: failureIn(audio) }))
+	);
+
+	const ended = on("ended").pipe(
+		Stream.tap(() =>
+			Effect.sync(() => {
+				lastKnown.time = 0;
+				lastKnown.pausedAt = 0;
+			})
+		),
+		Stream.tap(() => sessionIs("none")),
+		Stream.map(() => RoomMessage.AudioEnded())
+	);
+
+	const all: ReadonlyArray<Stream.Stream<RoomMessage>> = [
+		controls(audio),
+		played,
+		paused,
+		ticked,
+		positioned,
+		waiting,
+		ready,
+		failed,
+		ended,
+	];
+
+	return Stream.mergeAll(all, { concurrency: "unbounded" });
+};
+
+export const Listen = Mount.makeStream(
+	"Listen",
+	{},
+	(audio: HTMLAudioElement): Stream.Stream<RoomMessage> =>
+		audio instanceof HTMLAudioElement ? heard(audio) : Stream.empty
+);
+
+const RELEASE = Duration.millis(180);
+
+const timeOn = (range: HTMLInputElement): Option.Option<number> => {
+	const start = Number(range.dataset.start ?? "0");
+	const within = Number(range.value);
+
+	return Number.isFinite(start) && Number.isFinite(within)
+		? Option.some(start + within)
+		: Option.none();
+};
+
+export const Scrub = Mount.makeStream(
+	"Scrub",
+	{},
+	(range: HTMLInputElement): Stream.Stream<RoomMessage> => {
+		if (!(range instanceof HTMLInputElement)) {
 			return Stream.empty;
 		}
 
-		const audio = element;
-
-		const on = (type: keyof HTMLMediaElementEventMap) =>
-			Stream.fromEventListener(audio, type);
-
-		const played = on("play").pipe(
-			Stream.tap(() =>
-				Effect.sync(() => {
-					lastKnown.pausedAt = 0;
-				})
-			),
-			Stream.tap(() => sessionIs("playing")),
-			Stream.tap(() => showPosition(audio)),
-			Stream.map(() => Message.Played({ at: Date.now() }))
-		);
-
-		const paused = on("pause").pipe(
-			Stream.tap(() =>
-				Effect.map(Clock.currentTimeMillis, (now) => {
-					learnPosition(audio);
-					lastKnown.pausedAt = audio.ended ? 0 : now;
-				})
-			),
-			Stream.tap(() => sessionIs("paused")),
-			Stream.tap(() => showPosition(audio)),
-			Stream.map(() =>
-				Message.Paused({ time: audio.currentTime, at: Date.now() })
-			)
-		);
-
-		const ticked = on("timeupdate").pipe(
-			Stream.tap(() => showPosition(audio)),
-			Stream.filter(() => !seeking.isPending),
-			Stream.tap(() =>
-				Effect.sync(() => {
-					learnPosition(audio);
-				})
-			),
-			Stream.map(() =>
-				Message.Ticked({ time: audio.currentTime, at: Date.now() })
-			)
-		);
-
-		const sought = on("seeked").pipe(
-			Stream.tap(() =>
-				Effect.sync(() => {
-					learnPosition(audio);
-					lastKnown.pausedAt = 0;
+		const moved = Stream.fromEventListener(range, "input").pipe(
+			Stream.flatMap(() =>
+				Option.match(timeOn(range), {
+					onNone: () => Stream.empty,
+					onSome: (time) => Stream.succeed(RoomMessage.ScrubbedAudio({ time })),
 				})
 			)
 		);
 
-		const rated = on("ratechange").pipe(
-			Stream.tap(() =>
-				Effect.sync(() => {
-					learnRate(audio);
+		const released = Stream.fromEventListener(range, "change").pipe(
+			Stream.debounce(RELEASE),
+			Stream.flatMap(() =>
+				Option.match(timeOn(range), {
+					onNone: () => Stream.empty,
+					onSome: (time) =>
+						Stream.succeed(
+							RoomMessage.CommittedScrub({ time, at: Date.now() })
+						),
 				})
 			)
 		);
 
-		const positioned = Stream.mergeAll([on("loadedmetadata"), sought, rated], {
-			concurrency: "unbounded",
-		}).pipe(
-			Stream.tap(() => showPosition(audio)),
-			Stream.drain
-		);
+		return Stream.merge(moved, released);
+	}
+);
 
-		const waiting = Stream.merge(
-			on("waiting"),
-			on("stalled").pipe(
-				Stream.filter(
-					() => audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA
-				)
-			)
-		).pipe(Stream.map(() => Message.AudioWaiting()));
+const done: Effect.Effect<PlayerResult> = Effect.succeed(Component.noop);
 
-		const ready = Stream.merge(on("playing"), on("canplay")).pipe(
-			Stream.map(() => Message.AudioReady())
-		);
-
-		const failed = on("error").pipe(
-			Stream.map(() => Message.AudioFailed({ reason: failureIn(audio) }))
-		);
-
-		const ended = on("ended").pipe(
-			Stream.tap(() =>
-				Effect.sync(() => {
-					lastKnown.time = 0;
-					lastKnown.pausedAt = 0;
-				})
-			),
-			Stream.tap(() => sessionIs("none")),
-			Stream.map(() => Message.AudioEnded())
-		);
-
-		const heard: ReadonlyArray<Stream.Stream<Heard>> = [
-			controls(audio),
-			played,
-			paused,
-			ticked,
-			positioned,
-			waiting,
-			ready,
-			failed,
-			ended,
-		];
-
-		return Stream.mergeAll(heard, { concurrency: "unbounded" });
-	},
-});
-
-export const Play = Command.define("Play", {
-	messages: [Message.CompletedPlayer, Message.AudioFailed],
-	execute: Effect.suspend(() => {
+export const Play = Command.make("Play", {}, (): Effect.Effect<PlayerResult> =>
+	Effect.suspend(() => {
 		const audio = player();
 
 		return audio === undefined
-			? Effect.succeed(Message.CompletedPlayer())
+			? done
 			: Effect.map(resumeAudio(audio), failedOr);
-	}),
-});
+	})
+);
 
-export const Pause = Command.define("Pause", {
-	messages: [Message.CompletedPlayer],
-	execute: Effect.sync(() => player()?.pause()).pipe(
-		Effect.as(Message.CompletedPlayer())
-	),
-});
+export const Pause = Command.make(
+	"Pause",
+	{},
+	(): Effect.Effect<PlayerResult> =>
+		Effect.sync(() => {
+			player()?.pause();
+		}).pipe(Effect.andThen(done))
+);
 
-const playerOnPage = Effect.suspend(() => {
-	const audio = player();
+const playerOnPage: Effect.Effect<Option.Option<HTMLAudioElement>> =
+	Effect.suspend(() => {
+		const audio = player();
 
-	return audio === undefined
-		? Render.afterCommit.pipe(
-				Effect.map(() => Option.fromUndefinedOr(player()))
-			)
-		: Effect.succeedSome(audio);
-});
+		return audio === undefined
+			? afterPaint.pipe(Effect.map(() => Option.fromUndefinedOr(player())))
+			: Effect.succeedSome(audio);
+	});
 
-const seekOn = (audio: HTMLAudioElement, time: number, play: boolean) =>
+const seekOn = (
+	audio: HTMLAudioElement,
+	time: number,
+	play: boolean
+): Effect.Effect<PlayerResult> =>
 	Effect.gen(function* () {
 		lastKnown.time = time;
 		lastKnown.pausedAt = 0;
@@ -548,11 +580,11 @@ const seekOn = (audio: HTMLAudioElement, time: number, play: boolean) =>
 		const outcome = yield* seekTo(audio, time, seekToken(audio));
 
 		if (!play || outcome === "superseded") {
-			return Message.CompletedPlayer();
+			return Component.noop;
 		}
 
 		if (outcome === "unready") {
-			return Message.AudioFailed({ reason: NOT_LOADED });
+			return RoomMessage.AudioFailed({ reason: NOT_LOADED });
 		}
 
 		rateOn(audio, knownRate(audio));
@@ -560,41 +592,41 @@ const seekOn = (audio: HTMLAudioElement, time: number, play: boolean) =>
 		return failedOr(yield* startPlaying(audio));
 	});
 
-export const Seek = Command.define("Seek", {
-	args: { time: Schema.Finite, play: Schema.Boolean },
-	messages: [Message.CompletedPlayer, Message.AudioFailed],
-	execute: ({ time, play }) =>
+export const Seek = Command.make(
+	"Seek",
+	{ args: { time: Schema.Finite, play: Schema.Boolean } },
+	({ time, play }): Effect.Effect<PlayerResult> =>
 		Effect.flatMap(playerOnPage, (found) =>
 			Option.match(found, {
-				onNone: () => Effect.succeed(Message.CompletedPlayer()),
+				onNone: () => done,
 				onSome: (audio) => seekOn(audio, time, play),
 			})
-		),
-});
+		)
+);
 
-export const Reseek = Command.define("Reseek", {
-	args: { time: Schema.Finite },
-	messages: [Message.CompletedPlayer, Message.AudioFailed],
-	execute: ({ time }) =>
-		Render.afterCommit.pipe(
+export const Reseek = Command.make(
+	"Reseek",
+	{ args: { time: Schema.Finite } },
+	({ time }): Effect.Effect<PlayerResult> =>
+		afterPaint.pipe(
 			Effect.flatMap(() =>
 				Option.match(Option.fromUndefinedOr(player()), {
-					onNone: () => Effect.succeed(Message.CompletedPlayer()),
+					onNone: () => done,
 					onSome: (audio) => seekOn(audio, time, false),
 				})
 			)
-		),
-});
+		)
+);
 
-export const SyncPlayer = Command.define("SyncPlayer", {
-	args: { isPlaying: Schema.Boolean, time: Schema.Finite },
-	messages: [Message.Played, Message.Paused, Message.CompletedPlayer],
-	execute: ({ isPlaying, time }) =>
+export const SyncPlayer = Command.make(
+	"SyncPlayer",
+	{ args: { isPlaying: Schema.Boolean, time: Schema.Finite } },
+	({ isPlaying, time }): Effect.Effect<PlayerResult> =>
 		Effect.gen(function* () {
 			const audio = player();
 
 			if (audio === undefined) {
-				return Message.CompletedPlayer();
+				return Component.noop;
 			}
 
 			if (!seeking.isPending && audio.currentTime < 1 && time > 2) {
@@ -607,19 +639,19 @@ export const SyncPlayer = Command.define("SyncPlayer", {
 			const at = yield* Clock.currentTimeMillis;
 
 			if (isPlaying && audio.paused) {
-				return Message.Paused({ time: audio.currentTime, at });
+				return RoomMessage.Paused({ time: audio.currentTime, at });
 			}
 
 			return !isPlaying && !audio.paused
-				? Message.Played({ at })
-				: Message.CompletedPlayer();
-		}),
-});
+				? RoomMessage.Played({ at })
+				: Component.noop;
+		})
+);
 
-export const SetRate = Command.define("SetRate", {
-	args: { rate: Schema.Finite },
-	messages: [Message.CompletedPlayer],
-	execute: ({ rate }) =>
+export const SetRate = Command.make(
+	"SetRate",
+	{ args: { rate: Schema.Finite } },
+	({ rate }): Effect.Effect<PlayerResult> =>
 		Effect.sync(() => {
 			const audio = player();
 
@@ -628,54 +660,12 @@ export const SetRate = Command.define("SetRate", {
 			} else {
 				rateOn(audio, rate);
 			}
-		}).pipe(Effect.as(Message.CompletedPlayer())),
-});
+		}).pipe(Effect.andThen(done))
+);
 
-export const SaveRate = Command.define("SaveRate", {
-	args: { rate: Schema.Finite },
-	messages: [Message.CompletedPlayer],
-	execute: ({ rate }) =>
-		saveRate(rate).pipe(Effect.as(Message.CompletedPlayer())),
-});
-
-const RELEASE = Duration.millis(180);
-
-const timeOn = (range: Element): number | undefined => {
-	if (!(range instanceof HTMLInputElement)) {
-		return undefined;
-	}
-
-	const start = Number(range.dataset.start ?? "0");
-	const within = Number(range.value);
-
-	return Number.isFinite(start) && Number.isFinite(within)
-		? start + within
-		: undefined;
-};
-
-export const Scrub = Mount.defineStream("Scrub", {
-	messages: [Message.ScrubbedAudio, Message.CommittedScrub],
-	execute: ({ element }) => {
-		const moved = Dom.streamFromEventFilterMap({
-			target: element,
-			type: "input",
-			filterMapEvent: () =>
-				Option.map(Option.fromUndefinedOr(timeOn(element)), (time) =>
-					Message.ScrubbedAudio({ time })
-				),
-		});
-
-		const released = Stream.fromEventListener(element, "change").pipe(
-			Stream.debounce(RELEASE),
-			Stream.flatMap(() =>
-				Option.match(Option.fromUndefinedOr(timeOn(element)), {
-					onNone: () => Stream.empty,
-					onSome: (time) =>
-						Stream.succeed(Message.CommittedScrub({ time, at: Date.now() })),
-				})
-			)
-		);
-
-		return Stream.merge(moved, released);
-	},
-});
+export const SaveRate = Command.make(
+	"SaveRate",
+	{ args: { rate: Schema.Finite } },
+	({ rate }): Effect.Effect<PlayerResult> =>
+		saveRate(rate).pipe(Effect.andThen(done))
+);

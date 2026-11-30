@@ -9,13 +9,15 @@
 	},
 	"dependencies": {
 		"@alchemy.run/domain": "catalog:",
+		"@effect/ui": "catalog:",
+		"@effect/ui-kit": "catalog:",
 		"@prosody/domain": "workspace:*",
-		"effect": "catalog:",
-		"foldkit": "catalog:"
+		"effect": "catalog:"
 	},
 	"devDependencies": {
+		"@effect/platform-node": "catalog:",
+		"@effect/ui-devtools": "catalog:",
 		"@effect/vitest": "catalog:",
-		"@foldkit/vite-plugin": "catalog:",
 		"vite": "catalog:"
 	}
 }

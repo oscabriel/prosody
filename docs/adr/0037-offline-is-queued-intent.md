@@ -2,10 +2,10 @@
 
 ## Decision
 
-Offline reading state is queued intent in `localStorage` (`packages/web/src/Places.ts`, `packages/web/src/Connection.ts`, `packages/web/src/Main.ts`):
+Offline reading state is queued intent in `localStorage` (`packages/web/src/Places.ts`, `packages/web/src/Connection.ts`, `packages/web/src/Hub.ts`, `packages/web/src/Room.ts`):
 
-- **Local-first saves**: `keep` persists the place with a stable `commandId` under `"prosody:places"` and sends `KeepPlace` if online. `commandId` stays set until `SucceededKeepPlace` (or a domain rejection) clears it; on network failure, `sendWaiting` resends under the same `commandId` on boot and on reconnect.
-- **Opening a room**: Online opens start `WaitForPlace` (`PLACE_WAIT = 3s`). If the model answers first, the newer of the device's place and the model's wins; if 3 seconds pass (or the watch fails), the room opens at the device's stored place.
+- **Local-first saves**: `keep` persists the place with a stable `commandId` under `prosody:places:<reader>` and sends `KeepPlace` if online. `commandId` stays set until `ReceivedKeepPlace` brings a `Succeeded` outcome (or a domain rejection) and clears it; on network failure, `sendWaiting` resends under the same `commandId` on boot and on reconnect.
+- **Opening a room**: Online opens start the `placeWait` subscription (`PLACE_WAIT = 3s`), which sends `WaitedForPlace`. If the model answers first, the newer of the device's place and the model's wins; if 3 seconds pass (or the watch fails), the room opens at the device's stored place.
 - **Reconnection**: After a network failure, `TryAgain` polls `HEAD /` every 5 seconds (`TRY_AGAIN_AFTER`) until a 2xx answer fires `WentOnline`.
 
 ## Why
@@ -16,6 +16,6 @@ Offline reading state is queued intent in `localStorage` (`packages/web/src/Plac
 
 ## What breaks if you change this
 
-- Minting a new `commandId` on retry instead of persisting it in `prosody:places` breaks command deduplication after dropped responses.
-- Removing `WaitForPlace` leaves a room stuck without settling its place when `navigator.onLine` is true but the tailnet or server is unreachable.
+- Minting a new `commandId` on retry instead of persisting it in `prosody:places:<reader>` breaks command deduplication after dropped responses.
+- Removing `placeWait` leaves a room stuck without settling its place when `navigator.onLine` is true but the tailnet or server is unreachable.
 - Removing `TryAgain` leaves the app stuck offline after a transient server restart because `window`'s `"online"` event only fires on OS interface changes.

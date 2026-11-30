@@ -1,77 +1,43 @@
+import { Route, Router } from "@effect/ui";
 import { WorkId } from "@prosody/domain/Library/Work.id";
-import { Effect, Option, Schema, pipe } from "effect";
-import { Route } from "foldkit";
-import {
-	defineRouteUnion,
-	literal,
-	param,
-	ParseError,
-	slash,
-	string,
-} from "foldkit/route";
-import type { Url } from "foldkit/url";
+import { Schema } from "effect";
 
-export const AppRoute = defineRouteUnion({
-	Shelf: {},
-	Room: { work: Schema.String },
-	Desk: {},
-	Login: {},
-	Setup: {},
-	Invite: { token: Schema.String },
-	Account: {},
-	NotFound: { path: Schema.String },
+import type { LoginQuery } from "./Model.ts";
+
+export const AppRoute = Route.union({
+	Room: Route.make("/read/:work", { params: { work: WorkId } }),
+	Desk: Route.make("/desk"),
+	Login: Route.make("/login", {
+		search: {
+			redirect: Schema.optional(Schema.String),
+			error: Schema.optional(Schema.String),
+		},
+	}),
+	Setup: Route.make("/setup"),
+	Invite: Route.make("/invite/:token", { params: { token: Schema.String } }),
+	Account: Route.make("/account"),
+	Shelf: Route.make("/"),
+	NotFound: Route.make("/*"),
 });
 
 export type AppRoute = typeof AppRoute.Type;
 
-export const shelfRouter = pipe(Route.root, Route.mapTo(AppRoute.Shelf));
+export type LoginRoute = typeof AppRoute.cases.Login.Type;
 
-const workId = param<{ readonly work: string }>(
-	"work id",
-	(segment) =>
-		Schema.is(WorkId)(segment)
-			? Effect.succeed({ work: segment })
-			: Effect.fail(
-					new ParseError({ message: "Expected a work id", actual: segment })
-				),
-	({ work }) => work
-);
+export const Nav = Router.navigable(AppRoute);
 
-export const roomRouter = pipe(
-	literal("read"),
-	slash(workId),
-	Route.mapTo(AppRoute.Room)
-);
+export const pathOf = (route: AppRoute): string => AppRoute.printPath(route);
 
-export const deskRouter = pipe(literal("desk"), Route.mapTo(AppRoute.Desk));
+export const shelfPath: string = AppRoute.Shelf.href();
 
-export const loginRouter = pipe(literal("login"), Route.mapTo(AppRoute.Login));
+export const deskPath: string = AppRoute.Desk.href();
 
-export const setupRouter = pipe(literal("setup"), Route.mapTo(AppRoute.Setup));
+export const accountPath: string = AppRoute.Account.href();
 
-export const inviteRouter = pipe(
-	literal("invite"),
-	slash(string("token")),
-	Route.mapTo(AppRoute.Invite)
-);
+export const loginPath: string = AppRoute.printPath(AppRoute.Login());
 
-export const accountRouter = pipe(
-	literal("account"),
-	Route.mapTo(AppRoute.Account)
-);
-
-export const urlToAppRoute = Route.parseUrlWithFallback(
-	Route.oneOf(
-		roomRouter,
-		deskRouter,
-		loginRouter,
-		setupRouter,
-		inviteRouter,
-		accountRouter,
-		shelfRouter
-	),
-	AppRoute.NotFound
-);
+export const roomHref = (work: WorkId): string =>
+	AppRoute.Room.href({ params: { work } });
 
 export const isSafePath = (path: string): boolean =>
 	path.startsWith("/") &&
@@ -79,29 +45,18 @@ export const isSafePath = (path: string): boolean =>
 	!path.includes("\\") &&
 	/^[ -~]*$/u.test(path);
 
-export const loginQueryOf = (url: Url) => {
-	const params = new URLSearchParams(Option.getOrElse(url.search, () => ""));
-	const redirect = params.get("redirect") ?? "/";
+export const loginPathFor = (redirect: string): string =>
+	redirect === "/"
+		? loginPath
+		: `${loginPath}?${new URLSearchParams({ redirect }).toString()}`;
+
+export const loginQueryOf = (route: LoginRoute): LoginQuery => {
+	const redirect = route.search.redirect ?? "/";
 
 	return {
 		redirect: isSafePath(redirect) ? redirect : "/",
-		ssoFailed: params.get("error") === "sso",
+		ssoFailed: route.search.error === "sso",
 	};
 };
 
-export const pathOf = (route: AppRoute): string =>
-	AppRoute.match(route, {
-		Shelf: () => shelfRouter(),
-		Room: ({ work }) => roomRouter({ work }),
-		Desk: () => deskRouter(),
-		Login: () => loginRouter(),
-		Setup: () => setupRouter(),
-		Invite: ({ token }) => inviteRouter({ token }),
-		Account: () => accountRouter(),
-		NotFound: ({ path }) => path,
-	});
-
-export const loginPathFor = (redirect: string): string =>
-	redirect === "/"
-		? loginRouter()
-		: `${loginRouter()}?${new URLSearchParams({ redirect }).toString()}`;
+export const isAuthPath = (href: string): boolean => href.startsWith("/auth/");

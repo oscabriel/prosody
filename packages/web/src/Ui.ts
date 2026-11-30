@@ -1,35 +1,34 @@
+import { Mount } from "@effect/ui";
+import type { Component, View } from "@effect/ui";
+import type { Html } from "@effect/ui/html";
 import { OBLIGATION } from "@prosody/domain/Acquisition/ReleasePayload.command";
 import { COVER } from "@prosody/domain/Reading/Copy";
-import { Effect, Match, Option, Schema } from "effect";
-import { Command, Dom, Mount, Render } from "foldkit";
-import type { Document, Html, HtmlBuilder } from "foldkit/html";
-import { modifyFields } from "foldkit/struct";
+import { Effect, Match, Option, Queue, Stream } from "effect";
 
-import {
-	Appearance,
-	applyAppearance,
-	effectiveTheme,
-	nextToggleTheme,
-	saveAppearance,
-} from "./Appearance.ts";
-import { copyUrl } from "./Copy.ts";
+import { effectiveTheme, nextToggleTheme } from "./Appearance.ts";
+import type { Appearance } from "./Appearance.ts";
+import { copyUrl, kindOf } from "./Copy.ts";
+import type { Kind } from "./Copy.ts";
+import type {
+	HubModel,
+	HubShared,
+	PanelBeside,
+	ToastOver,
+} from "./HubContract.ts";
 import { deskIcon, moonIcon, shelfIcon, sunIcon, userIcon } from "./Icons.ts";
-import { ConfirmAction, Message } from "./Model.ts";
-import type { Copying, Model, Room, ToastAction } from "./Model.ts";
+import { AuthState, Book, ConfirmAction } from "./Model.ts";
+import type { AuthUser, Copying, Toast, ToastAction } from "./Model.ts";
 import { percentOf, sizeIn } from "./OnDevice.ts";
-import { isAdmin, userOf } from "./Readers.ts";
-import {
-	accountRouter,
-	AppRoute,
-	deskRouter,
-	roomRouter,
-	shelfRouter,
-} from "./Route.ts";
-import { kindIn } from "./Steps.ts";
+import type { Room } from "./RoomContract.ts";
+import { accountPath, deskPath, roomHref, shelfPath } from "./Route.ts";
+
+export { PAGE_SELECTOR } from "./Dom.ts";
 
 export const CONFIRM_DIALOG_ID = "confirm-dialog";
 
 export const CONFIRM_CANCEL_ID = "confirm-cancel";
+
+export const KEEP_BUTTON = "keep-button";
 
 export type NavDestination = "shelf" | "desk" | "account" | "none";
 
@@ -53,528 +52,155 @@ export const firstLetterOf = (title: string): string => {
 	return first.done === true ? "·" : first.value.segment;
 };
 
-export const OpenConfirmDialog = Command.define("OpenConfirmDialog", {
-	messages: [Message.CompletedDialog],
-	execute: Dom.showDialog(`#${CONFIRM_DIALOG_ID}`, {
-		focusSelector: `#${CONFIRM_CANCEL_ID}`,
-		isModal: true,
-	}).pipe(Effect.ignore, Effect.as(Message.CompletedDialog())),
-});
+export const userIn = (hub: HubShared): Option.Option<AuthUser> =>
+	AuthState.guards.SignedIn(hub.auth)
+		? Option.some(hub.auth.user)
+		: Option.none();
 
-export const CloseConfirmDialog = Command.define("CloseConfirmDialog", {
-	messages: [Message.CompletedDialog],
-	execute: Dom.closeDialog(`#${CONFIRM_DIALOG_ID}`).pipe(
-		Effect.ignore,
-		Effect.as(Message.CompletedDialog())
-	),
-});
-
-const PAGE = ".app-main, #room-main";
-
-export const KEEP_BUTTON = "keep-button";
-
-export const FocusPage = Command.define("FocusPage", {
-	messages: [Message.CompletedDialog],
-	execute: Dom.focus(PAGE, { preventScroll: true, makeFocusable: true }).pipe(
-		Effect.ignore,
-		Effect.as(Message.CompletedDialog())
-	),
-});
-
-const hasLostFocus = (): boolean =>
-	document.activeElement === null || document.activeElement === document.body;
-
-const focusIfLost = (selector: string) =>
-	Render.afterCommit.pipe(
-		Effect.andThen(
-			Effect.suspend(() =>
-				hasLostFocus()
-					? Dom.focus(selector, { preventScroll: true, makeFocusable: true })
-					: Effect.void
-			)
-		),
-		Effect.ignore,
-		Effect.as(Message.CompletedDialog())
-	);
-
-export const FocusPageIfLost = Command.define("FocusPageIfLost", {
-	messages: [Message.CompletedDialog],
-	execute: focusIfLost(PAGE),
-});
-
-export const FocusIfLost = Command.define("FocusIfLost", {
-	args: { selector: Schema.String },
-	messages: [Message.CompletedDialog],
-	execute: ({ selector }) => focusIfLost(selector),
-});
-
-export const CloseConfirmThenFocus = Command.define("CloseConfirmThenFocus", {
-	args: { selector: Schema.String },
-	messages: [Message.CompletedDialog],
-	execute: ({ selector }) =>
-		Dom.closeDialog(`#${CONFIRM_DIALOG_ID}`).pipe(
-			Effect.ignore,
-			Effect.andThen(
-				Dom.focus(selector, { preventScroll: true, makeFocusable: true })
-			),
-			Effect.ignore,
-			Effect.as(Message.CompletedDialog())
-		),
-});
-
-export const PAGE_SELECTOR = PAGE;
-
-export const ReleaseConfirmDialog = Command.define("ReleaseConfirmDialog", {
-	messages: [Message.CompletedDialog],
-	execute: Dom.releaseDialogResources(CONFIRM_DIALOG_ID).pipe(
-		Effect.as(Message.CompletedDialog())
-	),
-});
-
-export const ApplyAppearance = Command.define("ApplyAppearance", {
-	args: { appearance: Appearance },
-	messages: [Message.SavedAppearance],
-	execute: ({ appearance }) =>
-		Effect.sync(() => {
-			applyAppearance(appearance);
-		}).pipe(
-			Effect.andThen(saveAppearance(appearance)),
-			Effect.as(Message.SavedAppearance())
-		),
-});
+export const isAdminIn = (hub: HubShared): boolean =>
+	Option.exists(userIn(hub), (user) => user.role === "admin");
 
 export const showToast = (
-	model: Model,
+	model: HubModel,
 	message: string,
 	action?: ToastAction
-): Model => {
+): HubModel => {
 	const nextId = Option.match(model.toast, {
 		onNone: () => 1,
 		onSome: (current) => current.id + 1,
 	});
 
-	return modifyFields(model, {
-		toast: () =>
-			Option.some({
-				id: nextId,
-				message,
-				action: Option.fromUndefinedOr(action),
-				paused: false,
-			}),
-		announcement: () => message,
-	});
+	return {
+		...model,
+		toast: Option.some({
+			id: nextId,
+			message,
+			action: Option.fromUndefinedOr(action),
+			paused: false,
+		}),
+		announcement: message,
+	};
 };
 
-const HideBrokenCover = Mount.define("HideBrokenCover", {
-	messages: [Message.CompletedCover],
-	execute: ({ element }) =>
-		Effect.gen(function* () {
-			if (element instanceof HTMLImageElement) {
+const kindIn = (room: Room): Option.Option<Kind> =>
+	Book.match(room.book, {
+		Open: ({ contents }) => Option.some(kindOf(contents)),
+		Opening: () => Option.none(),
+		Unmade: () => Option.none(),
+		Failed: () => Option.none(),
+	});
+
+const beneathKind = (room: Room, kind: Kind): ToastOver => {
+	if (kind === "audio") {
+		return "stage";
+	}
+
+	if (kind === "pages") {
+		return room.chromeHidden ? "nothing" : "pages";
+	}
+
+	const hasPill = !room.isPlaying && Option.isSome(room.returnChapter);
+
+	if (kind === "synced") {
+		if (!room.isPlaying && room.chromeHidden) {
+			return "nothing";
+		}
+
+		return hasPill ? "dock-pill" : "dock";
+	}
+
+	return hasPill ? "footer-pill" : "footer";
+};
+
+export const beneathToast = (room: Room): ToastOver =>
+	Option.match(kindIn(room), {
+		onNone: () => "nothing",
+		onSome: (kind) => beneathKind(room, kind),
+	});
+
+export const panelBesideToast = (room: Room): PanelBeside =>
+	Option.match(room.openPanel, {
+		onNone: () => "nothing",
+		onSome: (panel) => (panel === "player" ? "sheet" : "panel"),
+	});
+
+export const HideBrokenCover = Mount.makeStream(
+	"HideBrokenCover",
+	{},
+	(node: HTMLElement) =>
+		Stream.callback<Component.Noop>(() =>
+			Effect.gen(function* () {
 				const hide = () => {
-					element.hidden = true;
+					node.hidden = true;
 				};
 
-				if (element.complete && element.naturalWidth === 0) {
+				if (
+					node instanceof HTMLImageElement &&
+					node.complete &&
+					node.naturalWidth === 0
+				) {
 					hide();
 				}
 
 				yield* Effect.acquireRelease(
 					Effect.sync(() => {
-						element.addEventListener("error", hide, { once: true });
-
-						return hide;
+						node.addEventListener("error", hide, { once: true });
 					}),
-					(listener) =>
+					() =>
 						Effect.sync(() => {
-							element.removeEventListener("error", listener);
+							node.removeEventListener("error", hide);
 						})
 				);
-			}
+			})
+		)
+);
 
-			return Message.CompletedCover();
-		}),
-});
+const pressesOn = (node: HTMLElement) =>
+	Stream.callback<MouseEvent>((queue) => {
+		const emit = (event: MouseEvent) => {
+			Queue.offerUnsafe(queue, event);
+		};
 
-const shortTitleOf = (title: string): string =>
-	title.length > 18 ? `${title.slice(0, 17).trimEnd()}…` : title;
-
-const copyingPillView = (
-	copying: Copying,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
-	if (copying.problem !== null) {
-		return [];
-	}
-
-	const hasTotal = copying.of > 0;
-	const pct = percentOf(copying.done, copying.of);
-
-	const title = hasTotal
-		? `Keeping ${copying.title} on this device (${pct}%)`
-		: `Keeping ${copying.title} on this device`;
-
-	const wideLabel = hasTotal
-		? `Keeping ${shortTitleOf(copying.title)} ${pct}%`
-		: `Keeping ${shortTitleOf(copying.title)}…`;
-
-	const narrowLabel = hasTotal ? `${pct}%` : "Keeping…";
-
-	return [
-		h.a(
-			[
-				h.Class("topbar-pill"),
-				h.Href(roomRouter({ work: copying.work })),
-				h.Title(title),
-			],
-			[
-				h.span([h.Class("dot"), h.AriaHidden(true)], []),
-				h.span([h.Class("hide-narrow tabular")], [wideLabel]),
-				h.span([h.Class("hide-wide tabular")], [narrowLabel]),
-			]
-		),
-	];
-};
-
-export const themeButtonView = (
-	model: Model,
-	h: HtmlBuilder<Message>
-): Html => {
-	const { theme } = model.appearance;
-	const effective = effectiveTheme(theme, model.systemDark);
-	const next = nextToggleTheme(theme, model.systemDark);
-
-	const label = Match.value(theme).pipe(
-		Match.when(
-			"auto",
-			() => `Theme: Auto (${effective === "dark" ? "Ink" : "Paper"})`
-		),
-		Match.when("dark", () => "Theme: Ink"),
-		Match.when("light", () => "Theme: Paper"),
-		Match.when("sepia", () => "Theme: Sepia"),
-		Match.exhaustive
-	);
-
-	return h.button(
-		[
-			h.Type("button"),
-			h.Class("icon-btn"),
-			h.AriaLabel(`${label}. Activate to switch.`),
-			h.Title(label),
-			h.OnClick(
-				Message.ChangedAppearance({
-					appearance: { ...model.appearance, theme: next },
+		return Effect.acquireRelease(
+			Effect.sync(() => {
+				node.addEventListener("pointerdown", emit);
+				node.addEventListener("click", emit);
+			}),
+			() =>
+				Effect.sync(() => {
+					node.removeEventListener("pointerdown", emit);
+					node.removeEventListener("click", emit);
 				})
-			),
-		],
-		[effective === "dark" ? sunIcon(h) : moonIcon(h)]
-	);
-};
-
-const navAttrs = (
-	className: string,
-	href: string,
-	isActive: boolean,
-	h: HtmlBuilder<Message>
-) =>
-	isActive
-		? [h.Class(className), h.Href(href), h.AriaCurrent("page")]
-		: [h.Class(className), h.Href(href)];
-
-export const accountLinkView = (
-	model: Model,
-	active: NavDestination,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	Option.match(userOf(model), {
-		onNone: () => [],
-		onSome: (user) => [
-			h.a(
-				[
-					...navAttrs("account-link", accountRouter(), active === "account", h),
-					h.AriaLabel(`Account: ${user.displayName}`),
-					h.Title(`Signed in as ${user.displayName}`),
-				],
-				[
-					userIcon(h, 18),
-					h.span(
-						[h.Class("account-link-name hide-narrow")],
-						[user.displayName]
-					),
-				]
-			),
-		],
+		);
 	});
 
-export const shellView = (
-	model: Model,
-	active: NavDestination,
-	narrow: boolean,
-	children: ReadonlyArray<Html>,
-	h: HtmlBuilder<Message>
-): Html => {
-	const copying = Option.match(model.copying, {
-		onNone: () => [],
-		onSome: (activeCopy) => copyingPillView(activeCopy, h),
-	});
+export const ConfirmBackdrop = Mount.makeStream(
+	"ConfirmBackdrop",
+	{},
+	(node: HTMLElement) =>
+		pressesOn(node).pipe(
+			Stream.mapAccum(
+				() => false,
+				(startedOnBackdrop, event) =>
+					event.type === "pointerdown"
+						? ([event.target === node, []] as const)
+						: ([
+								false,
+								startedOnBackdrop && event.target === node
+									? (["backdrop"] as const)
+									: [],
+							] as const)
+			)
+		)
+);
 
-	const hasDesk = isAdmin(model);
-	const hasAccount = Option.isSome(userOf(model));
-
-	const shelfLink = h.a(
-		navAttrs("topnav-link", shelfRouter(), active === "shelf", h),
-		["The shelf"]
-	);
-
-	const deskLinks = hasDesk
-		? [
-				h.a(navAttrs("topnav-link", deskRouter(), active === "desk", h), [
-					"The desk",
-				]),
-			]
-		: [];
-
-	const shelfTab = h.a(
-		navAttrs("tabbar-link", shelfRouter(), active === "shelf", h),
-		[shelfIcon(h), h.span([], ["Shelf"])]
-	);
-
-	const deskTabs = hasDesk
-		? [
-				h.a(navAttrs("tabbar-link", deskRouter(), active === "desk", h), [
-					deskIcon(h),
-					h.span([], ["Desk"]),
-				]),
-			]
-		: [];
-
-	const accountTabs = hasAccount
-		? [
-				h.a(navAttrs("tabbar-link", accountRouter(), active === "account", h), [
-					userIcon(h),
-					h.span([], ["Account"]),
-				]),
-			]
-		: [];
-
-	const topLinks = [shelfLink, ...deskLinks];
-	const tabs = [shelfTab, ...deskTabs, ...accountTabs];
-
-	return h.div(
-		[],
-		[
-			h.header(
-				[h.Class("topbar")],
-				[
-					h.div(
-						[h.Class(narrow ? "topbar-inner narrow" : "topbar-inner")],
-						[
-							h.div(
-								[h.Class("topbar-left")],
-								[
-									h.a(
-										[h.Class("wordmark"), h.Href(shelfRouter())],
-										["Prosody"]
-									),
-									h.nav([h.Class("topnav"), h.AriaLabel("Primary")], topLinks),
-								]
-							),
-							h.div(
-								[h.Class("topbar-right")],
-								[
-									...copying,
-									themeButtonView(model, h),
-									...accountLinkView(model, active, h),
-								]
-							),
-						]
-					),
-				]
-			),
-			h.main(
-				[h.Class(narrow ? "app-main narrow" : "app-main"), h.Id("main")],
-				children
-			),
-			h.nav([h.Class("tabbar"), h.AriaLabel("Primary")], tabs),
-		]
-	);
-};
-
-export const offlineBannerView = (
-	message: string,
-	action: ReadonlyArray<Html>,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.div(
-		[h.Class("banner banner-warn"), h.Role("status")],
-		[
-			h.div(
-				[h.Class("banner-lead")],
-				[
-					h.span([h.Class("dot"), h.AriaHidden(true)], []),
-					h.span([], [message]),
-				]
-			),
-			...action,
-		]
-	);
-
-const BADGE_CLASS: Readonly<Record<BadgeTone, string>> = {
-	neutral: "badge",
-	ink: "badge badge-ink",
-	ok: "badge badge-ok",
-	warn: "badge badge-warn",
-	danger: "badge badge-danger",
-};
-
-export const badgeView = (
-	label: string,
-	tone: BadgeTone,
-	dot: boolean,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.span(
-		[h.Class(BADGE_CLASS[tone])],
-		dot ? [h.span([h.Class("dot"), h.AriaHidden(true)], []), label] : [label]
-	);
-
-export const coverView = (
-	work: string,
-	title: string,
-	hasCopy: boolean,
-	badges: ReadonlyArray<Html>,
-	h: HtmlBuilder<Message>,
-	extraClass?: string
-): Html => {
-	const frameClass =
-		extraClass === undefined || extraClass === ""
-			? "cover-frame"
-			: `cover-frame ${extraClass}`;
-
-	const image = hasCopy
-		? [
-				h.keyed("img")(
-					work,
-					[
-						h.Class("cover-img"),
-						h.Src(copyUrl(work, COVER)),
-						h.Alt(""),
-						h.Loading("lazy"),
-						h.OnMount(HideBrokenCover()),
-					],
-					[]
-				),
-			]
-		: [];
-
-	const badgeStrip =
-		badges.length > 0 ? [h.div([h.Class("cover-badges")], badges)] : [];
-
-	return h.div(
-		[h.Class(frameClass)],
-		[
-			h.span(
-				[h.Class("cover-initial"), h.AriaHidden(true)],
-				[firstLetterOf(title)]
-			),
-			...image,
-			...badgeStrip,
-		]
-	);
-};
-
-type Beneath =
-	| "nothing"
-	| "tabbar"
-	| "stage"
-	| "dock"
-	| "dock-pill"
-	| "footer"
-	| "footer-pill"
-	| "pages";
-
-const beneathIn = (room: Room): Beneath =>
-	Option.match(kindIn(room), {
-		onNone: () => "nothing",
-		onSome: (kind) => {
-			if (kind === "audio") {
-				return "stage";
-			}
-
-			if (kind === "pages") {
-				return room.chromeHidden ? "nothing" : "pages";
-			}
-
-			const hasPill = !room.isPlaying && Option.isSome(room.returnChapter);
-
-			if (kind === "synced") {
-				if (!room.isPlaying && room.chromeHidden) {
-					return "nothing";
-				}
-
-				return hasPill ? "dock-pill" : "dock";
-			}
-
-			return hasPill ? "footer-pill" : "footer";
-		},
-	});
-
-type Beside = "nothing" | "sheet" | "panel";
-
-export const panelBesideToast = (model: Model): Beside =>
-	Option.match(
-		Option.flatMap(model.room, (room) => room.openPanel),
-		{
-			onNone: () => "nothing",
-			onSome: (panel) => (panel === "player" ? "sheet" : "panel"),
-		}
-	);
-
-export const beneathToast = (model: Model): Beneath =>
-	Option.match(
-		Option.filter(model.room, () => AppRoute.guards.Room(model.route)),
-		{ onNone: () => "tabbar", onSome: beneathIn }
-	);
-
-export const toastView = (model: Model, h: HtmlBuilder<Message>): Html =>
-	h.div(
-		[
-			h.Class("toast"),
-			h.DataAttribute("over", beneathToast(model)),
-			h.DataAttribute("panel", panelBesideToast(model)),
-			h.Hidden(Option.isNone(model.toast)),
-			h.OnMouseEnter(Message.PausedToast()),
-			h.OnMouseLeave(Message.ResumedToast()),
-			h.OnFocusEnter(Message.PausedToast()),
-			h.OnFocusLeave(Message.ResumedToast()),
-		],
-		Option.match(model.toast, {
-			onNone: () => [],
-			onSome: (toast) => [
-				h.span([], [toast.message]),
-				...Option.match(toast.action, {
-					onNone: () => [],
-					onSome: (action) => [
-						h.a(
-							[
-								h.Class("toast-action"),
-								h.Href(action.href),
-								h.OnClick(Message.DismissedToast()),
-							],
-							[action.label]
-						),
-					],
-				}),
-			],
-		})
-	);
-
-interface ConfirmCopy {
+export interface ConfirmCopy {
 	readonly title: string;
 	readonly body: string;
 	readonly confirmLabel: string;
 }
 
-const confirmCopyOf = (action: ConfirmAction): ConfirmCopy =>
+export const confirmCopyOf = (action: ConfirmAction): ConfirmCopy =>
 	ConfirmAction.match(action, {
 		Realign: ({ title }) => ({
 			title: `Align ${title} again?`,
@@ -623,115 +249,404 @@ const confirmCopyOf = (action: ConfirmAction): ConfirmCopy =>
 		}),
 	});
 
-export const confirmDialogView = (
-	model: Model,
-	h: HtmlBuilder<Message>
-): Html => {
-	const copy = Option.match(model.confirm, {
-		onNone: (): ConfirmCopy => ({
-			title: "",
-			body: "",
-			confirmLabel: "Confirm",
-		}),
+const NO_COPY: ConfirmCopy = { title: "", body: "", confirmLabel: "Confirm" };
+
+export interface ConfirmDialogOptions<M> {
+	readonly action: Option.Option<ConfirmAction>;
+	readonly onConfirm: M;
+	readonly onCancel: M;
+}
+
+export const confirmDialogView = <M>(
+	h: Html.H<M>,
+	options: ConfirmDialogOptions<M>
+) => {
+	const copy = Option.match(options.action, {
+		onNone: () => NO_COPY,
 		onSome: confirmCopyOf,
 	});
 
-	return h.dialog(
-		[
-			h.Id(CONFIRM_DIALOG_ID),
-			h.Class("confirm-dialog"),
-			h.AriaLabelledBy("confirm-title"),
-			h.AriaDescribedBy("confirm-body"),
-			h.OnCancel(Message.CancelledConfirm()),
-			h.OnClick(Message.CancelledConfirm()),
-		],
-		[
-			h.div(
-				[
-					h.Class("confirm-dialog-panel"),
-					h.OnClick(Message.CompletedDialog(), { propagation: "Stop" }),
-				],
-				[
-					h.h2([h.Class("dialog-title"), h.Id("confirm-title")], [copy.title]),
-					h.p([h.Class("dialog-body"), h.Id("confirm-body")], [copy.body]),
-					h.div(
-						[h.Class("dialog-actions")],
-						[
-							h.button(
-								[
-									h.Type("button"),
-									h.Class("btn btn-secondary"),
-									h.Id(CONFIRM_CANCEL_ID),
-									h.OnClick(Message.CancelledConfirm()),
-								],
-								["Cancel"]
-							),
-							h.button(
-								[
-									h.Type("button"),
-									h.Class("btn btn-danger"),
-									h.Id("confirm-ok"),
-									h.OnClick(Message.ConfirmedAction()),
-								],
-								[copy.confirmLabel]
-							),
-						]
-					),
-				]
-			),
-		]
-	);
+	return h.dialog
+		.id(CONFIRM_DIALOG_ID)
+		.class("confirm-dialog")
+		.attrs({
+			"aria-labelledby": "confirm-title",
+			"aria-describedby": "confirm-body",
+		})
+		.modal(Option.isSome(options.action))
+		.on("cancel", () => options.onCancel)
+		.onMount(ConfirmBackdrop().pipe(Mount.map(() => options.onCancel)))
+		.children(
+			h.div.class("confirm-dialog-panel").children(
+				h.h2.class("dialog-title").id("confirm-title").children(copy.title),
+				h.p.class("dialog-body").id("confirm-body").children(copy.body),
+				h.div.class("dialog-actions").children(
+					h.button
+						.attr("type", "button")
+						.class("btn btn-secondary")
+						.id(CONFIRM_CANCEL_ID)
+						.on("click", () => options.onCancel)
+						.children("Cancel"),
+					h.button
+						.attr("type", "button")
+						.class("btn btn-danger")
+						.id("confirm-ok")
+						.on("click", () => options.onConfirm)
+						.children(copy.confirmLabel)
+				)
+			)
+		);
 };
 
-const headingView = (
-	level: HeadingLevel,
-	title: string,
-	h: HtmlBuilder<Message>
-): Html =>
+export interface CoverOptions<C> {
+	readonly work: string;
+	readonly title: string;
+	readonly hasCopy: boolean;
+	readonly badges: C;
+	readonly extraClass?: string | undefined;
+}
+
+export const coverView = <M, C extends View.Children<M>>(
+	h: Html.H<M>,
+	options: CoverOptions<C>
+) =>
+	h.div
+		.class(
+			"cover-frame",
+			options.extraClass !== undefined && options.extraClass !== ""
+				? options.extraClass
+				: undefined
+		)
+		.children(
+			h.span
+				.class("cover-initial")
+				.attr("aria-hidden", "true")
+				.children(firstLetterOf(options.title)),
+			options.hasCopy &&
+				h.img
+					.key(options.work)
+					.class("cover-img")
+					.attrs({
+						src: copyUrl(options.work, COVER),
+						alt: "",
+						loading: "lazy",
+					})
+					.onMount(HideBrokenCover()),
+			options.badges.length > 0 &&
+				h.div.class("cover-badges").children(options.badges)
+		);
+
+const BADGE_CLASS: Readonly<Record<BadgeTone, string>> = {
+	neutral: "badge",
+	ink: "badge badge-ink",
+	ok: "badge badge-ok",
+	warn: "badge badge-warn",
+	danger: "badge badge-danger",
+};
+
+export const badgeView = <M>(
+	h: Html.H<M>,
+	label: string,
+	tone: BadgeTone,
+	dot: boolean
+) =>
+	h.span
+		.class(BADGE_CLASS[tone])
+		.children(dot && h.span.class("dot").attr("aria-hidden", "true"), label);
+
+const headingView = <M>(h: Html.H<M>, level: HeadingLevel, title: string) =>
 	Match.value(level).pipe(
-		Match.when(1, () => h.h1([h.Class("empty-title")], [title])),
-		Match.when(2, () => h.h2([h.Class("empty-title")], [title])),
-		Match.when(3, () => h.h3([h.Class("empty-title")], [title])),
+		Match.when(1, () => h.h1.class("empty-title").children(title)),
+		Match.when(2, () => h.h2.class("empty-title").children(title)),
+		Match.when(3, () => h.h3.class("empty-title").children(title)),
 		Match.exhaustive
 	);
 
-export const emptyStateView = (
-	level: HeadingLevel,
-	title: string,
-	body: string,
-	action: ReadonlyArray<Html>,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.div(
-		[h.Class("empty-state")],
-		[
-			headingView(level, title, h),
-			h.p([h.Class("empty-body")], [body]),
-			...action,
-		]
+export interface EmptyStateOptions<C> {
+	readonly level: HeadingLevel;
+	readonly title: string;
+	readonly body: string;
+	readonly action: C;
+}
+
+export const emptyStateView = <M, C extends View.Children<M>>(
+	h: Html.H<M>,
+	options: EmptyStateOptions<C>
+) =>
+	h.div
+		.class("empty-state")
+		.children(
+			headingView(h, options.level, options.title),
+			h.p.class("empty-body").children(options.body),
+			options.action
+		);
+
+export const notFoundView = <M>(h: Html.H<M>, path: string) =>
+	h.div
+		.class("empty-state")
+		.children(
+			h.h1.class("empty-title").children("Page not found"),
+			h.span.class("mono-path").children(path),
+			h.p
+				.class("empty-body")
+				.children("That address does not match a book or screen in Prosody."),
+			h.a
+				.class("btn btn-primary")
+				.attr("href", shelfPath)
+				.children("Go to the shelf")
+		);
+
+export const NOT_FOUND_TITLE = "Page not found · Prosody";
+
+export const offlineBannerView = <M, C extends View.Children<M>>(
+	h: Html.H<M>,
+	message: string,
+	action: C
+) =>
+	h.div
+		.class("banner banner-warn")
+		.attr("role", "status")
+		.children(
+			h.div
+				.class("banner-lead")
+				.children(
+					h.span.class("dot").attr("aria-hidden", "true"),
+					h.span.children(message)
+				),
+			action
+		);
+
+export const liveRegionView = <M>(h: Html.H<M>, announcement: string) =>
+	h.div.class("sr-only").attr("aria-live", "polite").children(announcement);
+
+export interface ToastOptions<R> {
+	readonly toast: Option.Option<Toast>;
+	readonly over: ToastOver;
+	readonly panel: PanelBeside;
+	readonly action: View.Part<"a", [], R>;
+}
+
+export const toastView = <M, R>(h: Html.H<M>, options: ToastOptions<R>) =>
+	h.div
+		.class("toast")
+		.attrs({
+			"data-over": options.over,
+			"data-panel": options.panel,
+			hidden: Option.isNone(options.toast) ? "" : undefined,
+		})
+		.children(
+			Option.match(options.toast, {
+				onNone: () => false,
+				onSome: (toast) => [
+					h.span.children(toast.message),
+					Option.getOrUndefined(
+						Option.map(toast.action, (action) =>
+							options.action(
+								h.a
+									.class("toast-action")
+									.attr("href", action.href)
+									.children(action.label)
+							)
+						)
+					),
+				],
+			})
+		);
+
+const shortTitleOf = (title: string): string =>
+	title.length > 18 ? `${title.slice(0, 17).trimEnd()}…` : title;
+
+const copyingPillView = <M>(h: Html.H<M>, copying: Copying) => {
+	const hasTotal = copying.of > 0;
+	const pct = percentOf(copying.done, copying.of);
+
+	const title = hasTotal
+		? `Keeping ${copying.title} on this device (${pct}%)`
+		: `Keeping ${copying.title} on this device`;
+
+	const wideLabel = hasTotal
+		? `Keeping ${shortTitleOf(copying.title)} ${pct}%`
+		: `Keeping ${shortTitleOf(copying.title)}…`;
+
+	const narrowLabel = hasTotal ? `${pct}%` : "Keeping…";
+
+	return h.a
+		.class("topbar-pill")
+		.attrs({ href: roomHref(copying.work), title })
+		.children(
+			h.span.class("dot").attr("aria-hidden", "true"),
+			h.span.class("hide-narrow tabular").children(wideLabel),
+			h.span.class("hide-wide tabular").children(narrowLabel)
+		);
+};
+
+const themeLabelOf = (appearance: Appearance, systemDark: boolean): string =>
+	Match.value(appearance.theme).pipe(
+		Match.when(
+			"auto",
+			() =>
+				`Theme: Auto (${effectiveTheme(appearance.theme, systemDark) === "dark" ? "Ink" : "Paper"})`
+		),
+		Match.when("dark", () => "Theme: Ink"),
+		Match.when("light", () => "Theme: Paper"),
+		Match.when("sepia", () => "Theme: Sepia"),
+		Match.exhaustive
 	);
 
-export const notFoundView = (
-	path: string,
-	h: HtmlBuilder<Message>
-): Document => ({
-	title: "Page not found · Prosody",
-	body: h.div(
-		[h.Class("empty-state")],
-		[
-			h.h1([h.Class("empty-title")], ["Page not found"]),
-			h.span([h.Class("mono-path")], [path]),
-			h.p(
-				[h.Class("empty-body")],
-				["That address does not match a book or screen in Prosody."]
-			),
-			h.a(
-				[h.Class("btn btn-primary"), h.Href(shelfRouter())],
-				["Go to the shelf"]
-			),
-		]
-	),
+export const toggledAppearance = (hub: HubShared): Appearance => ({
+	...hub.appearance,
+	theme: nextToggleTheme(hub.appearance.theme, hub.systemDark),
 });
 
-export const liveRegionView = (model: Model, h: HtmlBuilder<Message>): Html =>
-	h.div([h.Class("sr-only"), h.AriaLive("polite")], [model.announcement]);
+export const themeButtonView = <M>(h: Html.H<M>, hub: HubShared) => {
+	const { appearance, systemDark } = hub;
+	const label = themeLabelOf(appearance, systemDark);
+
+	return h.button
+		.attrs({
+			type: "button",
+			"aria-label": `${label}. Activate to switch.`,
+			title: label,
+		})
+		.class("icon-btn")
+		.children(
+			effectiveTheme(appearance.theme, systemDark) === "dark"
+				? sunIcon(h)
+				: moonIcon(h)
+		);
+};
+
+const navLink = <M>(
+	h: Html.H<M>,
+	className: string,
+	href: string,
+	isActive: boolean
+) =>
+	h.a
+		.class(className)
+		.attrs({ href, "aria-current": isActive ? "page" : undefined });
+
+export const accountLinkView = <M>(
+	h: Html.H<M>,
+	hub: HubShared,
+	active: NavDestination
+) =>
+	Option.getOrUndefined(
+		Option.map(userIn(hub), (user) =>
+			navLink(h, "account-link", accountPath, active === "account")
+				.attrs({
+					"aria-label": `Account: ${user.displayName}`,
+					title: `Signed in as ${user.displayName}`,
+				})
+				.children(
+					userIcon(h, 18),
+					h.span
+						.class("account-link-name hide-narrow")
+						.children(user.displayName)
+				)
+		)
+	);
+
+export interface ShellOptions<C, R> {
+	readonly hub: HubShared;
+	readonly active: NavDestination;
+	readonly narrow: boolean;
+	readonly themeButton: View.Part<"button", [], R>;
+	readonly content: C;
+}
+
+export const shellView = <M, C extends View.Children<M>, R>(
+	h: Html.H<M>,
+	options: ShellOptions<C, R>
+) => {
+	const { hub, active, narrow } = options;
+	const hasDesk = isAdminIn(hub);
+	const hasAccount = Option.isSome(userIn(hub));
+
+	return h.div.children(
+		h.header.class("topbar").children(
+			h.div.class(narrow ? "topbar-inner narrow" : "topbar-inner").children(
+				h.div.class("topbar-left").children(
+					h.a.class("wordmark").attr("href", shelfPath).children("Prosody"),
+					h.nav
+						.class("topnav")
+						.attr("aria-label", "Primary")
+						.children(
+							navLink(h, "topnav-link", shelfPath, active === "shelf").children(
+								"The shelf"
+							),
+							hasDesk &&
+								navLink(h, "topnav-link", deskPath, active === "desk").children(
+									"The desk"
+								)
+						)
+				),
+				h.div.class("topbar-right").children(
+					Option.getOrUndefined(
+						Option.map(
+							Option.filter(hub.copying, (copying) => copying.problem === null),
+							(copying) => copyingPillView(h, copying)
+						)
+					),
+					options.themeButton(themeButtonView(h, hub)),
+					accountLinkView(h, hub, active)
+				)
+			)
+		),
+		h.main
+			.class(narrow ? "app-main narrow" : "app-main")
+			.id("main")
+			.children(options.content),
+		h.nav
+			.class("tabbar")
+			.attr("aria-label", "Primary")
+			.children(
+				navLink(h, "tabbar-link", shelfPath, active === "shelf").children(
+					shelfIcon(h),
+					h.span.children("Shelf")
+				),
+				hasDesk &&
+					navLink(h, "tabbar-link", deskPath, active === "desk").children(
+						deskIcon(h),
+						h.span.children("Desk")
+					),
+				hasAccount &&
+					navLink(h, "tabbar-link", accountPath, active === "account").children(
+						userIcon(h),
+						h.span.children("Account")
+					)
+			)
+	);
+};
+
+export const authShellView = <
+	M,
+	B extends View.Children<M>,
+	C extends View.Children<M>,
+>(
+	h: Html.H<M>,
+	themeButton: B,
+	content: C
+) =>
+	h.div
+		.class("auth-page")
+		.children(
+			h.header
+				.class("auth-header")
+				.children(
+					h.a.class("wordmark").attr("href", shelfPath).children("Prosody"),
+					themeButton
+				),
+			h.main.class("auth-main").id("main").children(content)
+		);
+
+export const checkingView = <M, B extends View.Children<M>>(
+	h: Html.H<M>,
+	themeButton: B
+) =>
+	authShellView(h, themeButton, [
+		h.div
+			.class("auth-checking")
+			.attrs({ role: "status", "aria-busy": "true" })
+			.children(h.span.class("sr-only").children("Opening Prosody")),
+	]);

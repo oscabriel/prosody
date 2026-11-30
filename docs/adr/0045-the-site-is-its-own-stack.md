@@ -2,9 +2,9 @@
 
 ## Decision
 
-The landing page, documentation and blog live in `packages/site`: a Foldkit app (`@foldkit/vite-plugin` + `@foldkit/markdown`) pre-rendered to static pages (`packages/site/vite.config.ts`) from Markdown files under `packages/site/content/` and hydrated in the browser.
+The landing page, documentation and blog live in `packages/site`: an Effect UI app (`HtmlServerVite` and Effect UI's Markdown pipeline, [ADR 0055](0055-the-interface-runs-on-effect-ui.md)) prerendered to static pages (`packages/site/vite.config.ts`) from Markdown files under `packages/site/content/` and hydrated in the browser.
 
-It has its own Alchemy stack in `packages/site/alchemy.run.ts` (`ProsodySite`, using `@alchemy.run/cloudflare` and `Cloudflare.state()`), deployed via `pnpm --filter @prosody/site run deploy` rather than the root `pnpm run deploy`. Its custom domain is read from `PROSODY_SITE_DOMAIN` (falling back to `null` for deploy and `prosody.example.com` for prerender origin when unset). Its copy speaks only of books a reader owns and points to `docs/acquiring/` rather than naming fetching tools.
+It has its own Alchemy stack in `packages/site/alchemy.run.ts` (`ProsodySite`, using `@alchemy.run/cloudflare`'s `Cloudflare.Website.StaticSite` and `Cloudflare.state()`), deployed via `pnpm --filter @prosody/site run deploy` rather than the root `pnpm run deploy`. Its custom domain is read from `PROSODY_SITE_DOMAIN` (falling back to `null` for deploy and `prosody.example.com` for prerender origin when unset). Its copy speaks only of books a reader owns and points to `docs/acquiring/` rather than naming fetching tools.
 
 ## Why
 

@@ -1,26 +1,26 @@
-import * as DomainFoldkit from "@alchemy.run/domain/Foldkit";
 import { describe, expect, it } from "@effect/vitest";
+import { WorkId } from "@prosody/domain/Library/Work.id";
+import type { Contents } from "@prosody/domain/Reading/Copy";
 import { Option } from "effect";
 
-import { DEFAULT_APPEARANCE } from "../src/Appearance.ts";
-import { update } from "../src/Main.ts";
-import {
-	Book,
-	DEFAULT_DESK_UI,
-	DEFAULT_SHELF_UI,
-	Message,
-	Model,
-} from "../src/Model.ts";
-import type { Room } from "../src/Model.ts";
+import { hubShared } from "../src/Hub.ts";
+import { HubRequest } from "../src/HubContract.ts";
+import type { HubShared } from "../src/HubContract.ts";
+import { announced, nowPlaying } from "../src/LockScreen.ts";
+import { Book } from "../src/Model.ts";
 import { turnOf } from "../src/Pages.ts";
-import { AppRoute } from "../src/Route.ts";
-import { roomOf } from "../src/Steps.ts";
-import { adminAda, signedInAs } from "./Readers.ts";
+import { RoomMessage } from "../src/RoomContract.ts";
+import type { Room } from "../src/RoomContract.ts";
+import { updateRoom } from "../src/RoomUpdate.ts";
+import { isCommand, requestsIn, roomOf } from "../src/Steps.ts";
+import type { Commands, Step } from "../src/Steps.ts";
+import { audioContents, hubModelAs, routeAt } from "./Fixtures.ts";
+import { adminAda } from "./Readers.ts";
 
-const contents = {
+const EVANS = WorkId.make("w-evans");
+
+const contents: Contents = audioContents({
 	audio: null,
-	sections: [],
-	chapters: [],
 	cover: "cover.jpg",
 	pictures: Array.from(
 		{ length: 324 },
@@ -31,46 +31,28 @@ const contents = {
 		{ title: "Communication and the Use of Language", page: 12 },
 		{ title: "Binding Model and Implementation", page: 25 },
 	],
-};
+});
 
-const inEvans = (room: Partial<Room> = {}) =>
-	Model.make({
-		route: AppRoute.Room({ work: "w-evans" }),
-		commandIds: DomainFoldkit.CommandIds.make({ session: "s", sent: 0 }),
-		isOnline: true,
-		places: {},
-		copies: {},
-		copying: Option.none(),
-		shelf: Option.none(),
-		hasAnswered: false,
-		error: Option.none(),
-		nightstand: Option.none(),
-		room: Option.some({
-			...roomOf("w-evans", false, 1),
-			book: Book.Open({ contents, timeline: [] }),
-			...room,
-		}),
-		wanted: Option.none(),
-		desk: {
-			title: "",
-			author: "",
-			correcting: Option.none(),
-			problem: Option.none(),
-		},
-		appearance: DEFAULT_APPEARANCE,
-		systemDark: false,
-		toast: Option.none(),
-		confirm: Option.none(),
-		announcement: "",
-		shelfUi: DEFAULT_SHELF_UI,
-		deskUi: DEFAULT_DESK_UI,
-		...signedInAs(adminAda),
-	});
+const hub: HubShared = hubShared(
+	hubModelAs(adminAda, { route: routeAt("/read/w-evans") })
+);
 
-const names = (commands: ReadonlyArray<{ readonly name: string }>) =>
-	commands.map((command) => command.name);
+const inEvans = (room: Partial<Room> = {}): Room => ({
+	...roomOf(EVANS, false, 1),
+	book: Book.Open({ contents, timeline: [] }),
+	...room,
+});
 
-const shownIn = (model: Model) => Option.map(model.room, (room) => room.shown);
+const stepIn = (room: Room, message: RoomMessage): Step =>
+	announced(nowPlaying(hub, room), hub, updateRoom(hub, room, message));
+
+const namesOf = (orders: Commands): ReadonlyArray<string> =>
+	orders.map((order) => (isCommand(order) ? order.name : order._tag));
+
+const keptIn = (orders: Commands) =>
+	requestsIn(orders)
+		.filter(HubRequest.guards.KeptPlace)
+		.map(({ place }) => place);
 
 const atPage = (page: number, at: number) => ({
 	sentence: null,
@@ -81,91 +63,84 @@ const atPage = (page: number, at: number) => ({
 	device: "iphone",
 });
 
+const press = (
+	room: Room,
+	key: "ArrowRight" | "ArrowLeft" | "PageUp" | "PageDown" | "G" | "BracketRight"
+) => stepIn(room, RoomMessage.PressedRoomKey({ key }));
+
 describe("a book of pages", () => {
 	it("opens at the page you were at", () => {
-		const { model } = update(
+		const [room] = stepIn(
 			inEvans(),
-			Message.ReceivedPlace({
-				work: "w-evans",
+			RoomMessage.ReceivedPlace({
+				work: EVANS,
 				state: Option.some({ place: atPage(40, 1000) }),
 				cursor: 1,
 			})
 		);
 
-		expect(shownIn(model)).toStrictEqual(Option.some(39));
+		expect(room.shown).toBe(39);
 	});
 
 	it("keeps nothing for the page it opens at", () => {
-		const opened = inEvans({
-			shown: 39,
-			kept: Option.some(atPage(40, 1000)),
-		});
+		const opened = inEvans({ shown: 39, kept: Option.some(atPage(40, 1000)) });
 
-		const { commands } = update(
+		const [, orders] = stepIn(
 			opened,
-			Message.ShowedPage({ index: 39, at: 2000 })
+			RoomMessage.ShowedPage({ index: 39, at: 2000 })
 		);
 
-		expect(commands ?? []).toStrictEqual([]);
+		expect(orders).toStrictEqual([]);
 	});
 
 	it("keeps the page you turn to once it is on show", () => {
-		const turned = update(
+		const [turned, turning] = stepIn(
 			inEvans({ knowsPlace: true }),
-			Message.TurnedPage({ index: 1 })
+			RoomMessage.TurnedPage({ index: 1 })
 		);
 
-		expect(shownIn(turned.model)).toStrictEqual(Option.some(1));
-		expect(turned.commands ?? []).toStrictEqual([]);
-
-		const { model, commands } = update(
-			turned.model,
-			Message.ShowedPage({ index: 1, at: 2000 })
+		const [, orders] = stepIn(
+			turned,
+			RoomMessage.ShowedPage({ index: 1, at: 2000 })
 		);
 
-		expect(model.places["w-evans"]).toStrictEqual({
-			sentence: null,
-			time: null,
-			page: 2,
-			progress: 0.0062,
-			at: 2000,
-			commandId: "s:0",
-		});
-		expect(names(commands ?? [])).toStrictEqual(["SavePlaces", "KeepPlace"]);
+		expect(turned.shown).toBe(1);
+		expect(turning).toStrictEqual([]);
+		expect(keptIn(orders)).toStrictEqual([
+			{ sentence: null, time: null, page: 2, progress: 0.0062, at: 2000 },
+		]);
+		expect(namesOf(orders)).toStrictEqual(["KeptPlace"]);
 	});
 
 	it("keeps nothing before your place is known", () => {
-		const turned = update(inEvans(), Message.TurnedPage({ index: 1 }));
+		const [turned] = stepIn(inEvans(), RoomMessage.TurnedPage({ index: 1 }));
 
-		const { model, commands } = update(
-			turned.model,
-			Message.ShowedPage({ index: 1, at: 2000 })
+		const [, orders] = stepIn(
+			turned,
+			RoomMessage.ShowedPage({ index: 1, at: 2000 })
 		);
 
-		expect(model.places).toStrictEqual({});
-		expect(commands ?? []).toStrictEqual([]);
+		expect(orders).toStrictEqual([]);
 	});
 
 	it("turns to no page before the first or after the last", () => {
 		expect(
-			shownIn(update(inEvans(), Message.TurnedPage({ index: -1 })).model)
-		).toStrictEqual(Option.some(0));
+			stepIn(inEvans(), RoomMessage.TurnedPage({ index: -1 }))[0].shown
+		).toBe(0);
 		expect(
-			shownIn(
-				update(inEvans({ shown: 323 }), Message.TurnedPage({ index: 324 }))
-					.model
-			)
-		).toStrictEqual(Option.some(323));
+			stepIn(inEvans({ shown: 323 }), RoomMessage.TurnedPage({ index: 324 }))[0]
+				.shown
+		).toBe(323);
 	});
 
 	it("turns to the page a chapter begins on, and brings it into view", () => {
-		const { model, commands } = update(
+		const [room, orders] = stepIn(
 			inEvans(),
-			Message.ClickedChapter({ index: 1 })
+			RoomMessage.ClickedChapter({ index: 1 })
 		);
 
-		expect(shownIn(model)).toStrictEqual(Option.some(11));
-		expect(names(commands ?? [])).toStrictEqual(["Show"]);
+		expect(room.shown).toBe(11);
+		expect(namesOf(orders)).toStrictEqual(["Show", "RequestedAnnouncement"]);
 	});
 });
 
@@ -194,104 +169,66 @@ describe("a touch on a page", () => {
 	});
 });
 
+const openJump = RoomMessage.OpenedPanel({
+	panel: "jump",
+	fromPlayerSheet: false,
+});
+
 describe("the page bar", () => {
 	it("shows the page the scrubber is held at, and turns to it when let go", () => {
-		const held = update(inEvans(), Message.ScrubbedAudio({ time: 120 }));
+		const [held] = stepIn(inEvans(), RoomMessage.ScrubbedAudio({ time: 120 }));
+		const [letGo] = stepIn(held, RoomMessage.TurnedPage({ index: 119 }));
 
-		expect(
-			Option.flatMap(held.model.room, (room) => room.scrubbingTime)
-		).toStrictEqual(Option.some(120));
-		expect(shownIn(held.model)).toStrictEqual(Option.some(0));
-
-		const let_go = update(held.model, Message.TurnedPage({ index: 119 }));
-
-		expect(shownIn(let_go.model)).toStrictEqual(Option.some(119));
-		expect(
-			Option.flatMap(let_go.model.room, (room) => room.scrubbingTime)
-		).toStrictEqual(Option.none());
+		expect(held.scrubbingTime).toStrictEqual(Option.some(120));
+		expect(held.shown).toBe(0);
+		expect(letGo.shown).toBe(119);
+		expect(letGo.scrubbingTime).toStrictEqual(Option.none());
 	});
 
 	it("goes to the page asked for, and closes the question", () => {
-		const asked = update(
-			inEvans(),
-			Message.OpenedPanel({ panel: "jump", fromPlayerSheet: false })
+		const [asked] = stepIn(inEvans(), openJump);
+
+		const [room, orders] = stepIn(
+			asked,
+			RoomMessage.JumpedToPage({ page: 200 })
 		);
 
-		const { model, commands } = update(
-			asked.model,
-			Message.JumpedToPage({ page: 200 })
-		);
-
-		expect(shownIn(model)).toStrictEqual(Option.some(199));
-		expect(Option.flatMap(model.room, (room) => room.openPanel)).toStrictEqual(
-			Option.none()
-		);
-		expect(names(commands ?? [])).toStrictEqual(["FocusOn"]);
+		expect(room.shown).toBe(199);
+		expect(room.openPanel).toStrictEqual(Option.none());
+		expect(namesOf(orders)).toStrictEqual(["FocusOn"]);
 	});
 
-	it("goes to no page the book does not have", () => {
-		const asked = update(
-			inEvans({ shown: 10 }),
-			Message.OpenedPanel({ panel: "jump", fromPlayerSheet: false })
-		);
+	it.for([0, 325, -3])("goes to no page the book does not have: %s", (page) => {
+		const [asked] = stepIn(inEvans({ shown: 10 }), openJump);
+		const [room] = stepIn(asked, RoomMessage.JumpedToPage({ page }));
 
-		for (const page of [0, 325, -3]) {
-			const { model } = update(asked.model, Message.JumpedToPage({ page }));
-
-			expect(shownIn(model)).toStrictEqual(Option.some(10));
-			expect(
-				Option.flatMap(model.room, (room) => room.openPanel)
-			).toStrictEqual(Option.some("jump"));
-		}
+		expect(room.shown).toBe(10);
+		expect(room.openPanel).toStrictEqual(Option.some("jump"));
 	});
 });
 
 describe("the keys of a book of pages", () => {
 	it("turn the page on the arrows and the page keys", () => {
-		const on = update(inEvans(), Message.PressedRoomKey({ key: "ArrowRight" }));
+		const [on] = press(inEvans(), "ArrowRight");
+		const [further] = press(on, "PageDown");
+		const [back] = press(further, "PageUp");
 
-		expect(shownIn(on.model)).toStrictEqual(Option.some(1));
-
-		const further = update(
-			on.model,
-			Message.PressedRoomKey({ key: "PageDown" })
-		);
-
-		expect(shownIn(further.model)).toStrictEqual(Option.some(2));
-
-		const back = update(
-			further.model,
-			Message.PressedRoomKey({ key: "PageUp" })
-		);
-
-		expect(shownIn(back.model)).toStrictEqual(Option.some(1));
-		expect(
-			shownIn(
-				update(inEvans(), Message.PressedRoomKey({ key: "ArrowLeft" })).model
-			)
-		).toStrictEqual(Option.some(0));
+		expect(on.shown).toBe(1);
+		expect(further.shown).toBe(2);
+		expect(back.shown).toBe(1);
+		expect(press(inEvans(), "ArrowLeft")[0].shown).toBe(0);
 	});
 
 	it("ask for a page on G, and move by heading on the brackets", () => {
-		const asked = update(inEvans(), Message.PressedRoomKey({ key: "G" }));
-
-		expect(
-			Option.flatMap(asked.model.room, (room) => room.openPanel)
-		).toStrictEqual(Option.some("jump"));
-
-		const next = update(
-			inEvans({ shown: 1 }),
-			Message.PressedRoomKey({ key: "BracketRight" })
+		expect(press(inEvans(), "G")[0].openPanel).toStrictEqual(
+			Option.some("jump")
 		);
-
-		expect(shownIn(next.model)).toStrictEqual(Option.some(11));
+		expect(press(inEvans({ shown: 1 }), "BracketRight")[0].shown).toBe(11);
 	});
 
 	it("show and hide the controls from a tap on the page", () => {
-		const hidden = update(inEvans(), Message.ToggledChrome());
-
 		expect(
-			Option.map(hidden.model.room, (room) => room.chromeHidden)
-		).toStrictEqual(Option.some(true));
+			stepIn(inEvans(), RoomMessage.ToggledChrome())[0].chromeHidden
+		).toBeTruthy();
 	});
 });

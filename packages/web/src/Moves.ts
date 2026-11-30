@@ -1,16 +1,20 @@
+import type { Html } from "@effect/ui/html";
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
 
+import type { HubShared } from "./HubContract.ts";
 import { keptIcon } from "./Icons.ts";
-import { Book, ConfirmAction, Message } from "./Model.ts";
-import type { Copying, DeviceCopy, Model, Room } from "./Model.ts";
-import { standingOf, dayOf } from "./Nightstand.ts";
+import { Book, ConfirmAction } from "./Model.ts";
+import type { Copying, DeviceCopy } from "./Model.ts";
+import { dayOf, standingOf } from "./Nightstand.ts";
 import { sizeIn } from "./OnDevice.ts";
-import { isAdmin } from "./Readers.ts";
+import { RoomMessage } from "./RoomContract.ts";
+import type { Room } from "./RoomContract.ts";
 import { panelId } from "./RoomPanels.ts";
 import { isAlone } from "./Rooms.ts";
 import { entryOf } from "./Steps.ts";
-import { badgeView, coverView, KEEP_BUTTON } from "./Ui.ts";
+import { badgeView, coverView, isAdminIn, KEEP_BUTTON } from "./Ui.ts";
+
+type H = Html.H<RoomMessage>;
 
 export interface Keeping {
 	readonly kept: DeviceCopy | undefined;
@@ -20,415 +24,287 @@ export interface Keeping {
 	readonly canKeep: boolean;
 }
 
-export const keepingOf = (model: Model, room: Room): Keeping => {
+export const keepingOf = (hub: HubShared, room: Room): Keeping => {
 	const here = Option.filter(
-		model.copying,
+		hub.copying,
 		(copying) => copying.work === room.work
 	);
 
 	const isBusy = Option.exists(
-		model.copying,
+		hub.copying,
 		(copying) => copying.work !== room.work && copying.problem === null
 	);
 
 	return {
-		kept: model.copies[room.work],
+		kept: hub.copies[room.work],
 		copying: Option.filter(here, (copying) => copying.problem === null),
 		problem: Option.flatMap(here, (copying) =>
 			Option.fromNullishOr(copying.problem)
 		),
 		isBusy,
-		canKeep: model.isOnline && Book.guards.Open(room.book) && !isBusy,
+		canKeep: hub.isOnline && Book.guards.Open(room.book) && !isBusy,
 	};
 };
 
-const titleIn = (model: Model, room: Room): string =>
-	Option.match(entryOf(model, room.work), {
+const titleIn = (hub: HubShared, room: Room): string =>
+	Option.match(entryOf(hub, room.work), {
 		onNone: () => "This book",
 		onSome: (entry) => entry.title,
 	});
 
-const standingBadge = (
-	model: Model,
-	room: Room,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	Option.match(standingOf(model, room.work), {
-		onNone: () => [],
-		onSome: ({ stage, at }) => {
-			if (stage === "unopened") {
-				return [];
-			}
+const standingLabel = (hub: HubShared, room: Room): Option.Option<string> =>
+	Option.flatMap(standingOf(hub, room.work), ({ stage, at }) => {
+		if (stage === "unopened") {
+			return Option.none();
+		}
 
-			if (stage === "reading") {
-				return [badgeView("On the nightstand", "neutral", false, h)];
-			}
-
-			return [
-				badgeView(
-					`${stage === "finished" ? "Finished" : "Set aside"} on ${dayOf(at)}`,
-					"neutral",
-					false,
-					h
-				),
-			];
-		},
+		return Option.some(
+			stage === "reading"
+				? "On the nightstand"
+				: `${stage === "finished" ? "Finished" : "Set aside"} on ${dayOf(at)}`
+		);
 	});
 
-const summaryView = (
-	model: Model,
-	room: Room,
-	h: HtmlBuilder<Message>
-): Html => {
-	const entry = Option.getOrUndefined(entryOf(model, room.work));
+const standingBadge = (h: H, hub: HubShared, room: Room) =>
+	Option.getOrUndefined(
+		Option.map(standingLabel(hub, room), (label) =>
+			badgeView(h, label, "neutral", false)
+		)
+	);
 
-	return h.div(
-		[h.Class("book-summary")],
-		[
-			coverView(
-				room.work,
-				entry?.title ?? "",
-				Book.guards.Open(room.book),
-				[],
-				h
-			),
-			h.div(
-				[h.Class("book-summary-meta")],
-				[
-					h.p(
-						[h.Class("book-summary-title"), h.Dir("auto")],
-						[entry?.title ?? ""]
-					),
-					h.p(
-						[h.Class("book-summary-author"), h.Dir("auto")],
-						[entry?.author ?? ""]
-					),
-					...standingBadge(model, room, h),
-				]
-			),
-		]
+const summaryView = (h: H, hub: HubShared, room: Room) => {
+	const entry = Option.getOrUndefined(entryOf(hub, room.work));
+
+	return h.div.class("book-summary").children(
+		coverView(h, {
+			work: room.work,
+			title: entry?.title ?? "",
+			hasCopy: Book.guards.Open(room.book),
+			badges: [],
+		}),
+		h.div.class("book-summary-meta").children(
+			h.p
+				.class("book-summary-title")
+				.attr("dir", "auto")
+				.children(entry?.title ?? ""),
+			h.p
+				.class("book-summary-author")
+				.attr("dir", "auto")
+				.children(entry?.author ?? ""),
+			standingBadge(h, hub, room)
+		)
 	);
 };
 
-const nightstandView = (
-	model: Model,
-	room: Room,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	model.isOnline &&
+const nightstandView = (h: H, hub: HubShared, room: Room) =>
+	hub.isOnline &&
 	Option.exists(
-		standingOf(model, room.work),
+		standingOf(hub, room.work),
 		({ stage }) => stage === "reading"
-	)
-		? [
-				h.div(
-					[h.Class("menu-section")],
-					[
-						h.p([h.Class("menu-label")], ["Nightstand"]),
-						h.button(
-							[
-								h.Type("button"),
-								h.Class("menu-item"),
-								h.OnClick(Message.ClickedFinish()),
-							],
-							[h.span([], ["Mark as finished"])]
-						),
-						h.button(
-							[
-								h.Type("button"),
-								h.Class("menu-item"),
-								h.OnClick(Message.ClickedSetAside()),
-							],
-							[h.span([], ["Set it aside"])]
-						),
-					]
-				),
-			]
-		: [];
-
-const keepButton = (h: HtmlBuilder<Message>): Html =>
-	h.button(
-		[
-			h.Type("button"),
-			h.Class(`btn btn-secondary btn-sm ${KEEP_BUTTON}`),
-			h.OnClick(Message.ClickedKeepCopy()),
-		],
-		["Keep on this device"]
+	) &&
+	h.div.class("menu-section").children(
+		h.p.class("menu-label").children("Nightstand"),
+		h.button
+			.attr("type", "button")
+			.class("menu-item")
+			.on("click", () => RoomMessage.ClickedFinish())
+			.children(h.span.children("Mark as finished")),
+		h.button
+			.attr("type", "button")
+			.class("menu-item")
+			.on("click", () => RoomMessage.ClickedSetAside())
+			.children(h.span.children("Set it aside"))
 	);
 
-const keepNote = (text: string, h: HtmlBuilder<Message>): Html =>
-	h.p([h.Class("keep-note")], [text]);
+const keepButton = (h: H) =>
+	h.button
+		.attr("type", "button")
+		.class(`btn btn-secondary btn-sm ${KEEP_BUTTON}`)
+		.on("click", () => RoomMessage.ClickedKeepCopy())
+		.children("Keep on this device");
 
-const copyingView = (
-	{ done, of }: Copying,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
-	const isMeasured = of > 0;
-	const share = isMeasured ? Math.min(1, done / of) : 0;
+const keepNote = (h: H, text: string) => h.p.class("keep-note").children(text);
 
-	const track = isMeasured
-		? h.div(
-				[
-					h.Class("progress-track"),
-					h.Role("progressbar"),
-					h.AriaLabel("Keeping on this device"),
-					h.AriaValuenow(Math.round(share * 100)),
-					h.AriaValuemin(0),
-					h.AriaValuemax(100),
-				],
-				[
-					h.div(
-						[
-							h.Class("progress-fill"),
-							h.Style({ "--progress": String(share) }),
-						],
-						[]
-					),
-				]
-			)
-		: h.div(
-				[
-					h.Class("progress-track is-unmeasured"),
-					h.Role("progressbar"),
-					h.AriaLabel("Keeping on this device"),
-				],
-				[h.div([h.Class("progress-fill")], [])]
-			);
+const trackView = (h: H, done: number, of: number) => {
+	if (of <= 0) {
+		return h.div
+			.class("progress-track is-unmeasured")
+			.attrs({ role: "progressbar", "aria-label": "Keeping on this device" })
+			.children(h.div.class("progress-fill"));
+	}
 
-	return [
-		h.div(
-			[h.Class("keep-progress")],
-			[
-				h.div(
-					[h.Class("keep-progress-row tabular")],
-					[
-						h.span([], ["Keeping on this device"]),
-						h.span(
-							[],
-							[isMeasured ? `${sizeIn(done)} of ${sizeIn(of)}` : "Keeping…"]
-						),
-					]
-				),
-				track,
-				h.button(
-					[
-						h.Type("button"),
-						h.Class("btn btn-ghost btn-sm keep-stop"),
-						h.OnClick(Message.ClickedStopCopy()),
-					],
-					["Stop"]
-				),
-			]
-		),
-	];
+	const share = Math.min(1, done / of);
+
+	return h.div
+		.class("progress-track")
+		.attrs({
+			role: "progressbar",
+			"aria-label": "Keeping on this device",
+			"aria-valuenow": String(Math.round(share * 100)),
+			"aria-valuemin": "0",
+			"aria-valuemax": "100",
+		})
+		.children(
+			h.div.class("progress-fill").style({ "--progress": String(share) })
+		);
 };
 
-const keptView = (
-	model: Model,
-	room: Room,
-	kept: DeviceCopy,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => [
-	h.div(
-		[h.Class("keep-kept")],
-		[
-			h.span(
-				[h.Class("badge badge-ok")],
-				[keptIcon(h), h.span([], [`Kept · ${sizeIn(kept.bytes)}`])]
+const copyingView = (h: H, { done, of }: Copying) =>
+	h.div.class("keep-progress").children(
+		h.div
+			.class("keep-progress-row tabular")
+			.children(
+				h.span.children("Keeping on this device"),
+				h.span.children(
+					of > 0 ? `${sizeIn(done)} of ${sizeIn(of)}` : "Keeping…"
+				)
 			),
-			h.button(
-				[
-					h.Type("button"),
-					h.Class("btn btn-danger-ghost btn-sm"),
-					h.OnClick(
-						Message.RequestedConfirm({
-							action: ConfirmAction.RemoveCopy({
-								work: room.work,
-								title: titleIn(model, room),
-								bytes: kept.bytes,
-							}),
-						})
-					),
-				],
-				["Remove"]
-			),
-		]
-	),
-];
+		trackView(h, done, of),
+		h.button
+			.attr("type", "button")
+			.class("btn btn-ghost btn-sm keep-stop")
+			.on("click", () => RoomMessage.ClickedStopCopy())
+			.children("Stop")
+	);
 
-const keepView = (
-	model: Model,
-	room: Room,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
-	const keeping = keepingOf(model, room);
+const keptView = (h: H, hub: HubShared, room: Room, kept: DeviceCopy) =>
+	h.div.class("keep-kept").children(
+		h.span
+			.class("badge badge-ok")
+			.children(keptIcon(h), h.span.children(`Kept · ${sizeIn(kept.bytes)}`)),
+		h.button
+			.attr("type", "button")
+			.class("btn btn-danger-ghost btn-sm")
+			.on("click", () =>
+				RoomMessage.RequestedConfirm({
+					action: ConfirmAction.RemoveCopy({
+						work: room.work,
+						title: titleIn(hub, room),
+						bytes: kept.bytes,
+					}),
+				})
+			)
+			.children("Remove")
+	);
+
+const keepView = (h: H, hub: HubShared, room: Room) => {
+	const keeping = keepingOf(hub, room);
 
 	if (keeping.kept !== undefined) {
-		return keptView(model, room, keeping.kept, h);
+		return [keptView(h, hub, room, keeping.kept)];
 	}
 
 	if (Option.isSome(keeping.copying)) {
-		return copyingView(keeping.copying.value, h);
+		return [copyingView(h, keeping.copying.value)];
 	}
 
 	const retry = keeping.canKeep ? [keepButton(h)] : [];
 
 	if (Option.isSome(keeping.problem)) {
 		return [
-			h.p(
-				[h.Class("keep-note is-danger"), h.Role("alert")],
-				[`Could not keep it: ${keeping.problem.value}`]
-			),
+			h.p
+				.class("keep-note is-danger")
+				.attr("role", "alert")
+				.children(`Could not keep it: ${keeping.problem.value}`),
 			...retry,
 		];
 	}
 
 	if (keeping.isBusy) {
-		return [keepNote("Keeping another book on this device", h)];
+		return [keepNote(h, "Keeping another book on this device")];
 	}
 
-	return keeping.canKeep ? retry : [keepNote("Not on this device", h)];
+	return keeping.canKeep ? retry : [keepNote(h, "Not on this device")];
 };
 
-const realignView = (
-	model: Model,
-	room: Room,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => [
-	h.p(
-		[],
-		[
-			"Aligning it again takes a minute or two for a book the press has heard before. The book closes here until it is done.",
-		]
+const realignView = (h: H, hub: HubShared, room: Room) => [
+	h.p.children(
+		"Aligning it again takes a minute or two for a book the press has heard before. The book closes here until it is done."
 	),
-	h.button(
-		[
-			h.Type("button"),
-			h.Class("btn btn-danger-ghost btn-sm"),
-			h.OnClick(
-				Message.RequestedConfirm({
-					action: ConfirmAction.Realign({
-						work: room.work,
-						title: titleIn(model, room),
-					}),
-				})
-			),
-		],
-		["Align it again…"]
-	),
+	h.button
+		.attr("type", "button")
+		.class("btn btn-danger-ghost btn-sm")
+		.on("click", () =>
+			RoomMessage.RequestedConfirm({
+				action: ConfirmAction.Realign({
+					work: room.work,
+					title: titleIn(hub, room),
+				}),
+			})
+		)
+		.children("Align it again…"),
 ];
 
-const copiedView = (
-	model: Model,
-	room: Room,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> =>
-	model.isOnline &&
-	isAdmin(model) &&
+const copiedView = (h: H, hub: HubShared, room: Room) =>
+	hub.isOnline &&
+	isAdminIn(hub) &&
 	Book.guards.Open(room.book) &&
-	isAlone(model, room.work)
-		? [
-				h.div(
-					[h.Class("menu-section")],
-					[
-						h.details(
-							[h.Class("sync-details")],
-							[
-								h.summary([], ["Reading copy"]),
-								h.p(
-									[],
-									[
-										"Making it again replaces this reading copy with a new one. The book closes here until it is done.",
-									]
-								),
-								h.button(
-									[
-										h.Type("button"),
-										h.Class("btn btn-danger-ghost btn-sm"),
-										h.OnClick(
-											Message.RequestedConfirm({
-												action: ConfirmAction.Remake({
-													work: room.work,
-													title: titleIn(model, room),
-												}),
-											})
-										),
-									],
-									["Make it again…"]
-								),
-							]
-						),
-					]
-				),
-			]
-		: [];
+	isAlone(hub, room.work) &&
+	h.div.class("menu-section").children(
+		h.details.class("sync-details").children(
+			h.summary.children("Reading copy"),
+			h.p.children(
+				"Making it again replaces this reading copy with a new one. The book closes here until it is done."
+			),
+			h.button
+				.attr("type", "button")
+				.class("btn btn-danger-ghost btn-sm")
+				.on("click", () =>
+					RoomMessage.RequestedConfirm({
+						action: ConfirmAction.Remake({
+							work: room.work,
+							title: titleIn(hub, room),
+						}),
+					})
+				)
+				.children("Make it again…")
+		)
+	);
 
-const syncedView = (
-	model: Model,
-	room: Room,
-	h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
+const syncedView = (h: H, hub: HubShared, room: Room) => {
 	if (
-		!model.isOnline ||
+		!hub.isOnline ||
 		!Book.guards.Open(room.book) ||
-		isAlone(model, room.work)
+		isAlone(hub, room.work)
 	) {
-		return [];
+		return false;
 	}
 
-	const note = Option.flatMap(model.shelf, ({ syncs }) =>
-		Option.fromUndefinedOr(syncs[room.work]?.note)
+	const note = Option.filter(
+		Option.flatMap(hub.shelf, ({ syncs }) =>
+			Option.fromUndefinedOr(syncs[room.work]?.note)
+		),
+		(text) => text !== ""
 	);
 
-	const realign = isAdmin(model) ? realignView(model, room, h) : [];
-
-	return [
-		h.div(
-			[h.Class("menu-section")],
-			[
-				h.details(
-					[h.Class("sync-details")],
-					[
-						h.summary([], ["Synced"]),
-						...Option.match(
-							Option.filter(note, (text) => text !== ""),
-							{
-								onNone: () => [],
-								onSome: (text) => [h.p([], [text])],
-							}
-						),
-						...realign,
-					]
-				),
-			]
-		),
-	];
+	return h.div
+		.class("menu-section")
+		.children(
+			h.details
+				.class("sync-details")
+				.children(
+					h.summary.children("Synced"),
+					Option.getOrUndefined(Option.map(note, (text) => h.p.children(text))),
+					isAdminIn(hub) && realignView(h, hub, room)
+				)
+		);
 };
 
-export const bookMenuView = (
-	model: Model,
-	room: Room,
-	h: HtmlBuilder<Message>
-): Html =>
-	h.keyed("div")(
-		"menu",
-		[
-			h.Id(panelId("menu")),
-			h.Class("popover"),
-			h.Role("dialog"),
-			h.AriaLabel("Book menu"),
-		],
-		[
-			summaryView(model, room, h),
-			...nightstandView(model, room, h),
-			h.div(
-				[h.Class("menu-section")],
-				[
-					h.p([h.Class("menu-label")], ["On this device"]),
-					...keepView(model, room, h),
-				]
-			),
-			...syncedView(model, room, h),
-			...copiedView(model, room, h),
-		]
-	);
+export const bookMenuView = (h: H, hub: HubShared, room: Room) =>
+	h.div
+		.key("menu")
+		.id(panelId("menu"))
+		.class("popover")
+		.attrs({ role: "dialog", "aria-label": "Book menu" })
+		.children(
+			summaryView(h, hub, room),
+			nightstandView(h, hub, room),
+			h.div
+				.class("menu-section")
+				.children(
+					h.p.class("menu-label").children("On this device"),
+					keepView(h, hub, room)
+				),
+			syncedView(h, hub, room),
+			copiedView(h, hub, room)
+		);

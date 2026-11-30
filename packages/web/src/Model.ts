@@ -1,19 +1,14 @@
-import * as DomainFoldkit from "@alchemy.run/domain/Foldkit";
+import { UiSchema } from "@effect/ui";
 import { Wanted } from "@prosody/domain/Acquisition/Wanted.view";
 import { Shelf } from "@prosody/domain/Library/Shelf.view";
+import { WorkId } from "@prosody/domain/Library/Work.id";
 import { ReaderId, Role } from "@prosody/domain/Reader.id";
 import { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { Nightstand } from "@prosody/domain/Reading/Nightstand.view";
 import { KeptPlace, PlaceAt, Sentence } from "@prosody/domain/Reading/Sentence";
-import { Effect, Option, Schema } from "effect";
-import { defineMessageUnion } from "foldkit/message";
-import { UrlRequest } from "foldkit/navigation";
-import { defineTaggedUnion } from "foldkit/schema";
-import { Url } from "foldkit/url";
+import { Option, Schema } from "effect";
 
 import { Appearance, DEFAULT_SHELF_LAYOUT, ShelfLayout } from "./Appearance.ts";
-import { Prosody } from "./Prosody.ts";
-import { AppRoute } from "./Route.ts";
 
 export const AuthUser = Schema.Struct({
 	id: ReaderId,
@@ -51,7 +46,7 @@ export const SingleSignOn = Schema.Struct({ displayName: Schema.String });
 
 export type SingleSignOn = typeof SingleSignOn.Type;
 
-export const AuthState = defineTaggedUnion({
+export const AuthState = UiSchema.TaggedEnum({
 	Checking: {},
 	SignedOut: {
 		setupRequired: Schema.Boolean,
@@ -100,7 +95,7 @@ export const LoginQuery = Schema.Struct({
 
 export type LoginQuery = typeof LoginQuery.Type;
 
-export const InviteCheck = defineTaggedUnion({
+export const InviteCheck = UiSchema.TaggedEnum({
 	Idle: {},
 	Checking: { token: Schema.String },
 	Valid: {
@@ -164,7 +159,7 @@ export const DeviceCopies = Schema.Record(Schema.String, DeviceCopy);
 export type DeviceCopies = typeof DeviceCopies.Type;
 
 export const Copying = Schema.Struct({
-	work: Schema.String,
+	work: WorkId,
 	title: Schema.String,
 	author: Schema.String,
 	done: Schema.Int,
@@ -274,7 +269,7 @@ export const Toast = Schema.Struct({
 
 export type Toast = typeof Toast.Type;
 
-export const ConfirmAction = defineTaggedUnion({
+export const ConfirmAction = UiSchema.TaggedEnum({
 	Realign: { work: Schema.String, title: Schema.String },
 	Remake: { work: Schema.String, title: Schema.String },
 	RemoveCopy: { work: Schema.String, title: Schema.String, bytes: Schema.Int },
@@ -334,7 +329,7 @@ export const Move = Schema.Literals(["open", "finish", "setAside"]);
 
 export type Move = typeof Move.Type;
 
-export const Book = defineTaggedUnion({
+export const Book = UiSchema.TaggedEnum({
 	Opening: {},
 	Open: { contents: Contents, timeline: Timeline },
 	Unmade: { phase: Schema.Literals(["idle", "asked", "aligning"]) },
@@ -343,7 +338,7 @@ export const Book = defineTaggedUnion({
 
 export type Book = typeof Book.Type;
 
-export const Section = defineTaggedUnion({
+export const Section = UiSchema.TaggedEnum({
 	Fetching: {},
 	Fetched: { html: Schema.String },
 	Failed: { reason: Schema.String },
@@ -374,136 +369,6 @@ export const SearchHit = Schema.Struct({
 
 export type SearchHit = typeof SearchHit.Type;
 
-export const Room = Schema.Struct({
-	work: Schema.String,
-	book: Book,
-	sections: Schema.Record(Schema.String, Section),
-	shown: Schema.Int,
-	sentence: Schema.Option(Sentence),
-	knowsPlace: Schema.Boolean,
-	knownPlace: Schema.Option(PlaceAt),
-	hasOpened: Schema.Boolean,
-	time: Schema.Finite,
-	isPlaying: Schema.Boolean,
-	rate: Schema.Finite,
-	kept: Schema.Option(PlaceAt),
-	isKeptHere: Schema.Boolean,
-	elsewhere: Schema.Option(KeptPlace),
-	isFollowing: Schema.Boolean.pipe(
-		Schema.withConstructorDefault(Effect.succeed(true))
-	),
-	chromeHidden: Schema.Boolean.pipe(
-		Schema.withConstructorDefault(Effect.succeed(false))
-	),
-	openPanel: Schema.Option(RoomPanel).pipe(
-		Schema.withConstructorDefault(Effect.succeedNone)
-	),
-	returnToPlayerSheet: Schema.Boolean.pipe(
-		Schema.withConstructorDefault(Effect.succeed(false))
-	),
-	returnChapter: Schema.Option(Schema.Int).pipe(
-		Schema.withConstructorDefault(Effect.succeedNone)
-	),
-	sleepEndsAt: Schema.Option(Schema.Finite).pipe(
-		Schema.withConstructorDefault(Effect.succeedNone)
-	),
-	sleepEndOfChapter: Schema.Boolean.pipe(
-		Schema.withConstructorDefault(Effect.succeed(false))
-	),
-	scrubbingTime: Schema.Option(Schema.Finite).pipe(
-		Schema.withConstructorDefault(Effect.succeedNone)
-	),
-	sleepMinutes: Schema.Option(Schema.Int).pipe(
-		Schema.withConstructorDefault(Effect.succeedNone)
-	),
-	sleepLeft: Schema.Option(Schema.Int).pipe(
-		Schema.withConstructorDefault(Effect.succeedNone)
-	),
-	pausedAt: Schema.Option(Schema.Finite).pipe(
-		Schema.withConstructorDefault(Effect.succeedNone)
-	),
-	audioStatus: AudioStatus.pipe(
-		Schema.withConstructorDefault(Effect.succeed("idle"))
-	),
-	audioEnded: Schema.Boolean.pipe(
-		Schema.withConstructorDefault(Effect.succeed(false))
-	),
-	pageIndex: Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
-	pageCount: Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
-	landAt: PageLanding.pipe(
-		Schema.withConstructorDefault(Effect.succeed<PageLanding>("start"))
-	),
-	found: Schema.Option(Sentence).pipe(
-		Schema.withConstructorDefault(Effect.succeedNone)
-	),
-	searchQuery: Schema.String.pipe(
-		Schema.withConstructorDefault(Effect.succeed(""))
-	),
-	searchHits: Schema.Array(SearchHit).pipe(
-		Schema.withConstructorDefault(Effect.succeed([]))
-	),
-	isSearching: Schema.Boolean.pipe(
-		Schema.withConstructorDefault(Effect.succeed(false))
-	),
-});
-
-export type Room = typeof Room.Type;
-
-export const Model = Schema.Struct({
-	route: AppRoute,
-	commandIds: DomainFoldkit.CommandIds,
-	isOnline: Schema.Boolean,
-	places: Places,
-	copies: DeviceCopies,
-	copying: Schema.Option(Copying),
-	shelf: Schema.Option(ShelfState),
-	hasAnswered: Schema.Boolean,
-	error: Schema.Option(Schema.String),
-	nightstand: Schema.Option(NightstandState),
-	room: Schema.Option(Room),
-	wanted: Schema.Option(WantedState),
-	desk: Desk,
-	appearance: Appearance,
-	systemDark: Schema.Boolean,
-	rate: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
-	canShare: Schema.Boolean.pipe(
-		Schema.withConstructorDefault(Effect.succeed(false))
-	),
-	toast: Schema.Option(Toast),
-	confirm: Schema.Option(ConfirmAction),
-	announcement: Schema.String,
-	shelfUi: ShelfUi,
-	deskUi: DeskUi,
-	auth: AuthState.pipe(
-		Schema.withConstructorDefault(Effect.succeed(AuthState.Checking()))
-	),
-	savedReader: Schema.Option(AuthUser).pipe(
-		Schema.withConstructorDefault(Effect.succeedNone)
-	),
-	placesReader: Schema.Option(ReaderId).pipe(
-		Schema.withConstructorDefault(Effect.succeedNone)
-	),
-	socketStale: Schema.Boolean.pipe(
-		Schema.withConstructorDefault(Effect.succeed(false))
-	),
-	login: LoginQuery.pipe(
-		Schema.withConstructorDefault(
-			Effect.succeed(LoginQuery.make({ redirect: "/", ssoFailed: false }))
-		)
-	),
-	authForm: AuthForm.pipe(
-		Schema.withConstructorDefault(Effect.succeed(EMPTY_AUTH_FORM))
-	),
-	invite: InviteCheck.pipe(
-		Schema.withConstructorDefault(Effect.succeed(InviteCheck.Idle()))
-	),
-	account: Account.pipe(
-		Schema.withConstructorDefault(Effect.succeed(EMPTY_ACCOUNT))
-	),
-});
-
-export type Model = typeof Model.Type;
-
 export const Me = Schema.Struct({
 	user: Schema.Option(AuthUser),
 	session: Schema.Option(AuthSession),
@@ -514,274 +379,6 @@ export const Me = Schema.Struct({
 
 export type Me = typeof Me.Type;
 
-export const Message = defineMessageUnion({
-	ClickedLink: { request: UrlRequest },
-	ChangedUrl: { url: Url },
-	CompletedNavigate: {},
-	ReceivedShelf: { state: Schema.Option(ShelfState), cursor: Schema.Finite },
-	FailedWatchShelf: { reason: Schema.String },
-	ReceivedPlace: {
-		work: Schema.String,
-		state: Schema.Option(Schema.Struct({ place: Schema.NullOr(KeptPlace) })),
-		cursor: Schema.Finite,
-	},
-	FailedWatchPlace: { reason: Schema.String },
-	ReceivedNightstand: {
-		state: Schema.Option(NightstandState),
-		cursor: Schema.Finite,
-	},
-	FailedWatchNightstand: { reason: Schema.String },
-	OpenedCopy: { work: Schema.String, contents: Contents, timeline: Timeline },
-	FoundUnmade: { work: Schema.String },
-	FailedOpenCopy: { work: Schema.String, reason: Schema.String },
-	WaitedForPlace: { work: Schema.String },
-	FetchedSection: {
-		work: Schema.String,
-		path: Schema.String,
-		html: Schema.String,
-	},
-	FailedFetchSection: {
-		work: Schema.String,
-		path: Schema.String,
-		reason: Schema.String,
-	},
-	FetchedSections: {
-		work: Schema.String,
-		sections: Schema.Record(Schema.String, Schema.String),
-	},
-	ClickedChapter: { index: Schema.Int },
-	TurnedPage: { index: Schema.Int },
-	ShowedPage: { index: Schema.Int, at: Schema.Int },
-	ClickedSkip: { seconds: Schema.Finite },
-	PressedSentence: { id: Schema.String, at: Schema.Int },
-	ReadTo: { id: Schema.String, at: Schema.Int },
-	ClickedPlay: {},
-	ClickedPause: {},
-	ClickedElsewhere: {},
-	ClickedRealign: {},
-	ClickedFinish: {},
-	ClickedSetAside: {},
-	Stamped: { work: Schema.String, move: Move, at: Schema.Int },
-	Played: { at: Schema.Int },
-	Paused: { time: Schema.Finite, at: Schema.Int },
-	Ticked: { time: Schema.Finite, at: Schema.Int },
-	AudioWaiting: {},
-	AudioReady: {},
-	AudioFailed: { reason: Schema.String },
-	AudioEnded: {},
-	DismissedEnd: {},
-	PressedMediaChapter: { by: Schema.Int },
-	PageHidden: { at: Schema.Int },
-	PageVisible: { at: Schema.Int },
-	CompletedPlayer: {},
-	CompletedShow: {},
-	ReceivedResult: { result: Prosody.Message },
-	SavedPlaces: {},
-	ClickedKeepCopy: {},
-	ClickedStopCopy: {},
-	ClickedRemoveCopy: {},
-	CopiedPart: { work: Schema.String, done: Schema.Int, of: Schema.Int },
-	KeptCopy: { work: Schema.String, copy: DeviceCopy },
-	FailedCopy: { work: Schema.String, reason: Schema.String },
-	RemovedCopy: { work: Schema.String },
-	WentOnline: {},
-	WentOffline: {},
-	ReceivedWanted: {
-		state: Schema.Option(WantedState),
-		cursor: Schema.Finite,
-	},
-	FailedWatchWanted: { reason: Schema.String },
-	ChangedWantTitle: { value: Schema.String },
-	ChangedWantAuthor: { value: Schema.String },
-	SubmittedWant: {},
-	MintedWork: {
-		work: Schema.String,
-		title: Schema.String,
-		author: Schema.String,
-	},
-	ClickedSearchAgain: { work: Schema.String },
-	ClickedWithdraw: { work: Schema.String },
-	ClickedCorrect: { work: Schema.String },
-	ChangedCorrectTitle: { value: Schema.String },
-	ChangedCorrectAuthor: { value: Schema.String },
-	SubmittedCorrection: {},
-	ClickedCancelCorrection: {},
-	ClickedGrab: { work: Schema.String, release: Schema.String },
-	ClickedGrabMove: { grab: Schema.String, move: GrabMove },
-	ChangedShelfQuery: { value: Schema.String },
-	ClearedShelfQuery: {},
-	ClearedShelfFilters: {},
-	ChangedShelfSort: { sort: ShelfSort },
-	SelectedShelfFilter: { filter: ShelfFilter },
-	SelectedShelfLayout: { layout: ShelfLayout },
-	ToggledOfflineAll: {},
-	CompletedShelfAction: {},
-	SelectedDeskTab: { tab: DeskTab },
-	CompletedDeskAction: {},
-	ToggledChrome: {},
-	SetChromeHidden: { hidden: Schema.Boolean },
-	OpenedPanel: { panel: RoomPanel, fromPlayerSheet: Schema.Boolean },
-	ClosedPanels: {},
-	ScrubbedAudio: { time: Schema.Finite },
-	CommittedScrub: { time: Schema.Finite, at: Schema.Int },
-	SetSpeed: { rate: Schema.Finite },
-	SetSleepTimer: {
-		minutes: Schema.Option(Schema.Int),
-		endOfChapter: Schema.Boolean,
-	},
-	SleepTimerFired: {},
-	SleepTimerTicked: { now: Schema.Finite },
-	YieldedFollow: {},
-	ResumedFollow: {},
-	TurnedTextPage: { by: Schema.Int },
-	MeasuredPages: { count: Schema.Int, page: Schema.Int },
-	CountedPages: { count: Schema.Int },
-	ChangedSearch: { query: Schema.String },
-	ClickedSearchResult: { sentence: Sentence },
-	ClickedBackToPlaying: {},
-	ClickedReturnChapter: {},
-	JumpedToPage: { page: Schema.Int },
-	CompletedRoomDom: {},
-	PressedRoomKey: { key: RoomKey },
-	DismissedElsewhere: {},
-	ClickedOpenAgain: {},
-	ChangedAppearance: { appearance: Appearance },
-	ResetAppearance: {},
-	ChangedSystemTheme: { isDark: Schema.Boolean },
-	SavedAppearance: {},
-	RequestedConfirm: { action: ConfirmAction },
-	ConfirmedAction: {},
-	CancelledConfirm: {},
-	CompletedDialog: {},
-	CompletedCover: {},
-	ShownToast: {
-		message: Schema.String,
-		action: Schema.Option(ToastAction),
-	},
-	PausedToast: {},
-	ResumedToast: {},
-	DismissedToast: {},
-	AnnouncedStatus: { text: Schema.String },
-	ReceivedMe: { me: Me },
-	FailedMe: { reason: Schema.String },
-	LoadedPlaces: { reader: ReaderId, places: Places },
-	SavedReader: {},
-	ChangedAuthField: { field: AuthField, value: Schema.String },
-	ClickedShowPassword: {},
-	FocusedAuthField: {},
-	SubmittedLogin: {},
-	SubmittedSetup: {},
-	SubmittedRegister: {},
-	FailedAuthForm: { reason: Schema.String },
-	CheckedInvite: {
-		token: Schema.String,
-		role: Role,
-		expiresAt: Schema.Finite,
-		localAuth: Schema.Boolean,
-	},
-	FailedInvite: { token: Schema.String, reason: Schema.String },
-	ClickedSignOut: {},
-	FailedSignOut: { reason: Schema.String },
-	ReceivedSessions: { sessions: Schema.Array(AuthSession) },
-	ReceivedInvites: { invites: Schema.Array(Invite) },
-	ReceivedUsers: { users: Schema.Array(AuthUser) },
-	FailedAccount: { reason: Schema.String },
-	ChangedDeviceName: { value: Schema.String },
-	SubmittedDeviceName: {},
-	RenamedDevice: { session: AuthSession },
-	SelectedInviteRole: { role: Role },
-	ChangedInviteNote: { value: Schema.String },
-	SubmittedInvite: {},
-	CreatedInvite: { invite: Invite, url: Schema.String },
-	ClickedCopyInvite: { url: Schema.String },
-	CopiedInvite: { isCopied: Schema.Boolean },
-	ClickedShareInvite: { url: Schema.String },
-	SharedInvite: {},
-	ClickedChangeRole: { id: Schema.String, role: Role },
-	ChangedRole: { user: AuthUser },
-	RevokedSession: { id: Schema.String },
-	RevokedInvite: { id: Schema.String },
-	RemovedReader: { id: Schema.String },
-});
+export const PlaceState = Schema.Struct({ place: Schema.NullOr(KeptPlace) });
 
-export type Message = typeof Message.Type;
-
-export type ShelfMessage =
-	| typeof Message.ChangedShelfQuery.Type
-	| typeof Message.ClearedShelfQuery.Type
-	| typeof Message.ClearedShelfFilters.Type
-	| typeof Message.ChangedShelfSort.Type
-	| typeof Message.SelectedShelfFilter.Type
-	| typeof Message.SelectedShelfLayout.Type
-	| typeof Message.ToggledOfflineAll.Type
-	| typeof Message.CompletedShelfAction.Type;
-
-export type DeskMessage =
-	| typeof Message.SelectedDeskTab.Type
-	| typeof Message.CompletedDeskAction.Type;
-
-export type RoomMessage =
-	| typeof Message.ToggledChrome.Type
-	| typeof Message.SetChromeHidden.Type
-	| typeof Message.OpenedPanel.Type
-	| typeof Message.ClosedPanels.Type
-	| typeof Message.ScrubbedAudio.Type
-	| typeof Message.CommittedScrub.Type
-	| typeof Message.SetSpeed.Type
-	| typeof Message.SetSleepTimer.Type
-	| typeof Message.SleepTimerFired.Type
-	| typeof Message.YieldedFollow.Type
-	| typeof Message.ResumedFollow.Type
-	| typeof Message.TurnedTextPage.Type
-	| typeof Message.MeasuredPages.Type
-	| typeof Message.CountedPages.Type
-	| typeof Message.ChangedSearch.Type
-	| typeof Message.ClickedSearchResult.Type
-	| typeof Message.ClickedBackToPlaying.Type
-	| typeof Message.ClickedReturnChapter.Type
-	| typeof Message.JumpedToPage.Type
-	| typeof Message.CompletedRoomDom.Type
-	| typeof Message.SleepTimerTicked.Type
-	| typeof Message.PressedRoomKey.Type
-	| typeof Message.DismissedElsewhere.Type
-	| typeof Message.DismissedEnd.Type
-	| typeof Message.ClickedOpenAgain.Type;
-
-export type AuthMessage =
-	| typeof Message.ReceivedMe.Type
-	| typeof Message.FailedMe.Type
-	| typeof Message.LoadedPlaces.Type
-	| typeof Message.SavedReader.Type
-	| typeof Message.ChangedAuthField.Type
-	| typeof Message.ClickedShowPassword.Type
-	| typeof Message.FocusedAuthField.Type
-	| typeof Message.SubmittedLogin.Type
-	| typeof Message.SubmittedSetup.Type
-	| typeof Message.SubmittedRegister.Type
-	| typeof Message.FailedAuthForm.Type
-	| typeof Message.CheckedInvite.Type
-	| typeof Message.FailedInvite.Type
-	| typeof Message.ClickedSignOut.Type
-	| typeof Message.FailedSignOut.Type;
-
-export type AccountMessage =
-	| typeof Message.ReceivedSessions.Type
-	| typeof Message.ReceivedInvites.Type
-	| typeof Message.ReceivedUsers.Type
-	| typeof Message.FailedAccount.Type
-	| typeof Message.ChangedDeviceName.Type
-	| typeof Message.SubmittedDeviceName.Type
-	| typeof Message.RenamedDevice.Type
-	| typeof Message.SelectedInviteRole.Type
-	| typeof Message.ChangedInviteNote.Type
-	| typeof Message.SubmittedInvite.Type
-	| typeof Message.CreatedInvite.Type
-	| typeof Message.ClickedCopyInvite.Type
-	| typeof Message.CopiedInvite.Type
-	| typeof Message.ClickedShareInvite.Type
-	| typeof Message.SharedInvite.Type
-	| typeof Message.ClickedChangeRole.Type
-	| typeof Message.ChangedRole.Type
-	| typeof Message.RevokedSession.Type
-	| typeof Message.RevokedInvite.Type
-	| typeof Message.RemovedReader.Type;
+export type PlaceState = typeof PlaceState.Type;

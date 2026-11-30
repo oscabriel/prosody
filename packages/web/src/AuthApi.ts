@@ -1,5 +1,13 @@
 import type { Role } from "@prosody/domain/Reader.id";
-import { Duration, Effect, Option, Predicate, Schema } from "effect";
+import {
+	Context,
+	Duration,
+	Effect,
+	Layer,
+	Option,
+	Predicate,
+	Schema,
+} from "effect";
 import type { Cause } from "effect";
 import type { HttpBody, HttpClientError } from "effect/http";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -62,14 +70,6 @@ const refused = (response: HttpClientResponse.HttpClientResponse) =>
 		)
 	);
 
-const execute = (request: HttpClientRequest.HttpClientRequest) =>
-	Effect.flatMap(HttpClient.HttpClient, (client) => client.execute(request));
-
-const withJson = (
-	request: HttpClientRequest.HttpClientRequest,
-	body: Schema.Json
-) => Effect.flatMap(HttpClientRequest.bodyJson(request, body), execute);
-
 const accepted = (
 	response: HttpClientResponse.HttpClientResponse
 ): Effect.Effect<HttpClientResponse.HttpClientResponse, AuthRefused> =>
@@ -98,17 +98,18 @@ export type AuthFailure =
 export const reasonOf = (error: AuthFailure): string =>
 	Predicate.isTagged(error, "AuthRefused") ? error.reason : UNREACHABLE;
 
-export const fetchMe = execute(HttpClientRequest.get("/auth/me")).pipe(
-	Effect.flatMap(answer(MeWire)),
-	Effect.timeout(ANSWER_WITHIN),
-	Effect.map((wire): Me => ({
-		user: Option.fromNullishOr(wire.user),
-		session: Option.fromNullishOr(wire.session),
-		setupRequired: wire.setupRequired,
-		localAuth: wire.localAuth,
-		oidc: Option.fromNullishOr(wire.oidc),
-	}))
-);
+const withBody = (
+	request: HttpClientRequest.HttpClientRequest,
+	body: Schema.Json
+) => HttpClientRequest.bodyJson(request, body);
+
+const meOf = (wire: typeof MeWire.Type): Me => ({
+	user: Option.fromNullishOr(wire.user),
+	session: Option.fromNullishOr(wire.session),
+	setupRequired: wire.setupRequired,
+	localAuth: wire.localAuth,
+	oidc: Option.fromNullishOr(wire.oidc),
+});
 
 export interface Credentials {
 	readonly username: string;
@@ -119,88 +120,204 @@ export interface NewAccount extends Credentials {
 	readonly displayName: string;
 }
 
-export const submitSetup = (account: NewAccount) =>
-	withJson(HttpClientRequest.post("/auth/setup"), { ...account }).pipe(
-		Effect.flatMap(answer(SignedInWire)),
-		Effect.map(({ user }) => user)
-	);
+export type CreatedInvite = typeof CreatedWire.Type;
 
-export const submitLogin = (credentials: Credentials) =>
-	withJson(HttpClientRequest.post("/auth/login"), { ...credentials }).pipe(
-		Effect.flatMap(answer(SignedInWire)),
-		Effect.map(({ user }) => user)
-	);
+export type CheckedInvite = typeof InviteCheckWire.Type;
 
-export const submitRegister = (token: string, account: NewAccount) =>
-	withJson(HttpClientRequest.post("/auth/register"), {
-		token,
-		...account,
-	}).pipe(
-		Effect.flatMap(answer(SignedInWire)),
-		Effect.map(({ user }) => user)
-	);
+export class AuthApi extends Context.Service<
+	AuthApi,
+	{
+		readonly me: Effect.Effect<Me, AuthFailure>;
+		readonly setup: (
+			account: NewAccount
+		) => Effect.Effect<AuthUser, AuthFailure>;
+		readonly login: (
+			credentials: Credentials
+		) => Effect.Effect<AuthUser, AuthFailure>;
+		readonly register: (
+			token: string,
+			account: NewAccount
+		) => Effect.Effect<AuthUser, AuthFailure>;
+		readonly logout: Effect.Effect<void, AuthFailure>;
+		readonly sessions: Effect.Effect<ReadonlyArray<AuthSession>, AuthFailure>;
+		readonly renameSession: (
+			deviceName: string
+		) => Effect.Effect<AuthSession, AuthFailure>;
+		readonly revokeSession: (id: string) => Effect.Effect<void, AuthFailure>;
+		readonly invites: Effect.Effect<ReadonlyArray<Invite>, AuthFailure>;
+		readonly createInvite: (
+			role: Role,
+			note: string
+		) => Effect.Effect<CreatedInvite, AuthFailure>;
+		readonly revokeInvite: (id: string) => Effect.Effect<void, AuthFailure>;
+		readonly checkInvite: (
+			token: string
+		) => Effect.Effect<CheckedInvite, AuthFailure>;
+		readonly users: Effect.Effect<ReadonlyArray<AuthUser>, AuthFailure>;
+		readonly updateRole: (
+			id: string,
+			role: Role
+		) => Effect.Effect<AuthUser, AuthFailure>;
+		readonly removeUser: (id: string) => Effect.Effect<void, AuthFailure>;
+	}
+>()("prosody/AuthApi", {
+	make: Effect.gen(function* () {
+		const client = yield* HttpClient.HttpClient;
 
-export const submitLogout = execute(
-	HttpClientRequest.post("/auth/logout")
-).pipe(Effect.flatMap(nothing));
+		const execute = (request: HttpClientRequest.HttpClientRequest) =>
+			client.execute(request);
 
-export const fetchSessions = execute(
-	HttpClientRequest.get("/auth/sessions")
-).pipe(
-	Effect.flatMap(answer(SessionsWire)),
-	Effect.map(({ sessions }) => sessions)
-);
+		const send = (
+			request: HttpClientRequest.HttpClientRequest,
+			body: Schema.Json
+		) => Effect.flatMap(withBody(request, body), execute);
 
-export const renameCurrentSession = (deviceName: string) =>
-	withJson(HttpClientRequest.patch("/auth/session"), { deviceName }).pipe(
-		Effect.flatMap(answer(SessionWire)),
-		Effect.map(({ session }) => session)
-	);
+		const me = execute(HttpClientRequest.get("/auth/me")).pipe(
+			Effect.flatMap(answer(MeWire)),
+			Effect.timeout(ANSWER_WITHIN),
+			Effect.map(meOf),
+			Effect.withSpan("AuthApi.me")
+		);
 
-export const revokeSessionById = (id: string) =>
-	execute(HttpClientRequest.delete(`/auth/sessions/${segment(id)}`)).pipe(
-		Effect.flatMap(nothing)
-	);
+		const setup = Effect.fn("AuthApi.setup")(function* (account: NewAccount) {
+			const { user } = yield* send(HttpClientRequest.post("/auth/setup"), {
+				...account,
+			}).pipe(Effect.flatMap(answer(SignedInWire)));
 
-export const fetchInvites = execute(
-	HttpClientRequest.get("/auth/invites")
-).pipe(
-	Effect.flatMap(answer(InvitesWire)),
-	Effect.map(({ invites }) => invites)
-);
+			return user;
+		});
 
-export const createInvite = (role: Role, note: string) =>
-	withJson(HttpClientRequest.post("/auth/invites"), { role, note }).pipe(
-		Effect.flatMap(answer(CreatedWire))
-	);
+		const login = Effect.fn("AuthApi.login")(function* (
+			credentials: Credentials
+		) {
+			const { user } = yield* send(HttpClientRequest.post("/auth/login"), {
+				...credentials,
+			}).pipe(Effect.flatMap(answer(SignedInWire)));
 
-export const revokeInviteById = (id: string) =>
-	execute(HttpClientRequest.delete(`/auth/invites/${segment(id)}`)).pipe(
-		Effect.flatMap(nothing)
-	);
+			return user;
+		});
 
-export const checkInviteToken = (token: string) =>
-	execute(HttpClientRequest.get(`/auth/invites/${segment(token)}`)).pipe(
-		Effect.flatMap(answer(InviteCheckWire))
-	);
+		const register = Effect.fn("AuthApi.register")(function* (
+			token: string,
+			account: NewAccount
+		) {
+			const { user } = yield* send(HttpClientRequest.post("/auth/register"), {
+				token,
+				...account,
+			}).pipe(Effect.flatMap(answer(SignedInWire)));
 
-export const fetchUsers = execute(HttpClientRequest.get("/auth/users")).pipe(
-	Effect.flatMap(answer(UsersWire)),
-	Effect.map(({ users }) => users)
-);
+			return user;
+		});
 
-export const updateUserRole = (id: string, role: Role) =>
-	withJson(HttpClientRequest.patch(`/auth/users/${segment(id)}`), {
-		role,
-	}).pipe(
-		Effect.flatMap(answer(UserWire)),
-		Effect.map(({ user }) => user)
-	);
+		const logout = execute(HttpClientRequest.post("/auth/logout")).pipe(
+			Effect.flatMap(nothing),
+			Effect.withSpan("AuthApi.logout")
+		);
 
-export const deleteUserById = (id: string) =>
-	execute(HttpClientRequest.delete(`/auth/users/${segment(id)}`)).pipe(
-		Effect.flatMap(nothing)
-	);
+		const sessions = execute(HttpClientRequest.get("/auth/sessions")).pipe(
+			Effect.flatMap(answer(SessionsWire)),
+			Effect.map((wire) => wire.sessions),
+			Effect.withSpan("AuthApi.sessions")
+		);
+
+		const renameSession = Effect.fn("AuthApi.renameSession")(function* (
+			deviceName: string
+		) {
+			const { session } = yield* send(
+				HttpClientRequest.patch("/auth/session"),
+				{
+					deviceName,
+				}
+			).pipe(Effect.flatMap(answer(SessionWire)));
+
+			return session;
+		});
+
+		const revokeSession = Effect.fn("AuthApi.revokeSession")(function* (
+			id: string
+		) {
+			yield* execute(
+				HttpClientRequest.delete(`/auth/sessions/${segment(id)}`)
+			).pipe(Effect.flatMap(nothing));
+		});
+
+		const invites = execute(HttpClientRequest.get("/auth/invites")).pipe(
+			Effect.flatMap(answer(InvitesWire)),
+			Effect.map((wire) => wire.invites),
+			Effect.withSpan("AuthApi.invites")
+		);
+
+		const createInvite = Effect.fn("AuthApi.createInvite")(function* (
+			role: Role,
+			note: string
+		) {
+			return yield* send(HttpClientRequest.post("/auth/invites"), {
+				role,
+				note,
+			}).pipe(Effect.flatMap(answer(CreatedWire)));
+		});
+
+		const revokeInvite = Effect.fn("AuthApi.revokeInvite")(function* (
+			id: string
+		) {
+			yield* execute(
+				HttpClientRequest.delete(`/auth/invites/${segment(id)}`)
+			).pipe(Effect.flatMap(nothing));
+		});
+
+		const checkInvite = Effect.fn("AuthApi.checkInvite")(function* (
+			token: string
+		) {
+			return yield* execute(
+				HttpClientRequest.get(`/auth/invites/${segment(token)}`)
+			).pipe(Effect.flatMap(answer(InviteCheckWire)));
+		});
+
+		const users = execute(HttpClientRequest.get("/auth/users")).pipe(
+			Effect.flatMap(answer(UsersWire)),
+			Effect.map((wire) => wire.users),
+			Effect.withSpan("AuthApi.users")
+		);
+
+		const updateRole = Effect.fn("AuthApi.updateRole")(function* (
+			id: string,
+			role: Role
+		) {
+			const { user } = yield* send(
+				HttpClientRequest.patch(`/auth/users/${segment(id)}`),
+				{ role }
+			).pipe(Effect.flatMap(answer(UserWire)));
+
+			return user;
+		});
+
+		const removeUser = Effect.fn("AuthApi.removeUser")(function* (id: string) {
+			yield* execute(
+				HttpClientRequest.delete(`/auth/users/${segment(id)}`)
+			).pipe(Effect.flatMap(nothing));
+		});
+
+		return {
+			me,
+			setup,
+			login,
+			register,
+			logout,
+			sessions,
+			renameSession,
+			revokeSession,
+			invites,
+			createInvite,
+			revokeInvite,
+			checkInvite,
+			users,
+			updateRole,
+			removeUser,
+		};
+	}),
+}) {
+	static readonly layer = Layer.effect(this, this.make);
+}
 
 const ReaderJson = Schema.fromJsonString(AuthUser);
 

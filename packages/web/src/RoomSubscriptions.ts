@@ -1,15 +1,14 @@
+import { Subscription } from "@effect/ui";
 import { Clock, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
-import { Dom, Subscription } from "foldkit";
 
 import { isPaged } from "./Appearance.ts";
+import type { Appearance } from "./Appearance.ts";
 import type { Kind } from "./Copy.ts";
-import { Message } from "./Model.ts";
-import type { Model, RoomKey } from "./Model.ts";
-import type { Reader } from "./Prosody.ts";
+import type { RoomKey } from "./Model.ts";
+import { RoomMessage } from "./RoomContract.ts";
+import type { Room } from "./RoomContract.ts";
 import { kindIn } from "./Steps.ts";
 import { isJumpingItself, isScrollingItself, isVisible } from "./Text.ts";
-
-const KindName = Schema.Literals(["synced", "text", "audio", "pages"]);
 
 const SLEEP_TICK = Duration.seconds(20);
 
@@ -21,18 +20,47 @@ const NEAR_TOP = 40;
 
 const YIELD_AFTER = 14;
 
+const IME_KEY = "Process";
+
 const CONTROLS =
 	'button, a, summary, input, textarea, select, [role="button"], [contenteditable]';
 
+const EDITABLE = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+
+interface Press {
+	readonly key: string;
+	readonly shift: boolean;
+	readonly repeat: boolean;
+	readonly roomKey: RoomKey;
+}
+
+const normalized = (key: string): string => {
+	if (key === " ") {
+		return key;
+	}
+
+	const lower = key.trim().toLowerCase();
+
+	if (lower === "space") {
+		return " ";
+	}
+
+	return lower === "plus" ? "+" : lower;
+};
+
 const press = (
-	keys: string,
-	key: RoomKey,
-	whenRepeated: "Allow" | "Ignore" = "Ignore"
-): Dom.KeyBinding<Message> => ({
-	keys,
-	whenRepeated,
-	mapEvent: () => Message.PressedRoomKey({ key }),
+	key: string,
+	roomKey: RoomKey,
+	options: { readonly shift?: boolean; readonly repeat?: boolean } = {}
+): Press => ({
+	key: normalized(key),
+	shift: options.shift ?? false,
+	repeat: options.repeat ?? false,
+	roomKey,
 });
+
+const held = (key: string, roomKey: RoomKey): Press =>
+	press(key, roomKey, { repeat: true });
 
 const SHARED = [
 	press("T", "T"),
@@ -51,58 +79,140 @@ const READ = [
 	press("-", "Minus"),
 	press("=", "Equal"),
 	press("Plus", "Equal"),
-	press("Shift+Plus", "Equal"),
+	press("Plus", "Equal", { shift: true }),
 	press("0", "Zero"),
 ];
 
 const LEAFED = [
-	press("ArrowLeft", "ArrowLeft", "Allow"),
-	press("ArrowRight", "ArrowRight", "Allow"),
-	press("PageUp", "PageUp", "Allow"),
-	press("PageDown", "PageDown", "Allow"),
+	held("ArrowLeft", "ArrowLeft"),
+	held("ArrowRight", "ArrowRight"),
+	held("PageUp", "PageUp"),
+	held("PageDown", "PageDown"),
 	press("G", "G"),
 ];
 
 const SOUGHT = [press("/", "Slash")];
 
-const PAGED = [
-	press("PageUp", "PageUp", "Allow"),
-	press("PageDown", "PageDown", "Allow"),
-];
+const PAGED = [held("PageUp", "PageUp"), held("PageDown", "PageDown")];
 
 const TURNED = [
-	press("ArrowLeft", "ArrowLeft", "Allow"),
-	press("ArrowRight", "ArrowRight", "Allow"),
+	held("ArrowLeft", "ArrowLeft"),
+	held("ArrowRight", "ArrowRight"),
 	...PAGED,
 ];
 
-const BINDINGS: Readonly<Record<Kind, ReadonlyArray<Dom.KeyBinding<Message>>>> =
-	{
-		synced: [...SHARED, ...HEARD, ...READ, ...SOUGHT, press("F", "F")],
-		text: [...SHARED, ...READ, ...SOUGHT],
-		audio: [...SHARED, ...HEARD],
-		pages: [...SHARED, ...LEAFED],
-	};
+const BINDINGS: Readonly<Record<Kind, ReadonlyArray<Press>>> = {
+	synced: [...SHARED, ...HEARD, ...READ, ...SOUGHT, press("F", "F")],
+	text: [...SHARED, ...READ, ...SOUGHT],
+	audio: [...SHARED, ...HEARD],
+	pages: [...SHARED, ...LEAFED],
+};
 
-const PAGED_BINDINGS: Readonly<
-	Record<Kind, ReadonlyArray<Dom.KeyBinding<Message>>>
-> = {
+const PAGED_BINDINGS: Readonly<Record<Kind, ReadonlyArray<Press>>> = {
 	...BINDINGS,
 	synced: [...BINDINGS.synced, ...PAGED],
 	text: [...BINDINGS.text, ...TURNED],
 };
 
-const kindOpen = (model: Model): Option.Option<Kind> =>
-	Option.flatMap(
-		Option.filter(model.room, () => Option.isNone(model.confirm)),
-		kindIn
-	);
+const kindOpen = (room: Room): Option.Option<Kind> =>
+	Option.isNone(room.confirm) ? kindIn(room) : Option.none();
 
 const isReadKind = (kind: Kind): boolean =>
 	kind === "synced" || kind === "text";
 
-const isPagedRead = (model: Model): boolean =>
-	isPaged(model.appearance) && Option.exists(kindOpen(model), isReadKind);
+const isSyncedKind = (kind: Kind): boolean => kind === "synced";
+
+const isPagedRead = (room: Room, context: RoomContext): boolean =>
+	isPaged(context.appearance) && Option.exists(kindOpen(room), isReadKind);
+
+const hasDom = (): boolean =>
+	"window" in globalThis && "document" in globalThis;
+
+const inBrowser = <A>(stream: () => Stream.Stream<A>): Stream.Stream<A> =>
+	Stream.suspend(() => (hasDom() ? stream() : Stream.empty));
+
+interface Listening {
+	readonly preventDefault?: boolean;
+	readonly passive?: boolean;
+}
+
+const listen = <A>(
+	target: EventTarget,
+	type: string,
+	choose: (event: Event) => Option.Option<A>,
+	options: Listening = {}
+): Stream.Stream<A> =>
+	Stream.callback<A>((queue) => {
+		const listening = { passive: options.passive ?? false };
+
+		const listener = (event: Event): void => {
+			const picked = choose(event);
+
+			if (Option.isSome(picked)) {
+				if (options.preventDefault === true) {
+					event.preventDefault();
+				}
+
+				Queue.offerUnsafe(queue, picked.value);
+			}
+		};
+
+		return Effect.acquireRelease(
+			Effect.sync(() => {
+				target.addEventListener(type, listener, listening);
+			}),
+			() =>
+				Effect.sync(() => {
+					target.removeEventListener(type, listener);
+				})
+		);
+	});
+
+const keyOf = (event: Event): Option.Option<KeyboardEvent> =>
+	event instanceof KeyboardEvent ? Option.some(event) : Option.none();
+
+const isComposing = (event: KeyboardEvent): boolean =>
+	event.isComposing || event.key === IME_KEY;
+
+const isEditable = (target: EventTarget): boolean =>
+	target instanceof HTMLElement &&
+	(EDITABLE.has(target.tagName) || target.isContentEditable);
+
+const isTyping = (event: KeyboardEvent): boolean =>
+	event.composedPath().some(isEditable);
+
+const matches = (binding: Press, event: KeyboardEvent): boolean =>
+	binding.key === normalized(event.key) &&
+	!event.altKey &&
+	!event.ctrlKey &&
+	!event.metaKey &&
+	binding.shift === event.shiftKey &&
+	(!event.repeat || binding.repeat);
+
+const bound = (
+	bindings: ReadonlyArray<Press>,
+	event: KeyboardEvent
+): Option.Option<RoomMessage> =>
+	event.defaultPrevented || isComposing(event) || isTyping(event)
+		? Option.none()
+		: Option.map(
+				Option.fromUndefinedOr(
+					bindings.find((binding) => matches(binding, event))
+				),
+				({ roomKey }) => RoomMessage.PressedRoomKey({ key: roomKey })
+			);
+
+const keyBindings = (
+	bindings: ReadonlyArray<Press>
+): Stream.Stream<RoomMessage> =>
+	inBrowser(() =>
+		listen(
+			document,
+			"keydown",
+			(event) => Option.flatMap(keyOf(event), (key) => bound(bindings, key)),
+			{ preventDefault: true }
+		)
+	);
 
 const isOnControl = (target: EventTarget | null): boolean =>
 	target instanceof Element && target.closest(CONTROLS) !== null;
@@ -116,27 +226,37 @@ const isPlain = (event: KeyboardEvent): boolean =>
 		event.isComposing
 	);
 
-const spaces = Dom.streamFromEventFilterMapPreventDefault({
-	target: () => window,
-	type: "keydown",
-	filterMapEvent: (event) =>
-		event.key === " " &&
-		!event.defaultPrevented &&
-		isPlain(event) &&
-		!event.repeat &&
-		!isOnControl(event.target)
-			? Option.some(Message.PressedRoomKey({ key: "Space" }))
-			: Option.none(),
-});
+const spaces: Stream.Stream<RoomMessage> = inBrowser(() =>
+	listen(
+		window,
+		"keydown",
+		(event) =>
+			Option.flatMap(keyOf(event), (key) =>
+				key.key === " " &&
+				!key.defaultPrevented &&
+				isPlain(key) &&
+				!key.repeat &&
+				!isOnControl(key.target)
+					? Option.some(RoomMessage.PressedRoomKey({ key: "Space" }))
+					: Option.none()
+			),
+		{ preventDefault: true }
+	)
+);
 
-const escapes = Dom.streamFromEventFilterMapPreventDefault({
-	target: () => window,
-	type: "keydown",
-	filterMapEvent: (event) =>
-		event.key === "Escape" && !event.isComposing && !event.defaultPrevented
-			? Option.some(Message.PressedRoomKey({ key: "Escape" }))
-			: Option.none(),
-});
+const escapes: Stream.Stream<RoomMessage> = inBrowser(() =>
+	listen(
+		window,
+		"keydown",
+		(event) =>
+			Option.flatMap(keyOf(event), (key) =>
+				key.key === "Escape" && !key.isComposing && !key.defaultPrevented
+					? Option.some(RoomMessage.PressedRoomKey({ key: "Escape" }))
+					: Option.none()
+			),
+		{ preventDefault: true }
+	)
+);
 
 export interface Travel {
 	readonly from: number;
@@ -170,43 +290,40 @@ export const chromeAfter = (
 	return moved < -SHOW_AFTER ? false : hidden;
 };
 
-const chromeScrolls = (hidden: boolean): Stream.Stream<Message> =>
-	Stream.suspend(() => {
+const chromeScrolls = (hidden: boolean): Stream.Stream<RoomMessage> =>
+	inBrowser(() => {
 		const start = window.scrollY;
-		let travel: Travel = { from: start, last: start };
+		const state = { travel: { from: start, last: start } };
 
-		return Dom.streamFromEventFilterMap({
-			target: window,
-			type: "scroll",
-			options: { passive: true },
-			filterMapEvent: () => {
+		return listen(
+			window,
+			"scroll",
+			() => {
 				const y = window.scrollY;
 
 				if (isJumpingItself()) {
-					travel = { from: y, last: y };
+					state.travel = { from: y, last: y };
 
 					return Option.none();
 				}
 
-				travel = travelled(travel, y);
+				state.travel = travelled(state.travel, y);
 
-				const next = chromeAfter(travel, y, hidden);
+				const next = chromeAfter(state.travel, y, hidden);
 
 				return next === hidden
 					? Option.none()
-					: Option.some(Message.SetChromeHidden({ hidden: next }));
+					: Option.some(RoomMessage.SetChromeHidden({ hidden: next }));
 			},
-		});
+			{ passive: true }
+		);
 	});
 
 const BY_HAND = 250;
 
-const handled = (type: "wheel" | "touchmove") =>
-	Dom.streamFromEvent({
-		target: window,
-		type,
-		options: { passive: true },
-		mapEvent: () => performance.now(),
+const handled = (type: "wheel" | "touchmove"): Stream.Stream<number> =>
+	listen(window, type, () => Option.some(performance.now()), {
+		passive: true,
 	});
 
 const activeSpan = (): Element | undefined => {
@@ -235,37 +352,36 @@ const isActiveInView = (): boolean => {
 	return span !== undefined && isVisible(span);
 };
 
-const yields: Stream.Stream<Message> = Stream.suspend(() => {
-	let from = window.scrollY;
-	let touched = 0;
+const yields: Stream.Stream<RoomMessage> = inBrowser(() => {
+	const state = { from: window.scrollY, touched: 0 };
 
 	const hands = Stream.merge(handled("wheel"), handled("touchmove")).pipe(
 		Stream.flatMap((at) => {
-			touched = at;
+			state.touched = at;
 
 			return Stream.empty;
 		})
 	);
 
-	const scrolls = Dom.streamFromEventFilterMap({
-		target: window,
-		type: "scroll",
-		options: { passive: true },
-		filterMapEvent: () => {
+	const scrolls = listen(
+		window,
+		"scroll",
+		() => {
 			const y = window.scrollY;
-			const isByHand = performance.now() - touched < BY_HAND;
+			const isByHand = performance.now() - state.touched < BY_HAND;
 
 			if (isScrollingItself() && !isByHand) {
-				from = y;
+				state.from = y;
 
 				return Option.none();
 			}
 
-			return Math.abs(y - from) > YIELD_AFTER && isActiveAway()
-				? Option.some(Message.YieldedFollow())
+			return Math.abs(y - state.from) > YIELD_AFTER && isActiveAway()
+				? Option.some(RoomMessage.YieldedFollow())
 				: Option.none();
 		},
-	});
+		{ passive: true }
+	);
 
 	return Stream.merge(hands, scrolls);
 });
@@ -295,7 +411,7 @@ const sentenceChanges: Stream.Stream<boolean> = Stream.callback<boolean>(
 		)
 );
 
-const resumes: Stream.Stream<Message> = Stream.suspend(() =>
+const resumes: Stream.Stream<RoomMessage> = inBrowser(() =>
 	Stream.merge(
 		Stream.fromEventListener(window, "scroll", { passive: true }).pipe(
 			Stream.as(true)
@@ -305,46 +421,35 @@ const resumes: Stream.Stream<Message> = Stream.suspend(() =>
 ).pipe(
 	Stream.debounce(RESUME_AFTER),
 	Stream.filter(() => !isScrollingItself() && isActiveInView()),
-	Stream.as(Message.ResumedFollow())
+	Stream.as(RoomMessage.ResumedFollow())
 );
 
-const lifecycle: Stream.Stream<Message> = Stream.suspend(() => {
+const lifecycle: Stream.Stream<RoomMessage> = inBrowser(() => {
 	const state = { wasHidden: false };
 
-	const hid = (): Option.Option<Message> => {
+	const hid = (): Option.Option<RoomMessage> => {
 		if (state.wasHidden) {
 			return Option.none();
 		}
 
 		state.wasHidden = true;
 
-		return Option.some(Message.PageHidden({ at: Date.now() }));
+		return Option.some(RoomMessage.PageHidden({ at: Date.now() }));
 	};
 
-	const showed = (): Message => {
+	const showed = (): Option.Option<RoomMessage> => {
 		state.wasHidden = false;
 
-		return Message.PageVisible({ at: Date.now() });
+		return Option.some(RoomMessage.PageVisible({ at: Date.now() }));
 	};
 
-	const seen = Dom.streamFromEventFilterMap({
-		target: document,
-		type: "visibilitychange",
-		filterMapEvent: () =>
-			document.visibilityState === "hidden" ? hid() : Option.some(showed()),
-	});
+	const seen = listen(document, "visibilitychange", () =>
+		document.visibilityState === "hidden" ? hid() : showed()
+	);
 
-	const left = Dom.streamFromEventFilterMap({
-		target: window,
-		type: "pagehide",
-		filterMapEvent: hid,
-	});
+	const left = listen(window, "pagehide", hid);
 
-	const back = Dom.streamFromEvent({
-		target: window,
-		type: "pageshow",
-		mapEvent: showed,
-	});
+	const back = listen(window, "pageshow", showed);
 
 	return Stream.merge(seen, Stream.merge(left, back));
 });
@@ -359,218 +464,143 @@ interface Held {
 	released: boolean;
 }
 
-const requestLock = (held: Held): Effect.Effect<void> =>
+const requestLock = (lock: Held): Effect.Effect<void> =>
 	Effect.tryPromise({
 		try: async () => {
-			if (held.released || document.visibilityState !== "visible") {
+			if (lock.released || document.visibilityState !== "visible") {
 				return;
 			}
 
 			const sentinel = await navigator.wakeLock.request("screen");
 
-			if (held.released) {
+			if (lock.released) {
 				await sentinel.release();
 			} else {
-				held.lock = sentinel;
+				lock.lock = sentinel;
 			}
 		},
 		catch: () => new WakeLockRefused(),
 	}).pipe(Effect.ignore);
 
-const releaseLock = (held: Held): Effect.Effect<void> =>
+const releaseLock = (lock: Held): Effect.Effect<void> =>
 	Effect.tryPromise({
 		try: async () => {
-			const { lock } = held;
+			const sentinel = lock.lock;
 
-			held.released = true;
-			held.lock = undefined;
-			await lock?.release();
+			lock.released = true;
+			lock.lock = undefined;
+			await sentinel?.release();
 		},
 		catch: () => new WakeLockRefused(),
 	}).pipe(Effect.ignore);
 
-const wakeLock: Stream.Stream<Message> = Stream.unwrap(
-	Effect.acquireRelease(
-		Effect.sync((): Held => ({ lock: undefined, released: false })).pipe(
-			Effect.tap(requestLock)
-		),
-		releaseLock
-	).pipe(
-		Effect.map((held) =>
-			Stream.fromEventListener(document, "visibilitychange").pipe(
-				Stream.filter(
-					() =>
-						document.visibilityState === "visible" &&
-						(held.lock === undefined || held.lock.released)
-				),
-				Stream.mapEffect(() => requestLock(held)),
-				Stream.drain
+const wakeLock: Stream.Stream<RoomMessage> = inBrowser(() =>
+	Stream.unwrap(
+		Effect.acquireRelease(
+			Effect.sync((): Held => ({ lock: undefined, released: false })).pipe(
+				Effect.tap(requestLock)
+			),
+			releaseLock
+		).pipe(
+			Effect.map((lock) =>
+				Stream.fromEventListener(document, "visibilitychange").pipe(
+					Stream.filter(
+						() =>
+							document.visibilityState === "visible" &&
+							(lock.lock === undefined || lock.lock.released)
+					),
+					Stream.mapEffect(() => requestLock(lock)),
+					Stream.drain
+				)
 			)
 		)
 	)
 );
 
-const sleepClock: Stream.Stream<Message> = Stream.tick(SLEEP_TICK).pipe(
+const sleepClock: Stream.Stream<RoomMessage> = Stream.tick(SLEEP_TICK).pipe(
 	Stream.mapEffect(() => Clock.currentTimeMillis),
-	Stream.map((now) => Message.SleepTimerTicked({ now }))
+	Stream.map((now) => RoomMessage.SleepTimerTicked({ now }))
 );
 
-const sleepEnd = (endsAt: number): Stream.Stream<Message> =>
+const sleepEnd = (endsAt: number): Stream.Stream<RoomMessage> =>
 	Stream.fromEffect(
 		Clock.currentTimeMillis.pipe(
 			Effect.flatMap((now) =>
 				Effect.sleep(Duration.millis(Math.max(0, endsAt - now)))
 			),
-			Effect.as(Message.SleepTimerFired())
+			Effect.as(RoomMessage.SleepTimerFired())
 		)
 	);
 
-export const roomSubscriptions: Subscription.Subscriptions<
-	Model,
-	Message,
-	Reader
-> = Subscription.make<Model, Message, Reader>()((entry) => ({
-	roomKeys: entry(
-		{ kind: Schema.Option(KindName), isPaged: Schema.Boolean },
-		{
-			modelToDependencies: (model) => ({
-				kind: kindOpen(model),
-				isPaged: isPagedRead(model),
-			}),
-			dependenciesToStream: ({ kind, isPaged: paged }) =>
-				Option.match(kind, {
-					onNone: () => Stream.empty,
-					onSome: (open) =>
-						Dom.streamFromKeyBindings<Message>({
-							bindings: (paged ? PAGED_BINDINGS : BINDINGS)[open],
-						}),
-				}),
-		}
-	),
-	roomSpace: entry(
-		{ isAligned: Schema.Boolean },
-		{
-			modelToDependencies: (model) => ({
-				isAligned: Option.exists(
-					kindOpen(model),
-					(kind) => kind === "synced" || kind === "audio"
-				),
-			}),
-			dependenciesToStream: ({ isAligned }) =>
-				isAligned ? spaces : Stream.empty,
-		}
-	),
-	roomEscape: entry(
-		{ isArmed: Schema.Boolean },
-		{
-			modelToDependencies: (model) => ({
-				isArmed:
-					Option.isNone(model.confirm) &&
-					Option.exists(
-						model.room,
-						(room) => room.chromeHidden || Option.isSome(room.openPanel)
-					),
-			}),
-			dependenciesToStream: ({ isArmed }) => (isArmed ? escapes : Stream.empty),
-		}
-	),
-	roomChrome: entry(
-		{ isRead: Schema.Boolean, hidden: Schema.Boolean },
-		{
-			modelToDependencies: (model) => ({
-				isRead:
-					!isPagedRead(model) &&
-					Option.exists(
-						model.room,
-						(room) =>
-							Option.isNone(room.openPanel) &&
-							Option.exists(kindIn(room), isReadKind)
-					),
-				hidden: Option.exists(model.room, (room) => room.chromeHidden),
-			}),
-			dependenciesToStream: ({ isRead, hidden }) =>
-				isRead ? chromeScrolls(hidden) : Stream.empty,
-		}
-	),
-	roomYield: entry(
-		{ isFollowed: Schema.Boolean },
-		{
-			modelToDependencies: (model) => ({
-				isFollowed:
-					!isPagedRead(model) &&
-					Option.exists(
-						model.room,
-						(room) =>
-							room.isPlaying &&
-							room.isFollowing &&
-							Option.exists(kindIn(room), (kind) => kind === "synced")
-					),
-			}),
-			dependenciesToStream: ({ isFollowed }) =>
-				isFollowed ? yields : Stream.empty,
-		}
-	),
-	roomResume: entry(
-		{ isAway: Schema.Boolean },
-		{
-			modelToDependencies: (model) => ({
-				isAway:
-					!isPagedRead(model) &&
-					Option.exists(
-						model.room,
-						(room) =>
-							room.isPlaying &&
-							!room.isFollowing &&
-							Option.isNone(room.openPanel) &&
-							Option.exists(kindIn(room), (kind) => kind === "synced")
-					),
-			}),
-			dependenciesToStream: ({ isAway }) => (isAway ? resumes : Stream.empty),
-		}
-	),
-	roomLifecycle: entry(
-		{ isOpen: Schema.Boolean },
-		{
-			modelToDependencies: (model) => ({
-				isOpen: Option.isSome(Option.flatMap(model.room, kindIn)),
-			}),
-			dependenciesToStream: ({ isOpen }) => (isOpen ? lifecycle : Stream.empty),
-		}
-	),
-	roomWakeLock: entry(
-		{ isAwake: Schema.Boolean },
-		{
-			modelToDependencies: (model) => ({
-				isAwake: Option.exists(
-					model.room,
-					(room) =>
-						room.isPlaying &&
-						Option.exists(kindIn(room), (kind) => kind === "synced")
-				),
-			}),
-			dependenciesToStream: ({ isAwake }) =>
-				isAwake ? wakeLock : Stream.empty,
-		}
-	),
-	roomSleep: entry(
-		{ isSet: Schema.Boolean, endsAt: Schema.Option(Schema.Finite) },
-		{
-			modelToDependencies: (model) => ({
-				isSet: Option.exists(model.room, (room) =>
-					Option.isSome(room.sleepMinutes)
-				),
-				endsAt: Option.flatMap(model.room, (room) => room.sleepEndsAt),
-			}),
-			dependenciesToStream: ({ isSet, endsAt }) => {
-				if (!isSet) {
-					return Stream.empty;
-				}
+const sleeping = (endsAt: number | null): Stream.Stream<RoomMessage> =>
+	endsAt === null ? sleepClock : Stream.merge(sleepClock, sleepEnd(endsAt));
 
-				return Option.match(endsAt, {
-					onNone: () => sleepClock,
-					onSome: (end) => Stream.merge(sleepClock, sleepEnd(end)),
-				});
-			},
-		}
-	),
-}));
+export interface RoomContext {
+	readonly appearance: Appearance;
+}
+
+export type RoomSubscription = Subscription.Subscription<RoomMessage>;
+
+const roomKeys = (room: Room, context: RoomContext): RoomSubscription | false =>
+	Option.match(kindOpen(room), {
+		onNone: () => false,
+		onSome: (kind) =>
+			Subscription.make(
+				"roomKeys",
+				[kind, isPagedRead(room, context)],
+				([open, paged]) =>
+					keyBindings((paged ? PAGED_BINDINGS : BINDINGS)[open])
+			),
+	});
+
+const isAligned = (room: Room): boolean =>
+	Option.exists(
+		kindOpen(room),
+		(kind) => kind === "synced" || kind === "audio"
+	);
+
+const isArmed = (room: Room): boolean =>
+	Option.isNone(room.confirm) &&
+	(room.chromeHidden || Option.isSome(room.openPanel));
+
+const isRead = (room: Room, context: RoomContext): boolean =>
+	!isPagedRead(room, context) &&
+	Option.isNone(room.openPanel) &&
+	Option.exists(kindIn(room), isReadKind);
+
+const isFollowed = (room: Room, context: RoomContext): boolean =>
+	!isPagedRead(room, context) &&
+	room.isPlaying &&
+	room.isFollowing &&
+	Option.exists(kindIn(room), isSyncedKind);
+
+const isAway = (room: Room, context: RoomContext): boolean =>
+	!isPagedRead(room, context) &&
+	room.isPlaying &&
+	!room.isFollowing &&
+	Option.isNone(room.openPanel) &&
+	Option.exists(kindIn(room), isSyncedKind);
+
+const isAwake = (room: Room): boolean =>
+	room.isPlaying && Option.exists(kindIn(room), isSyncedKind);
+
+export const roomSubscriptions = (
+	room: Room,
+	context: RoomContext
+): ReadonlyArray<RoomSubscription | false> => [
+	roomKeys(room, context),
+	isAligned(room) && Subscription.make("roomSpace", spaces),
+	isArmed(room) && Subscription.make("roomEscape", escapes),
+	isRead(room, context) &&
+		Subscription.make("roomChrome", room.chromeHidden, chromeScrolls),
+	isFollowed(room, context) && Subscription.make("roomYield", yields),
+	isAway(room, context) && Subscription.make("roomResume", resumes),
+	Option.isSome(kindIn(room)) && Subscription.make("roomLifecycle", lifecycle),
+	isAwake(room) && Subscription.make("roomWakeLock", wakeLock),
+	Option.isSome(room.sleepMinutes) &&
+		Subscription.make(
+			"roomSleep",
+			Option.getOrNull(room.sleepEndsAt),
+			sleeping
+		),
+];

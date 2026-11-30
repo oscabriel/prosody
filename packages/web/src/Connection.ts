@@ -1,46 +1,73 @@
-import { Duration, Effect, Stream } from "effect";
-import { HttpClient } from "effect/http";
-import { Command } from "foldkit";
-import { modifyFields } from "foldkit/struct";
+import type { Command, Component, Router } from "@effect/ui";
+import { HtmlSubscription } from "@effect/ui/html";
 
-import { Message } from "./Model.ts";
-import type { Model } from "./Model.ts";
-import type { Return } from "./Steps.ts";
+import type {
+	FetchMe,
+	LeaveSignedOut,
+	ReloadAs,
+	SignOut,
+	TryAgain,
+} from "./AuthCommands.ts";
+import { TryAgain as TryAgainCommand } from "./AuthCommands.ts";
+import { HubMessage } from "./HubContract.ts";
+import type { HubModel } from "./HubContract.ts";
+import type {
+	FinishBook,
+	KeepPlace,
+	OpenBook,
+	RealignNarration,
+	RemakeCopy,
+	SetAside,
+} from "./Prosody.ts";
 
-const TRY_AGAIN_AFTER = Duration.seconds(5);
+export type HubServices =
+	| FetchMe
+	| TryAgain
+	| SignOut
+	| LeaveSignedOut
+	| ReloadAs
+	| KeepPlace
+	| OpenBook
+	| FinishBook
+	| SetAside
+	| RealignNarration
+	| RemakeCopy
+	| Router.Replace;
 
-const isAnswering = Effect.flatMap(HttpClient.HttpClient, (client) =>
-	client.head("/")
-).pipe(
-	Effect.map((response) => response.status >= 200 && response.status < 300),
-	Effect.timeout(TRY_AGAIN_AFTER),
-	Effect.orElseSucceed(() => false)
-);
+export type HubCommand = Command.Command<
+	HubMessage | Component.Noop,
+	HubServices
+>;
 
-const TryAgain = Command.define("TryAgain", {
-	messages: [Message.WentOnline],
-	execute: isAnswering.pipe(
-		Effect.delay(TRY_AGAIN_AFTER),
-		Effect.repeat({ until: (isUp) => isUp }),
-		Effect.as(Message.WentOnline())
-	),
-});
+export interface HubNext {
+	readonly model: HubModel;
+	readonly commands: ReadonlyArray<HubCommand>;
+}
 
-export const lostConnection = (model: Model): Return =>
+export const stay = (model: HubModel): HubNext => ({ model, commands: [] });
+
+export const doing = (
+	model: HubModel,
+	...commands: ReadonlyArray<HubCommand>
+): HubNext => ({ model, commands });
+
+export const andThen = (
+	first: HubNext,
+	then: (model: HubModel) => HubNext
+): HubNext => {
+	const second = then(first.model);
+
+	return {
+		model: second.model,
+		commands: [...first.commands, ...second.commands],
+	};
+};
+
+export const lostConnection = (model: HubModel): HubNext =>
 	model.isOnline
-		? {
-				model: modifyFields(model, { isOnline: () => false }),
-				commands: [TryAgain()],
-			}
-		: { model };
+		? doing({ ...model, isOnline: false }, TryAgainCommand.make())
+		: stay(model);
 
-export const networkChanges = Stream.suspend(() =>
-	Stream.merge(
-		Stream.fromEventListener(window, "online").pipe(
-			Stream.map(() => Message.WentOnline())
-		),
-		Stream.fromEventListener(window, "offline").pipe(
-			Stream.map(() => Message.WentOffline())
-		)
-	)
+export const networkChanges = HtmlSubscription.onConnectivity((online) =>
+	online ? HubMessage.WentOnline() : HubMessage.WentOffline()
 );

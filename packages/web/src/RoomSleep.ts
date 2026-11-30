@@ -1,12 +1,10 @@
 import { Option } from "effect";
-import { modifyFields } from "foldkit/struct";
 
 import { Book } from "./Model.ts";
-import type { Model, Room } from "./Model.ts";
 import { Pause } from "./Player.ts";
-import { chapterOf } from "./Steps.ts";
-import type { Return } from "./Steps.ts";
-import { showToast } from "./Ui.ts";
+import type { Room } from "./RoomContract.ts";
+import { chapterOf, toast } from "./Steps.ts";
+import type { Step } from "./Steps.ts";
 
 const MINUTE = 60_000;
 
@@ -61,53 +59,38 @@ export const sleepLabel = (room: Room): string => {
 	});
 };
 
-export const fallAsleep = (model: Model): Return =>
-	Option.match(model.room, {
-		onNone: () => ({ model }),
-		onSome: (room) => {
-			if (!isSleepSet(room)) {
-				return { model };
-			}
+export const fallAsleep = (room: Room): Step => {
+	if (!isSleepSet(room)) {
+		return [room, []];
+	}
 
-			const rested = modifyFields(model, {
-				room: () => Option.some(awake(room)),
-			});
+	const rested = awake(room);
 
-			return room.isPlaying
-				? {
-						model: showToast(rested, "Paused by the sleep timer"),
-						commands: [Pause()],
-					}
-				: { model: rested };
+	return room.isPlaying
+		? [rested, [toast("Paused by the sleep timer"), Pause.make()]]
+		: [rested, []];
+};
+
+export const sleepClocked = (room: Room, now: number): Step =>
+	Option.match(room.sleepMinutes, {
+		onNone: (): Step => [room, []],
+		onSome: (minutes): Step => {
+			const endsAt = Option.getOrElse(
+				room.sleepEndsAt,
+				() => now + minutes * MINUTE
+			);
+
+			return now >= endsAt
+				? fallAsleep(room)
+				: [
+						{
+							...room,
+							sleepEndsAt: Option.some(endsAt),
+							sleepLeft: Option.some(minutesLeft(endsAt, now)),
+						},
+						[],
+					];
 		},
-	});
-
-export const sleepClocked = (model: Model, now: number): Return =>
-	Option.match(model.room, {
-		onNone: () => ({ model }),
-		onSome: (room) =>
-			Option.match(room.sleepMinutes, {
-				onNone: () => ({ model }),
-				onSome: (minutes) => {
-					const endsAt = Option.getOrElse(
-						room.sleepEndsAt,
-						() => now + minutes * MINUTE
-					);
-
-					return now >= endsAt
-						? fallAsleep(model)
-						: {
-								model: modifyFields(model, {
-									room: () =>
-										Option.some({
-											...room,
-											sleepEndsAt: Option.some(endsAt),
-											sleepLeft: Option.some(minutesLeft(endsAt, now)),
-										}),
-								}),
-							};
-				},
-			}),
 	});
 
 const chapterIn = (room: Room): number =>
@@ -129,19 +112,11 @@ const playedOn = (before: Room, after: Room): boolean => {
 	);
 };
 
-export const sleptThrough = (
-	model: Model,
-	before: Option.Option<Room>,
-	at: number
-): Return =>
-	Option.match(Option.product(before, model.room), {
-		onNone: () => ({ model }),
-		onSome: ([was, room]) => {
-			const isOver = Option.exists(room.sleepEndsAt, (endsAt) => at >= endsAt);
+export const sleptThrough = (was: Room, room: Room, at: number): Step => {
+	const isOver = Option.exists(room.sleepEndsAt, (endsAt) => at >= endsAt);
 
-			const isChapterOver =
-				room.sleepEndOfChapter && was.isPlaying && playedOn(was, room);
+	const isChapterOver =
+		room.sleepEndOfChapter && was.isPlaying && playedOn(was, room);
 
-			return isOver || isChapterOver ? fallAsleep(model) : { model };
-		},
-	});
+	return isOver || isChapterOver ? fallAsleep(room) : [room, []];
+};

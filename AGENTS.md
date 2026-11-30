@@ -53,13 +53,14 @@ Before changing any area, scan the titles in `docs/adr/` and `docs/issues/` and 
 Additional area docs:
 
 - **Acquiring (`docs/acquiring/`):** Read before changing `packages/domain/src/Acquisition`, the desk or shelving.
-- **Public site (`packages/site`):** A Foldkit app built to static pages from Markdown files in `packages/site/content`. Serve it locally with `pnpm --filter @prosody/site dev` and deploy it to Cloudflare (independently of the host stack) with `pnpm --filter @prosody/site run deploy`. Pages are written for readers in the glossary's terms and never name what the desk fetches through. When app behaviour changes, update the matching page in the same commit.
+- **Public site (`packages/site`):** An Effect UI app prerendered to static pages from Markdown files in `packages/site/content`. Serve it locally with `pnpm --filter @prosody/site dev` and deploy it to Cloudflare (independently of the host stack) with `pnpm --filter @prosody/site run deploy`. Pages are written for readers in the glossary's terms and never name what the desk fetches through. When app behaviour changes, update the matching page in the same commit.
 
 ## Architecture and APIs
 
 - **Pure domain package.** `packages/domain/src/**` may import only `effect` and `@alchemy.run/domain`, enforced by `no-restricted-imports` in `oxlint.config.ts`.
 - **Effect 4.** Read `node_modules/effect/AGENTS.md` before writing Effect code; Effect 4 differs significantly from v3. Before using an Effect module marked unstable, add it to `allowedUnstableApis` in `tsconfig.base.json`.
 - **Effect service shape.** Follow the conventions encoded in `tools/oxlint/anti-slop/effect`. Where those rules disagree with `node_modules/effect/AGENTS.md`, Effect's guide wins.
+- **Effect UI.** `@effect/ui`, `@effect/ui-kit` and `@effect/ui-devtools` are pre-release snapshots pinned to one commit in the `pnpm-workspace.yaml` catalog ([issue 0017](docs/issues/0017-effect-ui-is-a-pre-release-snapshot.md)). Read `packages/web/node_modules/@effect/ui/AGENTS.md` before writing UI code. All three are listed in `allowedExperimentalApis` in `tsconfig.base.json`, and `effect/reactivity` is in `allowedUnstableApis`. [ADR 0055](docs/adr/0055-the-interface-runs-on-effect-ui.md) records how both apps are built on it.
 - **Alchemy.** `@alchemy.run/domain` and `@alchemy.run/effect-cluster` are pre-release betas (`2.0.0-beta.87`). Read the installed source in `node_modules` and Alchemy's docs for its domain, cluster and docker packages before writing against them. Keep Alchemy on the newest release.
 
 ## Checks and tooling

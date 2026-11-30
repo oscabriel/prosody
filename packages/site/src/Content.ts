@@ -1,13 +1,11 @@
-import * as Markdown from "@foldkit/markdown";
-import type { MarkdownDocument } from "@foldkit/markdown";
+import { Markdown } from "@effect/ui/html";
 import { Schema } from "effect";
 
 import { Frontmatter } from "./Frontmatter.ts";
-import { docRouter, docsRouter, postRouter } from "./Route.ts";
 
-interface Written {
-	readonly default: unknown;
-	readonly frontmatter: unknown;
+export interface Written {
+	readonly default: Markdown.DocumentEncoded;
+	readonly frontmatter: Readonly<Record<string, string>> | undefined;
 }
 
 export interface Page {
@@ -16,14 +14,21 @@ export interface Page {
 	readonly summary: string;
 	readonly order: number;
 	readonly date: string;
-	readonly document: MarkdownDocument;
+	readonly document: Markdown.Document;
+}
+
+export interface Content {
+	readonly docs: ReadonlyArray<Page>;
+	readonly posts: ReadonlyArray<Page>;
+	readonly docOf: (slug: string) => Page | undefined;
+	readonly postOf: (slug: string) => Page | undefined;
 }
 
 export const FIRST = "index";
 
 const about = Schema.decodeUnknownSync(Frontmatter);
 
-const pagesOf = (written: Record<string, Written>): Array<Page> =>
+const pagesOf = (written: Readonly<Record<string, Written>>): Array<Page> =>
 	Object.entries(written).map(([path, file]) => {
 		const { title, summary, order, date } = about(file.frontmatter);
 
@@ -37,21 +42,20 @@ const pagesOf = (written: Record<string, Written>): Array<Page> =>
 		};
 	});
 
-export const DOCS = pagesOf(
-	import.meta.glob<Written>("../content/docs/*.md", { eager: true })
-).toSorted((a, b) => a.order - b.order);
+export const contentOf = (
+	docs: Readonly<Record<string, Written>>,
+	posts: Readonly<Record<string, Written>>
+): Content => {
+	const sortedDocs = pagesOf(docs).toSorted((a, b) => a.order - b.order);
 
-export const POSTS = pagesOf(
-	import.meta.glob<Written>("../content/blog/*.md", { eager: true })
-).toSorted((a, b) => b.date.localeCompare(a.date));
+	const sortedPosts = pagesOf(posts).toSorted((a, b) =>
+		b.date.localeCompare(a.date)
+	);
 
-export const docOf = (slug: string): Page | undefined =>
-	DOCS.find((page) => page.slug === slug);
-
-export const postOf = (slug: string): Page | undefined =>
-	POSTS.find((page) => page.slug === slug);
-
-export const docHref = (page: Page): string =>
-	page.slug === FIRST ? docsRouter() : docRouter({ slug: page.slug });
-
-export const postHref = (page: Page): string => postRouter({ slug: page.slug });
+	return {
+		docs: sortedDocs,
+		posts: sortedPosts,
+		docOf: (slug) => sortedDocs.find((page) => page.slug === slug),
+		postOf: (slug) => sortedPosts.find((page) => page.slug === slug),
+	};
+};

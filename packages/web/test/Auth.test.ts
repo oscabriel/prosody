@@ -1,111 +1,94 @@
-import * as DomainFoldkit from "@alchemy.run/domain/Foldkit";
+import { Component } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
+import { Locator, Story } from "@effect/ui/testing";
 import { assert, describe, expect, it } from "@effect/vitest";
-import { WorkId } from "@prosody/domain/Library/Work.id";
+import { KeepPlace as KeepPlaceCommand } from "@prosody/domain/Reading/KeepPlace.command";
 import { readingOf } from "@prosody/domain/Reading/Reading.id";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
 import { SignedOut } from "@prosody/domain/Session.middleware";
 import { Effect, Fiber, Option, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
+import { AsyncResult } from "effect/reactivity";
 import { TestClock } from "effect/testing";
-import { Scene } from "foldkit";
-import { UrlRequest } from "foldkit/navigation";
-import { fromString } from "foldkit/url";
 
-import { DEFAULT_APPEARANCE } from "../src/Appearance.ts";
-import { loginView } from "../src/Auth.ts";
-import { ANSWER_WITHIN, fetchMe, reasonOf } from "../src/AuthApi.ts";
-import { FocusAuthField } from "../src/AuthUpdate.ts";
-import { deskView } from "../src/Desk.ts";
-import { canWatchWanted, isWatching, update } from "../src/Main.ts";
+import { AccountSections } from "../src/Account.ts";
+import { INITIAL_ACCOUNT_SECTIONS } from "../src/AccountUpdate.ts";
+import { AuthPage, inviteCheckOf, oidcHref } from "../src/Auth.ts";
+import { ANSWER_WITHIN, AuthApi, reasonOf } from "../src/AuthApi.ts";
+import { AuthProblem } from "../src/AuthCommands.ts";
+import { AuthMessage, authUpdate, FocusAuthField } from "../src/AuthUpdate.ts";
+import type { AuthContext } from "../src/AuthUpdate.ts";
+import { DeskPage } from "../src/Desk.ts";
+import { Load } from "../src/HardNavigation.ts";
 import {
-	AuthState,
-	Book,
-	DEFAULT_DESK_UI,
-	DEFAULT_SHELF_UI,
-	EMPTY_ACCOUNT,
-	EMPTY_AUTH_FORM,
-	InviteCheck,
-	Message,
-	Model,
-} from "../src/Model.ts";
-import type { AuthUser, Me, Places } from "../src/Model.ts";
+	canWatchWanted,
+	hubShared,
+	hubUpdate,
+	isWatching,
+	screenOf,
+} from "../src/Hub.ts";
+import {
+	AuthMode,
+	HubKey,
+	HubMessage,
+	HubRequest,
+	Screen,
+} from "../src/HubContract.ts";
+import type { HubModel, HubShared, RoomReport } from "../src/HubContract.ts";
+import { AuthState, EMPTY_AUTH_FORM, InviteCheck } from "../src/Model.ts";
+import type { AuthForm, AuthUser, Me, Places } from "../src/Model.ts";
 import { bookMenuView } from "../src/Moves.ts";
-import { sendMove } from "../src/Nightstand.ts";
+import { moveRequestsOf } from "../src/Nightstand.ts";
 import { placesStoreOf, sendWaiting } from "../src/Places.ts";
-import { Prosody } from "../src/Prosody.ts";
-import { AppRoute, loginQueryOf, urlToAppRoute } from "../src/Route.ts";
+import { failureOf, KeepPlaceOutcome } from "../src/Prosody.ts";
+import { RoomMessage } from "../src/RoomContract.ts";
+import { hubChanged, updateRoom } from "../src/RoomUpdate.ts";
+import { AppRoute, loginQueryOf } from "../src/Route.ts";
 import { roomOf } from "../src/Steps.ts";
-import type { Commands } from "../src/Steps.ts";
-import { ADA, BEA, adminAda, readerBea, signedInAs } from "./Readers.ts";
+import { ConfirmBackdrop, HideBrokenCover } from "../src/Ui.ts";
+import {
+	audioContents,
+	baseHubModel,
+	baseHubShared,
+	CARL,
+	hubModelAs,
+	hubSharedAs,
+	openRoomFixture,
+	routeAt,
+	signedOutHubModel,
+} from "./Fixtures.ts";
+import { ADA, BEA, adminAda, readerBea } from "./Readers.ts";
 
-const urlOf = (path: string) =>
-	Option.getOrThrow(fromString(`https://example.com${path}`));
+interface Named {
+	readonly name: string;
+}
 
-const routeOf = (path: string) => urlToAppRoute(urlOf(path));
+interface Issued extends Named {
+	readonly args?: unknown;
+}
 
-const base = Model.make({
-	route: AppRoute.Shelf(),
-	commandIds: DomainFoldkit.CommandIds.make({ session: "s", sent: 0 }),
-	isOnline: true,
-	places: {},
-	copies: {},
-	copying: Option.none(),
-	shelf: Option.none(),
-	hasAnswered: false,
-	error: Option.none(),
-	nightstand: Option.none(),
-	room: Option.none(),
-	wanted: Option.none(),
-	desk: {
-		title: "",
-		author: "",
-		correcting: Option.none(),
-		problem: Option.none(),
-	},
-	appearance: DEFAULT_APPEARANCE,
-	systemDark: false,
-	toast: Option.none(),
-	confirm: Option.none(),
-	announcement: "",
-	shelfUi: DEFAULT_SHELF_UI,
-	deskUi: DEFAULT_DESK_UI,
-});
-
-const as = (user: AuthUser, change: Partial<Model> = {}) =>
-	Model.make({ ...base, ...signedInAs(user), ...change });
-
-const names = (commands: ReadonlyArray<{ readonly name: string }>) =>
+const names = (commands: ReadonlyArray<Named>) =>
 	commands.map((command) => command.name);
+
+const argsOf = (commands: ReadonlyArray<Issued>) =>
+	commands.map((command) => command.args);
 
 const Targeted = Schema.Struct({ target: Schema.String });
 
-const targetsOf = (commands: Commands) =>
+const targetsOf = (commands: ReadonlyArray<Issued>) =>
 	commands.map((command) =>
 		Option.getOrUndefined(Schema.decodeUnknownOption(Targeted)(command.args))
 	);
 
-const openCarl = {
-	...roomOf("w-carl", false, 1),
-	book: Book.Open({
-		contents: {
-			audio: "audio.m4b",
-			sections: [],
-			chapters: [],
-			cover: null,
-			pictures: [],
-			headings: [],
-		},
-		timeline: [],
-	}),
-};
+const REPLACE = "@effect/ui/Router/Replace";
 
-const carlMenuView = (model: Model, h: Parameters<typeof bookMenuView>[2]) =>
-	bookMenuView(model, openCarl, h);
+const RELOAD = "ReloadAs";
 
-const COVER_MOUNT = { name: "HideBrokenCover" };
+const LOAD = "prosody/HardNavigation/Load";
 
 const waiting: Places = {
-	"w-carl": {
+	[CARL]: {
 		sentence: Sentence.make("OEBPS/ch1.xhtml#ps-2"),
 		time: null,
 		page: null,
@@ -115,22 +98,6 @@ const waiting: Places = {
 	},
 };
 
-const Denied = Schema.TaggedStruct("Denied", { error: Schema.Any });
-
-const deniedKeep = Message.ReceivedResult({
-	result: Prosody.Message.FailedKeepPlace({
-		commandId: "s:1",
-		failure: Denied.make({ error: new SignedOut() }),
-	}),
-});
-
-const signedInMe = (user: AuthUser) =>
-	Message.ReceivedMe({ me: meFor(Option.some(user)) });
-
-const hanging = HttpClient.make(() => Effect.never).pipe(
-	HttpClient.mapRequest(HttpClientRequest.prependUrl("https://example.com"))
-);
-
 const meFor = (user: Option.Option<AuthUser>): Me => ({
 	user,
 	session: Option.none(),
@@ -139,15 +106,100 @@ const meFor = (user: Option.Option<AuthUser>): Me => ({
 	oidc: Option.none(),
 });
 
+const signedInMe = (user: AuthUser) =>
+	HubMessage.ReceivedMe({ me: meFor(Option.some(user)) });
+
+const signedOutMe = HubMessage.ReceivedMe({ me: meFor(Option.none()) });
+
+const deniedKeep = HubMessage.ReceivedKeepPlace({
+	outcome: KeepPlaceOutcome.Failed({
+		commandId: "s:1",
+		failure: failureOf(KeepPlaceCommand).Denied({ error: new SignedOut() }),
+	}),
+});
+
+const listening: ReadonlyArray<RoomReport> = [
+	{ isListening: true, toastOver: "dock", panelBeside: "nothing" },
+];
+
+const paused: ReadonlyArray<RoomReport> = [
+	{ isListening: false, toastOver: "dock", panelBeside: "nothing" },
+];
+
+const step = (
+	model: HubModel,
+	message: HubMessage,
+	reports: ReadonlyArray<RoomReport> = []
+) => hubUpdate(model, message, reports);
+
+const hanging = HttpClient.make(() => Effect.never).pipe(
+	HttpClient.mapRequest(HttpClientRequest.prependUrl("https://example.com"))
+);
+
+const DESK = AppRoute.Desk();
+
+const inCarl = AppRoute.Room({ params: { work: CARL } });
+
+const openCarl = openRoomFixture(CARL);
+
+const MenuProbe = Html.component({
+	name: "MenuProbe",
+	props: Schema.Struct({}),
+	model: Schema.Null,
+	message: RoomMessage,
+	reads: { hub: HubKey },
+	restore: false,
+}).make({
+	init: () => null,
+	update: ($) => $.model,
+	view: (h) => bookMenuView(h, h.reads.hub, openCarl),
+});
+
+const signedOutWithSso: HubShared = hubShared(
+	signedOutHubModel({
+		auth: AuthState.SignedOut({
+			setupRequired: false,
+			localAuth: true,
+			oidc: Option.some({ displayName: "Pocket ID" }),
+		}),
+	})
+);
+
+const loginMode = (redirect: string) =>
+	AuthMode.Login({ redirect, ssoFailed: false });
+
+const loginAt = (redirect: string): AuthContext => ({
+	mode: loginMode(redirect),
+	isOnline: true,
+	invite: Option.none(),
+});
+
+const SETUP: AuthContext = {
+	mode: AuthMode.Setup(),
+	isOnline: true,
+	invite: Option.none(),
+};
+
+const filling = (form: Partial<AuthForm>): AuthForm => ({
+	...EMPTY_AUTH_FORM,
+	...form,
+});
+
+const signedOutShared = hubShared(signedOutHubModel());
+
+const passwordForm = HtmlLocator.role("form", {
+	name: "Sign in with a password",
+});
+
 describe("the sign-in routes", () => {
 	it("read the login page, its way back and a failed sign-on", () => {
-		expect(routeOf("/login?redirect=%2Fdesk&error=sso")).toStrictEqual(
-			AppRoute.Login()
-		);
+		const route = routeAt("/login?redirect=%2Fdesk&error=sso");
 
-		expect(
-			loginQueryOf(urlOf("/login?redirect=%2Fdesk&error=sso"))
-		).toStrictEqual({ redirect: "/desk", ssoFailed: true });
+		expect(AppRoute.guards.Login(route)).toBeTruthy();
+		expect(AppRoute.guards.Login(route) && loginQueryOf(route)).toStrictEqual({
+			redirect: "/desk",
+			ssoFailed: true,
+		});
 	});
 
 	it.each([
@@ -158,160 +210,145 @@ describe("the sign-in routes", () => {
 		"%2F%09%2Fevil.test",
 		"%2F%0A%2Fevil.test",
 	])("go home instead of following the way back %s", (redirect) => {
-		expect(loginQueryOf(urlOf(`/login?redirect=${redirect}`))).toStrictEqual({
+		const route = routeAt(`/login?redirect=${redirect}`);
+
+		expect(AppRoute.guards.Login(route) && loginQueryOf(route)).toStrictEqual({
 			redirect: "/",
 			ssoFailed: false,
 		});
 	});
 
 	it("leave the app for single sign-on instead of routing to it", () => {
-		const { commands } = update(
-			base,
-			Message.ClickedLink({
-				request: UrlRequest.Internal({
-					url: urlOf("/auth/oidc/start?redirect=%2Fdesk"),
-				}),
-			})
+		const href = "/auth/oidc/start?redirect=%2Fdesk";
+
+		const next = authUpdate(
+			EMPTY_AUTH_FORM,
+			AuthMessage.ClickedSso({ href }),
+			loginAt("/desk")
 		);
 
-		expect(names(commands ?? [])).toStrictEqual(["Leave"]);
+		expect(names(next.commands)).toStrictEqual([LOAD]);
+		expect(argsOf(next.commands)).toStrictEqual([{ href }]);
 	});
 
 	it("read setup, an invite and the account page", () => {
-		expect(routeOf("/setup")).toStrictEqual(AppRoute.Setup());
-		expect(routeOf("/invite/abc_123")).toStrictEqual(
-			AppRoute.Invite({ token: "abc_123" })
+		expect(routeAt("/setup")).toStrictEqual(AppRoute.Setup());
+		expect(routeAt("/invite/abc_123")).toStrictEqual(
+			AppRoute.Invite({ params: { token: "abc_123" } })
 		);
-		expect(routeOf("/account")).toStrictEqual(AppRoute.Account());
+		expect(routeAt("/account")).toStrictEqual(AppRoute.Account());
 	});
 });
 
 describe("what a reader may see and do", () => {
 	it("watch the desk only as an admin", () => {
-		const route = AppRoute.Desk();
-
-		expect(canWatchWanted(as(adminAda, { route }))).toBeTruthy();
-		expect(canWatchWanted(as(readerBea, { route }))).toBeFalsy();
+		expect(canWatchWanted(hubSharedAs(adminAda, { route: DESK }))).toBeTruthy();
+		expect(canWatchWanted(hubSharedAs(readerBea, { route: DESK }))).toBeFalsy();
 	});
 
 	it("watch nothing until someone is signed in", () => {
-		expect(isWatching(base)).toBeFalsy();
-		expect(isWatching(as(readerBea))).toBeTruthy();
+		expect(isWatching(baseHubShared)).toBeFalsy();
+		expect(isWatching(hubSharedAs(readerBea))).toBeTruthy();
 	});
 
-	it("tell a reader the desk is for admins", () => {
-		expect(() => {
-			Scene.scene(
-				{ update, view: deskView },
-				Scene.given(as(readerBea, { route: AppRoute.Desk() })),
-				Scene.expect(Scene.text("The desk is for admins")).toExist(),
-				Scene.expect(Scene.text("Want it")).toBeAbsent()
-			);
-		}).not.toThrow();
-	});
+	it.effect("tell a reader the desk is for admins", () =>
+		Effect.gen(function* () {
+			const s = yield* HtmlScene.make(DeskPage, {});
 
-	it("show an admin the desk itself", () => {
-		expect(() => {
-			Scene.scene(
-				{ update, view: deskView },
-				Scene.given(as(adminAda, { route: AppRoute.Desk() })),
-				Scene.expect(Scene.text("Want it")).toExist(),
-				Scene.expect(Scene.text("The desk is for admins")).toBeAbsent()
-			);
-		}).not.toThrow();
-	});
+			s.shared(HubKey, hubSharedAs(readerBea, { route: DESK }))
+				.expect(Locator.text("The desk is for admins"))
+				.toExist()
+				.expect(Locator.text("Want it"))
+				.toBeAbsent();
+		})
+	);
 
-	it.each([
-		["while Prosody is still being asked", base],
-		["offline with no saved reader", Model.make({ ...base, isOnline: false })],
-	])("keep the desk closed %s", (_situation, model) => {
-		expect(() => {
-			Scene.scene(
-				{ update, view: deskView },
-				Scene.given(Model.make({ ...model, route: AppRoute.Desk() })),
-				Scene.expect(Scene.text("The desk is for admins")).toExist(),
-				Scene.expect(Scene.text("Want it")).toBeAbsent()
-			);
-		}).not.toThrow();
-	});
+	it.effect("show an admin the desk itself", () =>
+		Effect.gen(function* () {
+			const s = yield* HtmlScene.make(DeskPage, {});
 
-	it("offer to align a book again only to an admin", () => {
-		expect(() => {
-			Scene.scene(
-				{ update, view: carlMenuView },
-				Scene.given(as(readerBea, { room: Option.some(openCarl) })),
-				Scene.Mount.resolve(COVER_MOUNT, Message.CompletedCover()),
-				Scene.expect(Scene.text("Synced")).toExist(),
-				Scene.expect(Scene.text("Align it again…")).toBeAbsent()
-			);
-		}).not.toThrow();
+			s.shared(HubKey, hubSharedAs(adminAda, { route: DESK }))
+				.expectMount(ConfirmBackdrop())
+				.expect(Locator.text("Want it"))
+				.toExist()
+				.expect(Locator.text("The desk is for admins"))
+				.toBeAbsent();
+		})
+	);
 
-		expect(() => {
-			Scene.scene(
-				{ update, view: carlMenuView },
-				Scene.given(as(adminAda, { room: Option.some(openCarl) })),
-				Scene.Mount.resolve(COVER_MOUNT, Message.CompletedCover()),
-				Scene.expect(Scene.text("Align it again…")).toExist()
-			);
-		}).not.toThrow();
-	});
+	it.effect.each([
+		["while Prosody is still being asked", baseHubModel],
+		["offline with no saved reader", { ...baseHubModel, isOnline: false }],
+	] as const)("keep the desk closed %s", ([, model]) =>
+		Effect.gen(function* () {
+			const s = yield* HtmlScene.make(DeskPage, {});
+
+			s.shared(HubKey, hubShared({ ...model, route: DESK }))
+				.expect(Locator.text("The desk is for admins"))
+				.toExist()
+				.expect(Locator.text("Want it"))
+				.toBeAbsent();
+		})
+	);
+
+	it.effect("offer to align a book again only to an admin", () =>
+		Effect.gen(function* () {
+			const reader = yield* HtmlScene.make(MenuProbe, {});
+
+			reader
+				.shared(HubKey, hubSharedAs(readerBea))
+				.expectMount(HideBrokenCover())
+				.expect(Locator.text("Synced"))
+				.toExist()
+				.expect(Locator.text("Align it again…"))
+				.toBeAbsent();
+
+			const admin = yield* HtmlScene.make(MenuProbe, {});
+
+			admin
+				.shared(HubKey, hubSharedAs(adminAda))
+				.expectMount(HideBrokenCover())
+				.expect(Locator.text("Align it again…"))
+				.toExist();
+		})
+	);
 });
 
 describe("each reader's own readings", () => {
 	it("keep a waiting place under the reader who is signed in", () => {
-		const model = as(readerBea, {
-			places: {
-				"w-carl": {
-					sentence: Sentence.make("OEBPS/ch1.xhtml#ps-2"),
-					time: null,
-					page: null,
-					progress: null,
-					at: 2000,
-					commandId: "s:1",
-				},
-			},
-		});
-
-		const commands = sendWaiting(model);
+		const commands = sendWaiting(hubModelAs(readerBea, { places: waiting }));
 
 		expect(names(commands)).toStrictEqual(["KeepPlace"]);
 		expect(targetsOf(commands)).toStrictEqual([
-			{ target: readingOf(BEA, WorkId.make("w-carl")) },
+			{ target: readingOf(BEA, CARL) },
 		]);
 	});
 
 	it("send no place that belongs to another reader", () => {
-		const model = Model.make({
-			...as(readerBea),
+		const model = hubModelAs(readerBea, {
 			placesReader: Option.some(ADA),
-			places: {
-				"w-carl": {
-					sentence: Sentence.make("OEBPS/ch1.xhtml#ps-2"),
-					time: null,
-					page: null,
-					progress: null,
-					at: 2000,
-					commandId: "s:1",
-				},
-			},
+			places: waiting,
 		});
 
 		expect(sendWaiting(model)).toStrictEqual([]);
 	});
 
-	it.each(["open", "finish", "setAside"] as const)(
-		"%s the reader's own reading",
-		(move) => {
-			const sent = sendMove(as(adminAda), "w-carl", move, 1000);
+	it.each([
+		["open", HubRequest.RequestedOpenBook],
+		["finish", HubRequest.RequestedFinishBook],
+		["setAside", HubRequest.RequestedSetAside],
+	] as const)("%s the reader's own reading", (move, request) => {
+		const sent = moveRequestsOf(hubSharedAs(adminAda), CARL, move, 1000);
 
-			expect(targetsOf(sent.commands ?? [])).toStrictEqual([
-				{ target: readingOf(ADA, WorkId.make("w-carl")) },
-			]);
-		}
-	);
+		expect(sent).toStrictEqual([
+			request({ target: readingOf(ADA, CARL), at: 1000 }),
+		]);
+	});
 
 	it("send no move when nobody is signed in", () => {
-		expect(sendMove(base, "w-carl", "finish", 1000).commands).toBeUndefined();
+		expect(moveRequestsOf(baseHubShared, CARL, "finish", 1000)).toStrictEqual(
+			[]
+		);
 	});
 
 	it("store each reader's places under their own key", () => {
@@ -320,185 +357,166 @@ describe("each reader's own readings", () => {
 	});
 
 	it("load the signed-in reader's places before sending any", () => {
-		const { model, commands } = update(base, signedInMe(readerBea));
+		const { model, commands } = step(baseHubModel, signedInMe(readerBea));
 
 		expect(AuthState.guards.SignedIn(model.auth)).toBeTruthy();
-		expect(names(commands ?? [])).toStrictEqual(["SaveReader", "LoadPlaces"]);
+		expect(names(commands)).toStrictEqual(["SaveReader", "LoadPlaces"]);
 
-		const loaded = update(
+		const loaded = step(
 			model,
-			Message.LoadedPlaces({ reader: BEA, places: waiting })
+			HubMessage.LoadedPlaces({ reader: BEA, places: waiting })
 		);
 
 		expect(loaded.model.placesReader).toStrictEqual(Option.some(BEA));
-		expect(names(loaded.commands ?? [])).toStrictEqual(["KeepPlace"]);
+		expect(names(loaded.commands)).toStrictEqual(["KeepPlace"]);
 	});
 });
 
 describe("another reader signing in elsewhere", () => {
 	it("reload the page as the new reader when the saved places are someone else's", () => {
-		const { model, commands } = update(
-			Model.make({ ...base, placesReader: Option.some(ADA), places: waiting }),
+		const { model, commands } = step(
+			{ ...baseHubModel, placesReader: Option.some(ADA), places: waiting },
 			signedInMe(readerBea)
 		);
 
 		expect(model.auth).toStrictEqual(AuthState.Checking());
 		expect(model.placesReader).toStrictEqual(Option.some(ADA));
-		expect(names(commands ?? [])).toStrictEqual(["Reload"]);
-		expect(commands?.[0]?.args).toStrictEqual({ user: readerBea, href: "/" });
+		expect(names(commands)).toStrictEqual([RELOAD]);
+		expect(argsOf(commands)).toStrictEqual([{ user: readerBea, href: "/" }]);
 	});
 
 	it("reload the page as the new reader when the page was running as another", () => {
-		const { commands } = update(
-			as(adminAda, { places: waiting, route: AppRoute.Desk() }),
+		const { commands } = step(
+			hubModelAs(adminAda, { places: waiting, route: DESK }),
 			signedInMe(readerBea)
 		);
 
-		expect(names(commands ?? [])).toStrictEqual(["Reload"]);
-		expect(commands?.[0]?.args).toStrictEqual({
-			user: readerBea,
-			href: "/desk",
-		});
+		expect(names(commands)).toStrictEqual([RELOAD]);
+		expect(argsOf(commands)).toStrictEqual([
+			{ user: readerBea, href: "/desk" },
+		]);
 	});
 });
 
 describe("a socket that no longer counts as signed in", () => {
 	it("reload instead of resending places when a kept place is denied", () => {
-		const denied = update(as(readerBea, { places: waiting }), deniedKeep);
+		const denied = step(hubModelAs(readerBea, { places: waiting }), deniedKeep);
 
 		expect(denied.model.socketStale).toBeTruthy();
-		expect(names(denied.commands ?? [])).toStrictEqual(["FetchMe"]);
-
-		const { commands } = update(denied.model, signedInMe(readerBea));
-
-		expect(names(commands ?? [])).toStrictEqual(["Reload"]);
+		expect(names(denied.commands)).toStrictEqual(["FetchMe"]);
+		expect(
+			names(step(denied.model, signedInMe(readerBea)).commands)
+		).toStrictEqual([RELOAD]);
 	});
 
 	it.each([
-		Message.FailedWatchShelf({ reason: "SignedOut" }),
-		Message.FailedWatchNightstand({ reason: "SignedOut" }),
-		Message.FailedWatchPlace({ reason: "SignedOut" }),
-		Message.FailedWatchWanted({ reason: "SignedOut" }),
+		HubMessage.FailedWatchShelf({ reason: "SignedOut" }),
+		HubMessage.FailedWatchNightstand({ reason: "SignedOut" }),
+		HubMessage.RequestedRecheck(),
+		HubMessage.FailedWatchWanted({ reason: "SignedOut" }),
 	])(
 		"reload after $_tag says signed out but Prosody says signed in",
 		(failure) => {
-			const failed = update(as(readerBea, { places: waiting }), failure);
+			const failed = step(hubModelAs(readerBea, { places: waiting }), failure);
 
 			expect(failed.model.socketStale).toBeTruthy();
 			expect(failed.model.isOnline).toBeTruthy();
-			expect(names(failed.commands ?? [])).toContain("FetchMe");
-
-			const { commands } = update(failed.model, signedInMe(readerBea));
-
-			expect(names(commands ?? [])).toStrictEqual(["Reload"]);
+			expect(names(failed.commands)).toContain("FetchMe");
+			expect(
+				names(step(failed.model, signedInMe(readerBea)).commands)
+			).toStrictEqual([RELOAD]);
 		}
 	);
 
 	it("keep the audio playing instead of reloading while a book is heard", () => {
-		const denied = update(
-			as(readerBea, {
-				places: waiting,
-				route: AppRoute.Room({ work: "w-carl" }),
-				room: Option.some({ ...openCarl, isPlaying: true }),
-			}),
-			deniedKeep
+		const playing = hubModelAs(readerBea, { places: waiting, route: inCarl });
+		const denied = step(playing, deniedKeep, listening);
+
+		const { model, commands } = step(
+			denied.model,
+			signedInMe(readerBea),
+			listening
 		);
 
-		const { model, commands } = update(denied.model, signedInMe(readerBea));
-
-		expect(names(commands ?? [])).not.toContain("Reload");
-		expect(names(commands ?? [])).not.toContain("KeepPlace");
+		expect(names(commands)).not.toContain(RELOAD);
+		expect(names(commands)).not.toContain("KeepPlace");
 		expect(model.socketStale).toBeTruthy();
-		expect(Option.exists(model.room, (room) => room.isPlaying)).toBeTruthy();
 	});
 
 	it("wait for the pause to reload instead of asking again while a book is heard", () => {
-		const playing = as(readerBea, {
-			places: waiting,
-			route: AppRoute.Room({ work: "w-carl" }),
-			room: Option.some({ ...openCarl, isPlaying: true }),
-		});
+		const playing = hubModelAs(readerBea, { places: waiting, route: inCarl });
+		const denied = step(playing, deniedKeep, listening);
+		const signed = step(denied.model, signedInMe(readerBea), listening);
+		const again = step(signed.model, deniedKeep, listening);
 
-		const denied = update(playing, deniedKeep);
-		const signed = update(denied.model, signedInMe(readerBea));
-		const again = update(signed.model, deniedKeep);
-
-		expect(names(signed.commands ?? [])).not.toContain("KeepPlace");
+		expect(names(signed.commands)).not.toContain("KeepPlace");
 		expect(again.model.socketStale).toBeTruthy();
-		expect(names(again.commands ?? [])).not.toContain("FetchMe");
+		expect(names(again.commands)).not.toContain("FetchMe");
 
-		const paused = update(again.model, Message.Paused({ time: 12, at: 9000 }));
+		const stopped = step(again.model, HubMessage.StoppedListening(), paused);
 
-		expect(names(paused.commands ?? [])).toContain("FetchMe");
-
-		const { commands } = update(paused.model, signedInMe(readerBea));
-
-		expect(names(commands ?? [])).toStrictEqual(["Reload"]);
+		expect(names(stopped.commands)).toContain("FetchMe");
+		expect(
+			names(step(stopped.model, signedInMe(readerBea), paused).commands)
+		).toStrictEqual([RELOAD]);
 	});
 
 	it("send the reader to sign in when Prosody agrees they are signed out", () => {
-		const failed = update(
-			as(readerBea),
-			Message.FailedWatchShelf({ reason: "SignedOut" })
+		const failed = step(
+			hubModelAs(readerBea),
+			HubMessage.FailedWatchShelf({ reason: "SignedOut" })
 		);
 
-		const { model, commands } = update(
-			failed.model,
-			Message.ReceivedMe({ me: meFor(Option.none()) })
-		);
+		const { model, commands } = step(failed.model, signedOutMe);
 
 		expect(AuthState.guards.SignedOut(model.auth)).toBeTruthy();
-		expect(names(commands ?? [])).toStrictEqual(["ForgetReader", "Redirect"]);
+		expect(names(commands)).toStrictEqual(["ForgetReader", REPLACE]);
 	});
 });
 
 describe("opening a book before Prosody says who is signed in", () => {
 	it("stamp the book open once the reader is known", () => {
-		const cold = Model.make({
-			...base,
-			route: AppRoute.Room({ work: "w-carl" }),
-			room: Option.some(roomOf("w-carl", false, 1)),
-		});
+		const checking = hubShared({ ...baseHubModel, route: inCarl });
+		const signedIn = hubSharedAs(readerBea, { route: inCarl });
 
-		const opened = update(
-			cold,
-			Message.OpenedCopy({
-				work: "w-carl",
-				contents: openCarl.book.contents,
+		const [opened] = updateRoom(
+			checking,
+			roomOf(CARL, false, 1),
+			RoomMessage.OpenedCopy({
+				work: CARL,
+				contents: audioContents(),
 				timeline: [],
 			})
 		);
 
-		const stamped = update(
-			opened.model,
-			Message.Stamped({ work: "w-carl", move: "open", at: 1000 })
+		const [stamped, sent] = updateRoom(
+			checking,
+			opened,
+			RoomMessage.Stamped({ work: CARL, move: "open", at: 1000 })
 		);
 
-		expect(stamped.commands ?? []).toStrictEqual([]);
-		expect(
-			Option.exists(stamped.model.room, (room) => room.hasOpened)
-		).toBeFalsy();
+		expect(sent).toStrictEqual([]);
+		expect(stamped.hasOpened).toBeFalsy();
 
-		const { commands } = update(stamped.model, signedInMe(readerBea));
+		const [, orders] = hubChanged(checking, signedIn, stamped);
 
-		const stamps = (commands ?? []).filter(
-			(command) => command.name === "Stamp"
+		const stamps = orders.filter(
+			(order): order is Extract<typeof order, Issued> =>
+				"name" in order && order.name === "Stamp"
 		);
 
-		expect(stamps.map((command) => command.args)).toStrictEqual([
-			{ work: "w-carl", move: "open" },
-		]);
+		expect(argsOf(stamps)).toStrictEqual([{ work: CARL, move: "open" }]);
 	});
 });
 
 describe("asking Prosody who is signed in", () => {
 	it.effect("give up after a while when Prosody never answers", () =>
 		Effect.gen(function* () {
-			const fiber = yield* fetchMe.pipe(
-				Effect.provideService(HttpClient.HttpClient, hanging),
-				Effect.flip,
-				Effect.forkChild
+			const api = yield* AuthApi.make.pipe(
+				Effect.provideService(HttpClient.HttpClient, hanging)
 			);
+
+			const fiber = yield* api.me.pipe(Effect.flip, Effect.forkChild);
 
 			yield* TestClock.adjust(ANSWER_WITHIN);
 
@@ -513,302 +531,387 @@ describe("asking Prosody who is signed in", () => {
 	);
 
 	it("read kept copies as the saved reader once the check gives up", () => {
-		const { model } = update(
-			Model.make({
-				...base,
-				route: AppRoute.Room({ work: "w-carl" }),
+		const { model } = step(
+			{
+				...baseHubModel,
+				route: inCarl,
 				savedReader: Option.some(readerBea),
 				placesReader: Option.some(BEA),
-				copies: { "w-carl": { title: "Carl", author: "Matt", bytes: 10 } },
-			}),
-			Message.FailedMe({ reason: "Can't reach Prosody." })
+				copies: { [CARL]: { title: "Carl", author: "Matt", bytes: 10 } },
+			},
+			HubMessage.FailedMe({ reason: "Can't reach Prosody." })
 		);
 
 		expect(model.isOnline).toBeFalsy();
 		expect(model.auth).toStrictEqual(
 			AuthState.SignedIn({ user: readerBea, session: Option.none() })
 		);
+		expect(screenOf(hubShared(model))).toStrictEqual(
+			Screen.Room({ work: CARL })
+		);
 	});
 });
 
 describe("coming back online on the account page", () => {
-	it("keep a new invite link and an edited device name", () => {
-		const created = Option.some("https://example.com/invite/abc");
-		const deviceName = Option.some("Kitchen tablet");
+	it.effect("keep a new invite link and an edited device name", () =>
+		Effect.gen(function* () {
+			const created = Option.some("https://example.com/invite/abc");
+			const deviceName = Option.some("Kitchen tablet");
+			const atAccount = hubModelAs(adminAda, { route: AppRoute.Account() });
 
-		const { model, commands } = update(
-			as(adminAda, {
-				route: AppRoute.Account(),
-				account: { ...EMPTY_ACCOUNT, created, deviceName },
-			}),
-			signedInMe(adminAda)
-		);
+			const s = yield* Story.make(AccountSections, {
+				isOnline: false,
+				isAdmin: true,
+			});
 
-		expect(model.account.created).toStrictEqual(created);
-		expect(model.account.deviceName).toStrictEqual(deviceName);
-		expect(names(commands ?? [])).toContain("FetchSessions");
-	});
+			s.given({ ...INITIAL_ACCOUNT_SECTIONS, created, deviceName }, {}, [
+				[HubKey, hubShared({ ...atAccount, isOnline: false })],
+			]);
+
+			assert.deepStrictEqual(
+				s.queryInfo.map(({ name, args }) => [name, args]),
+				[
+					["sessions", undefined],
+					["invites", undefined],
+					["users", undefined],
+				]
+			);
+
+			s.shared(HubKey, hubShared(atAccount)).props({
+				isOnline: true,
+				isAdmin: true,
+			});
+
+			assert.deepStrictEqual(s.model.created, created);
+			assert.deepStrictEqual(s.model.deviceName, deviceName);
+			assert.deepStrictEqual(
+				s.queryInfo.map(({ name, args }) => [name, args]),
+				[
+					["sessions", {}],
+					["invites", {}],
+					["users", {}],
+				]
+			);
+
+			s.loaded("sessions", []).loaded("invites", []).loaded("users", []);
+
+			assert.isTrue(s.model.hasAnswered);
+			assert.deepStrictEqual(s.model.created, created);
+			assert.deepStrictEqual(
+				names(step(atAccount, signedInMe(adminAda)).commands),
+				["SaveReader"]
+			);
+		})
+	);
 });
 
 describe("signing in with single sign-on", () => {
-	const options = {
-		localAuth: true,
-		oidc: Option.some({ displayName: "Pocket ID" }),
-	};
+	it.effect("link to single sign-on with the way back", () =>
+		Effect.gen(function* () {
+			const s = yield* HtmlScene.make(AuthPage, { mode: loginMode("/desk") });
 
-	const signInView = (model: Model, h: Parameters<typeof loginView>[3]) =>
-		loginView(model, options, "/desk", h);
+			s.shared(HubKey, signedOutWithSso)
+				.resolve(FocusAuthField, Component.noop)
+				.expect(HtmlLocator.role("link", { name: "Sign in with Pocket ID" }))
+				.toHaveAttribute("href", "/auth/oidc/start?redirect=%2Fdesk");
 
-	it("link to single sign-on with the way back", () => {
-		expect(() => {
-			Scene.scene(
-				{ update, view: signInView },
-				Scene.given(base),
-				Scene.expect(
-					Scene.role("link", { name: "Sign in with Pocket ID" })
-				).toHaveAttr("href", "/auth/oidc/start?redirect=%2Fdesk")
+			assert.strictEqual(
+				oidcHref("/desk"),
+				"/auth/oidc/start?redirect=%2Fdesk"
 			);
-		}).not.toThrow();
-	});
+		})
+	);
 
-	it("offer no single sign-on link while offline", () => {
-		expect(() => {
-			Scene.scene(
-				{ update, view: signInView },
-				Scene.given(Model.make({ ...base, isOnline: false })),
-				Scene.expect(
-					Scene.role("button", { name: "Sign in with Pocket ID" })
-				).toBeDisabled(),
-				Scene.expect(
-					Scene.role("link", { name: "Sign in with Pocket ID" })
-				).toBeAbsent()
-			);
-		}).not.toThrow();
-	});
+	it.effect("follow the single sign-on link out of the app", () =>
+		Effect.gen(function* () {
+			const s = yield* HtmlScene.make(AuthPage, { mode: loginMode("/desk") });
+
+			s.shared(HubKey, signedOutWithSso)
+				.resolve(FocusAuthField, Component.noop)
+				.click(HtmlLocator.role("link", { name: "Sign in with Pocket ID" }))
+				.expectDefaultPrevented()
+				.expectExact(Load.make({ href: oidcHref("/desk") }))
+				.resolve(Load, Component.noop);
+		})
+	);
+
+	it.effect("leave a modified click on the link to the browser", () =>
+		Effect.gen(function* () {
+			const s = yield* HtmlScene.make(AuthPage, { mode: loginMode("/desk") });
+
+			const link = HtmlLocator.role("link", { name: "Sign in with Pocket ID" });
+
+			const press = {
+				button: 0,
+				x: 0,
+				y: 0,
+				shift: false,
+				ctrl: false,
+				alt: false,
+				meta: false,
+				pointerId: 1,
+				pointerType: "mouse",
+			};
+
+			s.shared(HubKey, signedOutWithSso)
+				.resolve(FocusAuthField, Component.noop)
+				.fire(link, "click", { ...press, meta: true })
+				.expectIgnored()
+				.expectDefaultPrevented(false)
+				.fire(link, "click", { ...press, ctrl: true })
+				.expectIgnored()
+				.expectDefaultPrevented(false)
+				.fire(link, "click", { ...press, shift: true })
+				.expectIgnored()
+				.fire(link, "click", { ...press, button: 1 })
+				.expectIgnored()
+				.expectDefaultPrevented(false);
+		})
+	);
+
+	it.effect("offer no single sign-on link while offline", () =>
+		Effect.gen(function* () {
+			const s = yield* HtmlScene.make(AuthPage, { mode: loginMode("/desk") });
+
+			s.shared(HubKey, { ...signedOutWithSso, isOnline: false })
+				.resolve(FocusAuthField, Component.noop)
+				.expect(HtmlLocator.role("button", { name: "Sign in with Pocket ID" }))
+				.toBeDisabled()
+				.expect(HtmlLocator.role("link", { name: "Sign in with Pocket ID" }))
+				.toBeAbsent();
+		})
+	);
 
 	it("come back to the same page after a password as after single sign-on", () => {
-		const { commands } = update(
-			Model.make({
-				...base,
-				route: AppRoute.Room({ work: "w-carl" }),
-				auth: AuthState.SignedOut({
-					setupRequired: false,
-					localAuth: true,
-					oidc: Option.none(),
-				}),
-				authForm: {
-					...EMPTY_AUTH_FORM,
-					username: "bea",
-					password: "a long password",
-				},
-			}),
-			Message.SubmittedLogin()
+		const shared = hubShared(signedOutHubModel({ route: inCarl }));
+		const screen = screenOf(shared);
+
+		expect(screen).toStrictEqual(
+			Screen.Auth({ mode: loginMode("/read/w-carl") })
 		);
 
-		expect(commands?.[0]?.args).toStrictEqual({
-			username: "bea",
-			password: "a long password",
-			redirect: "/read/w-carl",
-		});
+		const next = authUpdate(
+			filling({ username: "bea", password: "a long password" }),
+			AuthMessage.SubmittedLogin(),
+			loginAt("/read/w-carl")
+		);
+
+		expect(argsOf(next.commands)).toStrictEqual([
+			{
+				username: "bea",
+				password: "a long password",
+				redirect: "/read/w-carl",
+			},
+		]);
 	});
 });
 
 describe("a sign-in form that cannot be sent", () => {
-	const signedOut = AuthState.SignedOut({
-		setupRequired: false,
-		localAuth: true,
-		oidc: Option.none(),
-	});
-
-	const filling = (
-		route: AppRoute,
-		form: Partial<typeof EMPTY_AUTH_FORM>
-	): Model =>
-		Model.make({
-			...base,
-			route,
-			auth: signedOut,
-			authForm: { ...EMPTY_AUTH_FORM, ...form },
-		});
-
 	it("name the field at fault and move to it", () => {
-		const { model, commands } = update(
-			filling(AppRoute.Login(), { username: "bea" }),
-			Message.SubmittedLogin()
+		const { form, commands } = authUpdate(
+			filling({ username: "bea" }),
+			AuthMessage.SubmittedLogin(),
+			loginAt("/")
 		);
 
-		expect(model.authForm.invalid).toStrictEqual(Option.some("password"));
-		expect(model.authForm.problem).toStrictEqual(
-			Option.some("Enter your password.")
-		);
-		expect(names(commands ?? [])).toStrictEqual(["FocusAuthField"]);
-		expect(commands?.[0]?.args).toStrictEqual({ field: "password" });
+		expect(form.invalid).toStrictEqual(Option.some("password"));
+		expect(form.problem).toStrictEqual(Option.some("Enter your password."));
+		expect(names(commands)).toStrictEqual(["FocusAuthField"]);
+		expect(argsOf(commands)).toStrictEqual([{ field: "password" }]);
 	});
 
-	it("put the fault under its field instead of above the form", () => {
-		expect(() => {
-			Scene.scene(
-				{
-					update,
-					view: (model, h) =>
-						loginView(model, { localAuth: true, oidc: Option.none() }, "/", h),
-				},
-				Scene.given(filling(AppRoute.Login(), { username: "bea" })),
-				Scene.submit(Scene.role("form", { name: "Sign in with a password" })),
-				Scene.Command.resolve(FocusAuthField, Message.FocusedAuthField()),
-				Scene.expect(Scene.role("alert")).toHaveText("Enter your password."),
-				Scene.expect(Scene.label("Password")).toHaveAttr(
-					"aria-invalid",
-					"true"
-				),
-				Scene.expect(Scene.label("Username")).toHaveAttr(
-					"aria-invalid",
-					"false"
-				)
-			);
-		}).not.toThrow();
-	});
+	it.effect("put the fault under its field instead of above the form", () =>
+		Effect.gen(function* () {
+			const s = yield* HtmlScene.make(AuthPage, { mode: loginMode("/") });
+
+			s.shared(HubKey, signedOutShared)
+				.resolve(FocusAuthField, Component.noop)
+				.type(HtmlLocator.label("Username"), "bea")
+				.submit(passwordForm)
+				.resolve(FocusAuthField, Component.noop)
+				.expect(HtmlLocator.role("alert"))
+				.toHaveText("Enter your password.")
+				.expect(HtmlLocator.label("Password"))
+				.toHaveAttribute("aria-invalid", "true")
+				.expect(HtmlLocator.label("Username"))
+				.toHaveAttribute("aria-invalid", "false");
+		})
+	);
 
 	it("clear the fault once the reader types again", () => {
-		const { model: refused } = update(
-			filling(AppRoute.Setup(), { username: "bea", password: "short" }),
-			Message.SubmittedSetup()
+		const refused = authUpdate(
+			filling({ username: "bea", password: "short" }),
+			AuthMessage.SubmittedSetup(),
+			SETUP
 		);
 
-		const { model } = update(
-			refused,
-			Message.ChangedAuthField({ field: "password", value: "longer now" })
+		const { form } = authUpdate(
+			refused.form,
+			AuthMessage.ChangedAuthField({ field: "password", value: "longer now" }),
+			SETUP
 		);
 
-		expect(refused.authForm.invalid).toStrictEqual(Option.some("password"));
-		expect(model.authForm.invalid).toStrictEqual(Option.none());
-		expect(model.authForm.problem).toStrictEqual(Option.none());
+		expect(refused.form.invalid).toStrictEqual(Option.some("password"));
+		expect(form.invalid).toStrictEqual(Option.none());
+		expect(form.problem).toStrictEqual(Option.none());
 	});
 
 	it("empty a wrong password but keep a new account's", () => {
-		const typed = { username: "bea", password: "a long password" };
-
-		const login = update(
-			filling(AppRoute.Login(), { ...typed, isSubmitting: true }),
-			Message.FailedAuthForm({ reason: "Wrong username or password" })
-		);
-
-		const setup = update(
-			filling(AppRoute.Setup(), { ...typed, isSubmitting: true }),
-			Message.FailedAuthForm({ reason: "That username is taken" })
-		);
-
-		expect(login.model.authForm.password).toBe("");
-		expect(login.commands?.[0]?.args).toStrictEqual({ field: "password" });
-		expect(setup.model.authForm.password).toBe("a long password");
-		expect(setup.commands?.[0]?.args).toStrictEqual({ field: "username" });
-	});
-
-	it("move to an invite's form once the invite has been checked", () => {
-		const checking = Model.make({
-			...filling(AppRoute.Invite({ token: "t-1" }), {}),
-			invite: InviteCheck.Checking({ token: "t-1" }),
+		const typed = filling({
+			username: "bea",
+			password: "a long password",
+			isSubmitting: true,
 		});
 
-		const { model, commands } = update(
-			checking,
-			Message.CheckedInvite({
-				token: "t-1",
-				role: "reader",
-				expiresAt: 5000,
-				localAuth: true,
-			})
+		const login = authUpdate(
+			typed,
+			AuthMessage.FailedAuthForm({ reason: "Wrong username or password" }),
+			loginAt("/")
 		);
 
-		expect(InviteCheck.guards.Valid(model.invite)).toBeTruthy();
-		expect(names(commands ?? [])).toStrictEqual(["FocusAuthField"]);
-		expect(commands?.[0]?.args).toStrictEqual({ field: "displayName" });
+		const setup = authUpdate(
+			typed,
+			AuthMessage.FailedAuthForm({ reason: "That username is taken" }),
+			SETUP
+		);
+
+		expect(login.form.password).toBe("");
+		expect(argsOf(login.commands)).toStrictEqual([{ field: "password" }]);
+		expect(setup.form.password).toBe("a long password");
+		expect(argsOf(setup.commands)).toStrictEqual([{ field: "username" }]);
+	});
+
+	it.effect("move to an invite's form once the invite has been checked", () =>
+		Effect.gen(function* () {
+			const s = yield* Story.make(AuthPage, {
+				mode: AuthMode.Invite({ token: "t-1" }),
+			});
+
+			s.given(EMPTY_AUTH_FORM, undefined, [[HubKey, signedOutShared]]);
+
+			assert.deepStrictEqual(s.queryInfo, [
+				{ name: "invite", query: "CheckInvite", args: { token: "t-1" } },
+			]);
+
+			s.loaded("invite", {
+				invite: { role: "reader", expiresAt: 5000 },
+				localAuth: true,
+			}).expectExact(FocusAuthField.make({ field: "displayName" }));
+
+			assert.isTrue(
+				InviteCheck.guards.Valid(inviteCheckOf("t-1", s.queries.invite))
+			);
+
+			s.resolve(FocusAuthField, Component.noop);
+		})
+	);
+
+	it("count an invite Prosody refused as one that cannot be used", () => {
+		expect(
+			inviteCheckOf(
+				"t-1",
+				AsyncResult.fail(new AuthProblem({ reason: "Expired" }))
+			)
+		).toStrictEqual(InviteCheck.Invalid({ token: "t-1", reason: "Expired" }));
 	});
 
 	it("show the password when asked and hide it again", () => {
-		const start = filling(AppRoute.Login(), { password: "a long password" });
-		const shown = update(start, Message.ClickedShowPassword());
-		const hidden = update(shown.model, Message.ClickedShowPassword());
+		const start = filling({ password: "a long password" });
 
-		expect(shown.model.authForm.isPasswordShown).toBeTruthy();
-		expect(shown.model.authForm.password).toBe("a long password");
-		expect(hidden.model.authForm.isPasswordShown).toBeFalsy();
+		const shown = authUpdate(
+			start,
+			AuthMessage.ClickedShowPassword(),
+			loginAt("/")
+		);
+
+		const hidden = authUpdate(
+			shown.form,
+			AuthMessage.ClickedShowPassword(),
+			loginAt("/")
+		);
+
+		expect(shown.form.isPasswordShown).toBeTruthy();
+		expect(shown.form.password).toBe("a long password");
+		expect(hidden.form.isPasswordShown).toBeFalsy();
 	});
 });
 
 describe("signing out", () => {
 	it("check who is signed in when a watch says signed out", () => {
-		const { model, commands } = update(
-			as(readerBea),
-			Message.FailedWatchShelf({ reason: "SignedOut" })
+		const { model, commands } = step(
+			hubModelAs(readerBea),
+			HubMessage.FailedWatchShelf({ reason: "SignedOut" })
 		);
 
 		expect(model.isOnline).toBeTruthy();
-		expect(names(commands ?? [])).toStrictEqual(["FetchMe"]);
+		expect(names(commands)).toStrictEqual(["FetchMe"]);
 	});
 
 	it("still count a dropped watch as a lost connection", () => {
-		const { model, commands } = update(
-			as(readerBea),
-			Message.FailedWatchNightstand({ reason: "The connection failed" })
+		const { model, commands } = step(
+			hubModelAs(readerBea),
+			HubMessage.FailedWatchNightstand({ reason: "The connection failed" })
 		);
 
 		expect(model.isOnline).toBeFalsy();
-		expect(names(commands ?? [])).toStrictEqual(["TryAgain"]);
+		expect(names(commands)).toStrictEqual(["TryAgain"]);
 	});
 
 	it("ask again who is signed in when a reader may not watch the desk", () => {
-		const { model, commands } = update(
-			as(readerBea, { route: AppRoute.Desk() }),
-			Message.FailedWatchWanted({ reason: "Forbidden" })
+		const { model, commands } = step(
+			hubModelAs(readerBea, { route: DESK }),
+			HubMessage.FailedWatchWanted({ reason: "Forbidden" })
 		);
 
 		expect(model.isOnline).toBeTruthy();
 		expect(model.socketStale).toBeFalsy();
 		expect(model.wanted).toStrictEqual(Option.none());
-		expect(names(commands ?? [])).toStrictEqual(["FetchMe"]);
+		expect(names(commands)).toStrictEqual(["FetchMe"]);
 	});
 
-	it("turn a demoted admin's desk into the notice without reloading", () => {
-		const forbidden = update(
-			as(adminAda, { route: AppRoute.Desk() }),
-			Message.FailedWatchWanted({ reason: "Forbidden" })
-		);
+	it.effect(
+		"turn a demoted admin's desk into the notice without reloading",
+		() =>
+			Effect.gen(function* () {
+				const forbidden = step(
+					hubModelAs(adminAda, { route: DESK }),
+					HubMessage.FailedWatchWanted({ reason: "Forbidden" })
+				);
 
-		const { model, commands } = update(
-			forbidden.model,
-			signedInMe({ ...adminAda, role: "reader" })
-		);
+				const { model, commands } = step(
+					forbidden.model,
+					signedInMe({ ...adminAda, role: "reader" })
+				);
 
-		expect(names(commands ?? [])).not.toContain("Reload");
-		expect(canWatchWanted(model)).toBeFalsy();
-		expect(() => {
-			Scene.scene(
-				{ update, view: deskView },
-				Scene.given(model),
-				Scene.expect(Scene.text("The desk is for admins")).toExist()
-			);
-		}).not.toThrow();
-	});
+				assert.notInclude(names(commands), RELOAD);
+				assert.isFalse(canWatchWanted(hubShared(model)));
+
+				const s = yield* HtmlScene.make(DeskPage, {});
+
+				s.shared(HubKey, hubShared(model))
+					.expect(Locator.text("The desk is for admins"))
+					.toExist();
+			})
+	);
 
 	it("send a signed-out reader to sign in, coming back after", () => {
-		const { model, commands } = update(
-			as(readerBea, { route: AppRoute.Desk() }),
-			Message.ReceivedMe({ me: meFor(Option.none()) })
+		const { model, commands } = step(
+			hubModelAs(readerBea, { route: DESK }),
+			signedOutMe
 		);
 
 		expect(AuthState.guards.SignedOut(model.auth)).toBeTruthy();
 		expect(model.places).toStrictEqual({});
-		expect(names(commands ?? [])).toStrictEqual(["ForgetReader", "Redirect"]);
-		expect(commands?.[1]?.args).toStrictEqual({
-			url: "/login?redirect=%2Fdesk",
+		expect(names(commands)).toStrictEqual(["ForgetReader", REPLACE]);
+		expect(argsOf(commands)[1]).toStrictEqual({
+			route: routeAt("/login?redirect=%2Fdesk"),
 		});
 	});
 
 	it("fall back to the saved reader when Prosody does not answer", () => {
-		const { model } = update(
-			Model.make({ ...base, savedReader: Option.some(readerBea) }),
-			Message.FailedMe({ reason: "unreachable" })
+		const { model } = step(
+			{ ...baseHubModel, savedReader: Option.some(readerBea) },
+			HubMessage.FailedMe({ reason: "unreachable" })
 		);
 
 		expect(model.isOnline).toBeFalsy();

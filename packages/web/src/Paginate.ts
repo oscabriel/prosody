@@ -1,7 +1,6 @@
+import { Mount } from "@effect/ui";
 import { Effect, Queue, Schema, Stream } from "effect";
-import { Mount } from "foldkit";
 
-import { Message } from "./Model.ts";
 import {
 	countOf,
 	firstShownIn,
@@ -13,6 +12,7 @@ import {
 import type { Pager } from "./Pager.ts";
 import { turnOf } from "./Pages.ts";
 import type { Turn } from "./Pages.ts";
+import { RoomMessage } from "./RoomContract.ts";
 
 const SETTLE = 600;
 
@@ -38,14 +38,9 @@ const WATCHED = [
 	"data-following",
 ];
 
-type Paged =
-	| typeof Message.MeasuredPages.Type
-	| typeof Message.CountedPages.Type
-	| typeof Message.TurnedTextPage.Type
-	| typeof Message.ToggledChrome.Type
-	| typeof Message.PressedSentence.Type
-	| typeof Message.ReadTo.Type
-	| typeof Message.ResumedFollow.Type;
+interface Synced {
+	isSynced: boolean;
+}
 
 interface Point {
 	readonly x: number;
@@ -119,8 +114,8 @@ const scrolled = (event: Event): void => {
 
 const start = (
 	element: HTMLElement,
-	isSynced: boolean,
-	send: (message: Paged) => void
+	synced: Synced,
+	send: (message: RoomMessage) => void
 ): (() => void) => {
 	const state: Paging = {
 		anchor: "",
@@ -158,7 +153,7 @@ const start = (
 			return;
 		}
 
-		send(Message.ReadTo({ id: first, at: Date.now() }));
+		send(RoomMessage.ReadTo({ id: first, at: Date.now() }));
 	};
 
 	const resumed = (): void => {
@@ -170,7 +165,7 @@ const start = (
 			pager.viewport.dataset.following === "false" &&
 			isMarkedShown(pager, "sentence")
 		) {
-			send(Message.ResumedFollow());
+			send(RoomMessage.ResumedFollow());
 		}
 	};
 
@@ -193,7 +188,7 @@ const start = (
 			return false;
 		}
 
-		send(Message.MeasuredPages({ count, page }));
+		send(RoomMessage.MeasuredPages({ count, page }));
 
 		return true;
 	};
@@ -248,6 +243,12 @@ const start = (
 
 		const { viewport } = pager;
 		const article = pager.pages.querySelector("article");
+		const isLandingEnd = viewport.dataset.land === "end";
+
+		if (isLandingEnd && (article?.childElementCount ?? 0) === 0) {
+			return;
+		}
+
 		const isNew = article !== state.article;
 		const { width, height } = viewport.getBoundingClientRect();
 		const count = countOf(pager);
@@ -263,12 +264,12 @@ const start = (
 		state.layoutKey = layoutKey;
 		state.isResized = false;
 
-		if (viewport.dataset.land === "end") {
+		if (isLandingEnd) {
 			if (isNew) {
 				state.articles += 1;
 			}
 
-			send(Message.MeasuredPages({ count, page: count - 1 }));
+			send(RoomMessage.MeasuredPages({ count, page: count - 1 }));
 
 			return;
 		}
@@ -278,7 +279,7 @@ const start = (
 		}
 
 		if (count !== Number(viewport.dataset.count)) {
-			send(Message.CountedPages({ count }));
+			send(RoomMessage.CountedPages({ count }));
 		}
 
 		watch(pager, isNew);
@@ -296,13 +297,13 @@ const start = (
 		}
 
 		if (turned !== "toggle") {
-			send(Message.TurnedTextPage({ by: turned === "next" ? 1 : -1 }));
+			send(RoomMessage.TurnedTextPage({ by: turned === "next" ? 1 : -1 }));
 
 			return;
 		}
 
-		if (!isSynced) {
-			send(Message.ToggledChrome());
+		if (!synced.isSynced) {
+			send(RoomMessage.ToggledChrome());
 
 			return;
 		}
@@ -322,7 +323,7 @@ const start = (
 
 			if (id !== undefined) {
 				state.pressedAt = now;
-				send(Message.PressedSentence({ id, at: Date.now() }));
+				send(RoomMessage.PressedSentence({ id, at: Date.now() }));
 			}
 
 			return;
@@ -332,7 +333,7 @@ const start = (
 		window.clearTimeout(state.toggle);
 		state.toggle = window.setTimeout(() => {
 			state.tap = undefined;
-			send(Message.ToggledChrome());
+			send(RoomMessage.ToggledChrome());
 		}, TWICE);
 	};
 
@@ -395,7 +396,7 @@ const start = (
 			return;
 		}
 
-		if (!isSynced || id === undefined) {
+		if (!synced.isSynced || id === undefined) {
 			return;
 		}
 
@@ -404,7 +405,7 @@ const start = (
 		state.tap = undefined;
 
 		if (performance.now() - state.pressedAt > TWICE) {
-			send(Message.PressedSentence({ id, at: Date.now() }));
+			send(RoomMessage.PressedSentence({ id, at: Date.now() }));
 		}
 	};
 
@@ -445,7 +446,7 @@ const start = (
 			!isShownIn(pager, target)
 		) {
 			send(
-				Message.MeasuredPages({
+				RoomMessage.MeasuredPages({
 					count: countOf(pager),
 					page: pageOf(pager, target),
 				})
@@ -500,28 +501,40 @@ const start = (
 	};
 };
 
-export const Paginate = Mount.defineStream("Paginate", {
-	args: { isSynced: Schema.Boolean },
-	messages: [
-		Message.MeasuredPages,
-		Message.CountedPages,
-		Message.TurnedTextPage,
-		Message.ToggledChrome,
-		Message.PressedSentence,
-		Message.ReadTo,
-		Message.ResumedFollow,
-	],
-	execute: ({ element, isSynced }) =>
-		element instanceof HTMLElement
-			? Stream.callback<Paged>((queue) =>
-					Effect.acquireRelease(
-						Effect.sync(() =>
-							start(element, isSynced, (message) => {
-								Queue.offerUnsafe(queue, message);
-							})
-						),
-						(stop) => Effect.sync(stop)
-					)
-				)
-			: Stream.empty,
-});
+const paging = (
+	canvas: HTMLElement,
+	synced: Synced
+): Stream.Stream<RoomMessage> =>
+	Stream.callback<RoomMessage>((queue) =>
+		Effect.acquireRelease(
+			Effect.sync(() =>
+				start(canvas, synced, (message) => {
+					Queue.offerUnsafe(queue, message);
+				})
+			),
+			(stop) => Effect.sync(stop)
+		)
+	);
+
+export const Paginate = Mount.makeStream(
+	"Paginate",
+	{ args: { isSynced: Schema.Boolean } },
+	(canvas: HTMLElement, args, changes): Stream.Stream<RoomMessage> => {
+		if (!(canvas instanceof HTMLElement)) {
+			return Stream.empty;
+		}
+
+		const synced: Synced = { isSynced: args.isSynced };
+
+		const followed = changes.pipe(
+			Stream.tap(({ isSynced }) =>
+				Effect.sync(() => {
+					synced.isSynced = isSynced;
+				})
+			),
+			Stream.drain
+		);
+
+		return Stream.merge(paging(canvas, synced), followed);
+	}
+);

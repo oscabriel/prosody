@@ -1,190 +1,287 @@
-import * as DomainFoldkit from "@alchemy.run/domain/Foldkit";
-import { describe, expect, it } from "@effect/vitest";
+import { Component } from "@effect/ui";
+import type { Command } from "@effect/ui";
+import { HtmlScene } from "@effect/ui/html/testing";
+import { Locator, Story } from "@effect/ui/testing";
+import { assert, describe, expect, it } from "@effect/vitest";
 import { Shelfmark } from "@prosody/domain/Library/Shelfmark";
-import type { Timeline } from "@prosody/domain/Reading/Copy";
+import { WorkId } from "@prosody/domain/Library/Work.id";
+import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
+import { readingOf } from "@prosody/domain/Reading/Reading.id";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
-import { Option } from "effect";
-import { Scene } from "foldkit";
-import { fromString } from "foldkit/url";
+import { Effect, Option, Predicate } from "effect";
 
 import { DEFAULT_APPEARANCE, nextToggleTheme } from "../src/Appearance.ts";
-import { placeAwaited, update, view } from "../src/Main.ts";
+import type { Appearance } from "../src/Appearance.ts";
+import { OpenCopy } from "../src/Copy.ts";
+import { FocusPage } from "../src/Dom.ts";
+import { hubShared, hubUpdate, toastOverOf } from "../src/Hub.ts";
+import { HubKey, HubMessage, HubRequest } from "../src/HubContract.ts";
+import type { HubModel, HubShared } from "../src/HubContract.ts";
+import { announced, nowPlaying } from "../src/LockScreen.ts";
+import { AuthState, Book, ConfirmAction, Section } from "../src/Model.ts";
+import type { RoomKey } from "../src/Model.ts";
+import { Paginate } from "../src/Paginate.ts";
+import { Listen, rewindOf, Scrub, Seek } from "../src/Player.ts";
+import { placeAwaited, RoomPage } from "../src/Room.ts";
+import { RoomMessage } from "../src/RoomContract.ts";
+import type { Room } from "../src/RoomContract.ts";
 import {
-	AuthState,
-	Book,
-	ConfirmAction,
-	DEFAULT_DESK_UI,
-	DEFAULT_SHELF_UI,
-	Message,
-	Model,
-} from "../src/Model.ts";
-import type { Room, RoomKey } from "../src/Model.ts";
-import { rewindOf } from "../src/Player.ts";
-import { Prosody } from "../src/Prosody.ts";
-import { copyFailureOf } from "../src/Rooms.ts";
+	copyFailureOf,
+	opening,
+	RememberRoom,
+	SeatRoom,
+} from "../src/Rooms.ts";
 import { chromeAfter, travelled } from "../src/RoomSubscriptions.ts";
-import { AppRoute, urlToAppRoute } from "../src/Route.ts";
-import { roomOf } from "../src/Steps.ts";
-import { panelBesideToast, beneathToast, firstLetterOf } from "../src/Ui.ts";
-import { adminAda, signedInAs } from "./Readers.ts";
+import { hubChanged, seat, updateRoom } from "../src/RoomUpdate.ts";
+import { AppRoute } from "../src/Route.ts";
+import { isCommand, requestsIn, roomOf } from "../src/Steps.ts";
+import type { Commands, RoomCommand, Step } from "../src/Steps.ts";
+import { Show } from "../src/Text.ts";
+import {
+	beneathToast,
+	ConfirmBackdrop,
+	firstLetterOf,
+	panelBesideToast,
+	showToast,
+} from "../src/Ui.ts";
+import { ALICE, audioContents, CARL, hubModelAs, routeAt } from "./Fixtures.ts";
+import { ADA, adminAda } from "./Readers.ts";
 
-const inCarl = Model.make({
-	route: AppRoute.Room({ work: "w-carl" }),
-	commandIds: DomainFoldkit.CommandIds.make({ session: "s", sent: 0 }),
-	isOnline: false,
-	places: {},
-	copies: {},
-	copying: Option.none(),
-	shelf: Option.none(),
-	hasAnswered: false,
-	error: Option.none(),
-	nightstand: Option.none(),
-	room: Option.some({
-		...roomOf("w-carl", false, 1),
-		book: Book.Open({
-			contents: {
-				audio: "audio.m4b",
-				sections: [],
-				chapters: [],
-				cover: null,
-				pictures: [],
-				headings: [],
-			},
-			timeline: [],
-		}),
-	}),
-	wanted: Option.none(),
-	desk: {
-		title: "",
-		author: "",
-		correcting: Option.none(),
-		problem: Option.none(),
-	},
-	appearance: DEFAULT_APPEARANCE,
-	systemDark: false,
-	toast: Option.none(),
-	confirm: Option.none(),
-	announcement: "",
-	shelfUi: DEFAULT_SHELF_UI,
-	deskUi: DEFAULT_DESK_UI,
-	...signedInAs(adminAda),
-});
+const hubAt = (overrides: Partial<HubModel> = {}): HubShared =>
+	hubShared(
+		hubModelAs(adminAda, { route: routeAt("/read/w-carl"), ...overrides })
+	);
 
-const names = (commands: ReadonlyArray<{ readonly name: string }>) =>
-	commands.map((command) => command.name);
+const online = hubAt();
+
+const offline = hubAt({ isOnline: false });
+
+const stepIn = (hub: HubShared, room: Room, message: RoomMessage): Step =>
+	announced(nowPlaying(hub, room), hub, updateRoom(hub, room, message));
+
+const hubStep = (was: HubShared, hub: HubShared, room: Room): Step =>
+	announced(nowPlaying(was, room), hub, hubChanged(was, hub, room));
+
+const through = (
+	hub: HubShared,
+	room: Room,
+	messages: ReadonlyArray<RoomMessage>
+): Step => {
+	let step: Step = [room, []];
+
+	for (const message of messages) {
+		step = stepIn(hub, step[0], message);
+	}
+
+	return step;
+};
+
+const namesOf = (orders: Commands): ReadonlyArray<string> =>
+	orders.map((order) => (isCommand(order) ? order.name : order._tag));
+
+type Issued = Exclude<RoomCommand, Command.Interrupt>;
+
+const isIssued = (order: Commands[number]): order is Issued =>
+	isCommand(order) && Predicate.hasProperty(order, "args");
+
+const commandNamed = (orders: Commands, name: string): Issued | undefined =>
+	orders.filter(isIssued).find((command) => command.name === name);
+
+const keptIn = (orders: Commands) =>
+	requestsIn(orders)
+		.filter(HubRequest.guards.KeptPlace)
+		.map(({ place }) => place);
+
+const toastsIn = (orders: Commands) =>
+	requestsIn(orders)
+		.filter(HubRequest.guards.RequestedToast)
+		.map(({ message }) => message);
+
+const phaseOf = (room: Room): string =>
+	Book.match(room.book, {
+		Unmade: ({ phase }) => phase,
+		Opening: () => "opening",
+		Open: () => "open",
+		Failed: () => "failed",
+	});
+
+const inCarl: Room = {
+	...roomOf(CARL, false, 1),
+	book: Book.Open({ contents: audioContents(), timeline: [] }),
+};
+
+const stampedOpen = RoomMessage.Stamped({ work: CARL, move: "open", at: 1000 });
 
 describe("the open room, back online", () => {
 	it("opens the book again when the model has not answered its open", () => {
-		const { commands } = update(inCarl, Message.WentOnline());
+		const [, orders] = hubStep(offline, online, inCarl);
 
-		expect(names(commands ?? [])).toStrictEqual(["FetchMe", "Stamp"]);
+		expect(namesOf(orders)).toStrictEqual(["Stamp"]);
 	});
 
-	it("leaves the nightstand alone once the model has answered", () => {
-		const answered = update(
-			inCarl,
-			Message.ReceivedResult({
-				result: Prosody.Message.SucceededOpenBook({
-					commandId: "s:1",
-					reply: undefined,
-					receipt: { stream: "Reading/w-carl", version: 1 },
-				}),
-			})
-		);
+	it("asks the hub to open the book, and counts it opened only once answered", () => {
+		const [asked, orders] = stepIn(online, inCarl, stampedOpen);
 
-		const { commands } = update(answered.model, Message.WentOnline());
+		expect(asked.hasOpened).toBeFalsy();
+		expect(requestsIn(orders)).toStrictEqual([
+			HubRequest.RequestedOpenBook({
+				target: readingOf(ADA, CARL),
+				at: 1000,
+			}),
+		]);
 
-		expect(names(commands ?? [])).toStrictEqual(["FetchMe"]);
-	});
-});
-
-const inAlice = Model.make({
-	...inCarl,
-	route: AppRoute.Room({ work: "w-alice" }),
-	isOnline: true,
-	room: Option.some({
-		...roomOf("w-alice", false, 1),
-		time: 100,
-		knowsPlace: true,
-		kept: Option.some({
-			sentence: null,
-			time: 100,
-			page: null,
-			progress: null,
-			at: 1000,
-		}),
-		book: Book.Open({
-			contents: {
-				audio: "alice.m4b",
-				sections: [],
-				chapters: [
-					{ title: "Down the Rabbit-Hole", start: 0, end: 640.6 },
-					{ title: "The Pool of Tears", start: 640.6, end: 1376.4 },
-				],
-				cover: null,
-				pictures: [],
-				headings: [],
-			},
-			timeline: [],
-		}),
-	}),
-});
-
-describe("a room with its audio alone", () => {
-	it("plays a chapter from its start, and names it on the lock screen", () => {
-		const { model, commands } = update(
-			inAlice,
-			Message.ClickedChapter({ index: 1 })
-		);
-
-		expect(names(commands ?? [])).toStrictEqual(["Seek", "Announce"]);
-		expect(Option.map(model.room, (room) => room.time)).toStrictEqual(
-			Option.some(640.6)
-		);
-	});
-
-	it("keeps the place at once when you move the audio while it is paused", () => {
-		const { model, commands } = update(
-			inAlice,
-			Message.Ticked({ time: 640.6, at: 2000 })
-		);
-
-		expect(model.places["w-alice"]).toStrictEqual({
-			sentence: null,
-			time: 640.6,
-			page: null,
-			progress: 0.4654,
-			at: 2000,
-			commandId: "s:0",
+		const opened = hubAt({
+			roomAnswer: Option.some({ work: CARL, kind: "opened", seq: 1 }),
 		});
-		expect(names(commands ?? [])).toStrictEqual([
-			"SavePlaces",
-			"KeepPlace",
-			"Announce",
+
+		const [answered] = hubStep(online, opened, asked);
+
+		expect(answered.hasOpened).toBeTruthy();
+		expect(
+			namesOf(hubStep({ ...opened, isOnline: false }, opened, answered)[1])
+		).toStrictEqual([]);
+	});
+
+	it("opens the book again once back when its open was never answered", () => {
+		const [asked] = stepIn(online, inCarl, stampedOpen);
+
+		expect(namesOf(hubStep(offline, online, asked)[1])).toStrictEqual([
+			"Stamp",
 		]);
 	});
 
-	it("keeps nothing while the audio comes in before your place is known", () => {
-		const cold = Model.make({
-			...inAlice,
-			room: Option.map(inAlice.room, (room) => ({
-				...room,
-				knowsPlace: false,
-			})),
+	it("takes no answer meant for another book, nor one already seen", () => {
+		const answer = Option.some({
+			work: ALICE,
+			kind: "opened" as const,
+			seq: 1,
 		});
 
-		const { model } = update(cold, Message.Ticked({ time: 0, at: 2000 }));
+		const [other] = hubStep(online, hubAt({ roomAnswer: answer }), inCarl);
 
-		expect(model.places).toStrictEqual({});
+		expect(other.hasOpened).toBeFalsy();
+
+		const seen = hubAt({
+			roomAnswer: Option.some({ work: CARL, kind: "opened", seq: 2 }),
+		});
+
+		const [again] = hubStep(seen, { ...seen, isOnline: true }, inCarl);
+
+		expect(again.hasOpened).toBeFalsy();
+	});
+
+	it("waits to open the book while offline, and opens it once back", () => {
+		const [waited, orders] = stepIn(offline, inCarl, stampedOpen);
+
+		expect(waited.hasOpened).toBeFalsy();
+		expect(orders).toStrictEqual([]);
+		expect(namesOf(hubStep(offline, online, waited)[1])).toStrictEqual([
+			"Stamp",
+		]);
+	});
+});
+
+describe("finishing or setting aside a book", () => {
+	it.each([
+		["finish", "Dungeon Crawler Carl marked finished."],
+		["setAside", "Dungeon Crawler Carl set aside."],
+	] as const)(
+		"asks the hub to %s it and closes the room at once",
+		(move, notice) => {
+			const [, orders] = stepIn(
+				hubAt({ shelf: shelfWith("made", "synced") }),
+				inCarl,
+				RoomMessage.Stamped({ work: CARL, move, at: 1000 })
+			);
+
+			const target = readingOf(ADA, CARL);
+
+			expect(namesOf(orders)).toStrictEqual([
+				move === "finish" ? "RequestedFinishBook" : "RequestedSetAside",
+				"RequestedToast",
+				"ForgetRoom",
+				"@effect/ui/Router/Replace",
+				"ScrollToTop",
+			]);
+			expect(requestsIn(orders)[0]).toStrictEqual(
+				move === "finish"
+					? HubRequest.RequestedFinishBook({ target, at: 1000 })
+					: HubRequest.RequestedSetAside({ target, at: 1000 })
+			);
+			expect(toastsIn(orders)).toStrictEqual([notice]);
+		}
+	);
+});
+
+const aliceContents: Contents = audioContents({
+	audio: "alice.m4b",
+	chapters: [
+		{ title: "Down the Rabbit-Hole", start: 0, end: 640.6 },
+		{ title: "The Pool of Tears", start: 640.6, end: 1376.4 },
+	],
+});
+
+const inAlice: Room = {
+	...roomOf(ALICE, false, 1),
+	time: 100,
+	knowsPlace: true,
+	kept: Option.some({
+		sentence: null,
+		time: 100,
+		page: null,
+		progress: null,
+		at: 1000,
+	}),
+	book: Book.Open({ contents: aliceContents, timeline: [] }),
+};
+
+describe("a room with its audio alone", () => {
+	it("plays a chapter from its start, and names it on the lock screen", () => {
+		const [room, orders] = stepIn(
+			online,
+			inAlice,
+			RoomMessage.ClickedChapter({ index: 1 })
+		);
+
+		expect(namesOf(orders)).toStrictEqual([
+			"Seek",
+			"RequestedAnnouncement",
+			"Announce",
+		]);
+		expect(room.time).toBe(640.6);
+	});
+
+	it("keeps the place at once when you move the audio while it is paused", () => {
+		const [, orders] = stepIn(
+			online,
+			inAlice,
+			RoomMessage.Ticked({ time: 640.6, at: 2000 })
+		);
+
+		expect(keptIn(orders)).toStrictEqual([
+			{ sentence: null, time: 640.6, page: null, progress: 0.4654, at: 2000 },
+		]);
+		expect(namesOf(orders)).toStrictEqual(["KeptPlace", "Announce"]);
+	});
+
+	it("keeps nothing while the audio comes in before your place is known", () => {
+		const [, orders] = stepIn(
+			online,
+			{ ...inAlice, knowsPlace: false },
+			RoomMessage.Ticked({ time: 0, at: 2000 })
+		);
+
+		expect(keptIn(orders)).toStrictEqual([]);
 	});
 
 	it("keeps nothing when the audio is where your place already is", () => {
-		const { commands } = update(
+		const [, orders] = stepIn(
+			online,
 			inAlice,
-			Message.Ticked({ time: 100.2, at: 2000 })
+			RoomMessage.Ticked({ time: 100.2, at: 2000 })
 		);
 
-		expect(commands ?? []).toStrictEqual([]);
+		expect(orders).toStrictEqual([]);
 	});
 });
 
@@ -192,261 +289,280 @@ const shelfWith = (
 	alice: "copying" | "made" | "failed",
 	carl: "syncing" | "synced" | "failed",
 	note = ""
-) =>
-	Message.ReceivedShelf({
-		state: Option.some({
-			works: {
-				"w-alice": {
-					title: "Alice in Wonderland",
-					author: "Lewis Carroll",
-					shelfmark: Shelfmark.make("Lewis Carroll/Alice in Wonderland"),
-					text: false,
-					audio: true,
-					pages: false,
-				},
-				"w-carl": {
-					title: "Dungeon Crawler Carl",
-					author: "Matt Dinniman",
-					shelfmark: Shelfmark.make("Matt Dinniman/Dungeon Crawler Carl"),
-					text: true,
-					audio: true,
-					pages: false,
-				},
+): HubShared["shelf"] =>
+	Option.some({
+		works: {
+			[ALICE]: {
+				title: "Alice in Wonderland",
+				author: "Lewis Carroll",
+				shelfmark: Shelfmark.make("Lewis Carroll/Alice in Wonderland"),
+				text: false,
+				audio: true,
+				pages: false,
 			},
-			syncs: { "w-carl": { state: carl, note } },
-			copies: {
-				"w-alice": { state: alice, note: "" },
-				"w-carl": { state: "copying", note: "" },
+			[CARL]: {
+				title: "Dungeon Crawler Carl",
+				author: "Matt Dinniman",
+				shelfmark: Shelfmark.make("Matt Dinniman/Dungeon Crawler Carl"),
+				text: true,
+				audio: true,
+				pages: false,
 			},
-		}),
-		cursor: 1,
+		},
+		syncs: { [CARL]: { state: carl, note } },
+		copies: {
+			[ALICE]: { state: alice, note: "" },
+			[CARL]: { state: "copying", note: "" },
+		},
 	});
 
-const waiting = (work: string, phase: "idle" | "asked") =>
-	Model.make({
-		...inCarl,
-		route: AppRoute.Room({ work }),
-		isOnline: true,
-		room: Option.some({
-			...roomOf(work, false, 1),
-			book: Book.Unmade({ phase }),
-		}),
-	});
+const shelvedAs = (
+	alice: "copying" | "made" | "failed",
+	carl: "syncing" | "synced" | "failed",
+	note = ""
+): HubShared => hubAt({ shelf: shelfWith(alice, carl, note) });
 
-const phaseOf = (model: Model) =>
-	Option.map(model.room, (room) =>
-		Book.match(room.book, {
-			Unmade: ({ phase }) => phase,
-			Opening: () => "opening",
-			Open: () => "open",
-			Failed: () => "failed",
-		})
-	);
+const waiting = (work: WorkId, phase: "idle" | "asked"): Room => ({
+	...roomOf(work, false, 1),
+	book: Book.Unmade({ phase }),
+});
 
 describe("a room waiting on its copy", () => {
 	it("waits with the press when it found no copy before the shelf came", () => {
-		const busy = update(
-			waiting("w-alice", "idle"),
-			shelfWith("copying", "synced")
-		);
+		const copying = shelvedAs("copying", "synced");
+		const [busy] = hubStep(online, copying, waiting(ALICE, "idle"));
 
-		expect(phaseOf(busy.model)).toStrictEqual(Option.some("aligning"));
+		expect(phaseOf(busy)).toBe("aligning");
 
-		const done = update(busy.model, shelfWith("made", "synced"));
+		const [done, orders] = hubStep(copying, shelvedAs("made", "synced"), busy);
 
-		expect(phaseOf(done.model)).toStrictEqual(Option.some("opening"));
-		expect(names(done.commands ?? [])).toStrictEqual(["OpenCopy"]);
+		expect(phaseOf(done)).toBe("opening");
+		expect(namesOf(orders)).toStrictEqual(["OpenCopy"]);
 	});
 
 	it("opens once the press is done, though the shelf never showed it at work", () => {
-		const taken = update(
-			waiting("w-alice", "asked"),
-			Message.ReceivedResult({
-				result: Prosody.Message.SucceededRemakeCopy({
-					commandId: "s:0",
-					reply: undefined,
-					receipt: { stream: "Copy/w-alice", version: 2 },
-				}),
-			})
+		const [, orders] = hubStep(
+			shelvedAs("failed", "synced"),
+			shelvedAs("made", "synced"),
+			waiting(ALICE, "asked")
 		);
 
-		const done = update(taken.model, shelfWith("failed", "synced"));
+		expect(namesOf(orders)).toStrictEqual(["OpenCopy"]);
+	});
 
-		expect(names(done.commands ?? [])).toStrictEqual(["OpenCopy"]);
+	it("keeps waiting when the shelf changes but its copy has not", () => {
+		const [room, orders] = hubStep(
+			shelvedAs("failed", "synced"),
+			shelvedAs("failed", "failed"),
+			waiting(ALICE, "asked")
+		);
+
+		expect(phaseOf(room)).toBe("asked");
+		expect(orders).toStrictEqual([]);
 	});
 
 	it("takes no lone copy left copying for a pair as the press at work", () => {
-		const { model } = update(
-			waiting("w-carl", "idle"),
-			shelfWith("made", "synced")
+		const [room] = hubStep(
+			online,
+			shelvedAs("made", "synced"),
+			waiting(CARL, "idle")
 		);
 
-		expect(phaseOf(model)).toStrictEqual(Option.some("idle"));
+		expect(phaseOf(room)).toBe("idle");
 	});
 });
 
 describe("a pair aligned again", () => {
 	it("closes the open book, and asks the press for it", () => {
-		const shelved = update(inCarl, shelfWith("made", "synced"));
-		const asked = update(shelved.model, Message.ClickedRealign());
+		const shelved = hubAt({
+			isOnline: false,
+			shelf: shelfWith("made", "synced"),
+		});
 
-		expect(phaseOf(asked.model)).toStrictEqual(Option.some("asked"));
-		expect(names(asked.commands ?? [])).toStrictEqual(["RealignNarration"]);
+		const [asked, orders] = stepIn(
+			shelved,
+			inCarl,
+			RoomMessage.ClickedRealign()
+		);
+
+		expect(phaseOf(asked)).toBe("asked");
+		expect(requestsIn(orders)).toStrictEqual([
+			HubRequest.RequestedRealignNarration({ target: CARL }),
+		]);
+	});
+
+	it("frees the button again when the press refuses or fails it", () => {
+		const shelved = hubAt({ shelf: shelfWith("made", "synced") });
+		const [asked] = stepIn(shelved, inCarl, RoomMessage.ClickedRealign());
+
+		const refused = {
+			...shelved,
+			roomAnswer: Option.some({
+				work: CARL,
+				kind: "remakeFailed" as const,
+				seq: 1,
+			}),
+		};
+
+		const [freed, orders] = hubStep(shelved, refused, asked);
+
+		expect(phaseOf(freed)).toBe("idle");
+		expect(orders).toStrictEqual([]);
+	});
+
+	it("waits with the press once it takes the remake", () => {
+		const shelved = hubAt({ shelf: shelfWith("made", "synced") });
+		const [asked] = stepIn(shelved, inCarl, RoomMessage.ClickedRealign());
+
+		const taken = {
+			...shelved,
+			roomAnswer: Option.some({
+				work: CARL,
+				kind: "remakeOk" as const,
+				seq: 1,
+			}),
+		};
+
+		expect(phaseOf(hubStep(shelved, taken, asked)[0])).toBe("aligning");
 	});
 
 	it("says why the press could not sync it", () => {
-		const { model } = update(
-			waiting("w-carl", "idle"),
-			shelfWith("made", "failed", "its audio is cut short")
-		);
+		const hub = shelvedAs("made", "failed", "its audio is cut short");
 
-		expect(copyFailureOf(model, "w-carl")).toStrictEqual(
+		expect(copyFailureOf(hub, CARL)).toStrictEqual(
 			Option.some("its audio is cut short")
 		);
-		expect(copyFailureOf(model, "w-alice")).toStrictEqual(Option.none());
+		expect(copyFailureOf(hub, ALICE)).toStrictEqual(Option.none());
 	});
 });
 
 describe("a room's address", () => {
 	it("names a work by its id", () => {
-		const url = Option.getOrThrow(
-			fromString("https://p.test/read/w-1c7eeddd853b")
-		);
+		const route = Option.getOrThrow(AppRoute.parse("/read/w-1c7eeddd853b"));
 
-		expect(urlToAppRoute(url)).toStrictEqual(
-			AppRoute.Room({ work: "w-1c7eeddd853b" })
+		expect(AppRoute.guards.Room(route)).toBeTruthy();
+		expect(route).toStrictEqual(
+			AppRoute.Room({ params: { work: WorkId.make("w-1c7eeddd853b") } })
 		);
 	});
 
 	it("is not found when it names something else", () => {
-		const url = Option.getOrThrow(fromString("https://p.test/read/Dune"));
+		const route = Option.getOrThrow(AppRoute.parse("/read/Dune"));
 
-		expect(AppRoute.guards.NotFound(urlToAppRoute(url))).toBeTruthy();
+		expect(AppRoute.guards.NotFound(route)).toBeTruthy();
 	});
 });
 
-describe("shared shell primitives", () => {
-	it("opens and cancels the confirm dialog cleanly", () => {
-		const shelved = update(inCarl, shelfWith("made", "synced"));
+const realign = RoomMessage.RequestedConfirm({
+	action: ConfirmAction.Realign({ work: CARL, title: "Dungeon Crawler Carl" }),
+});
 
-		const requested = update(
-			shelved.model,
-			Message.RequestedConfirm({
-				action: ConfirmAction.Realign({
-					work: "w-carl",
-					title: "Dungeon Crawler Carl",
-				}),
-			})
+describe("shared shell primitives", () => {
+	const shelved = hubAt({
+		isOnline: false,
+		shelf: shelfWith("made", "synced"),
+	});
+
+	it("opens and cancels the confirm dialog cleanly", () => {
+		const [requested, asked] = stepIn(shelved, inCarl, realign);
+
+		expect(Option.isSome(requested.confirm)).toBeTruthy();
+		expect(asked).toStrictEqual([]);
+
+		const [cancelled, orders] = stepIn(
+			shelved,
+			requested,
+			RoomMessage.CancelledConfirm()
 		);
 
-		expect(Option.isSome(requested.model.confirm)).toBeTruthy();
-		expect(names(requested.commands ?? [])).toStrictEqual([
-			"OpenConfirmDialog",
-		]);
-
-		const cancelled = update(requested.model, Message.CancelledConfirm());
-
-		expect(Option.isNone(cancelled.model.confirm)).toBeTruthy();
-		expect(names(cancelled.commands ?? [])).toStrictEqual([
-			"CloseConfirmDialog",
-		]);
+		expect(Option.isNone(cancelled.confirm)).toBeTruthy();
+		expect(orders).toStrictEqual([]);
 	});
 
 	it("executes the confirmed action and announces a toast", () => {
-		const shelved = update(inCarl, shelfWith("made", "synced"));
-
-		const requested = update(
-			shelved.model,
-			Message.RequestedConfirm({
-				action: ConfirmAction.Realign({
-					work: "w-carl",
-					title: "Dungeon Crawler Carl",
-				}),
-			})
-		);
-
-		const confirmed = update(requested.model, Message.ConfirmedAction());
-
-		expect(Option.isNone(confirmed.model.confirm)).toBeTruthy();
-		expect(names(confirmed.commands ?? [])).toStrictEqual([
-			"CloseConfirmThenFocus",
-			"RealignNarration",
+		const [confirmed, orders] = through(shelved, inCarl, [
+			realign,
+			RoomMessage.ConfirmedAction(),
 		]);
-		expect(
-			Option.map(confirmed.model.toast, (toast) => toast.message)
-		).toStrictEqual(Option.some("Asked the press to align it again"));
+
+		expect(Option.isNone(confirmed.confirm)).toBeTruthy();
+		expect(namesOf(orders)).toStrictEqual([
+			"RequestedRealignNarration",
+			"FocusPage",
+			"RequestedToast",
+		]);
+		expect(toastsIn(orders)).toStrictEqual([
+			"Asked the press to align it again",
+		]);
 	});
 
 	it("makes an edition alone's reading copy again once confirmed", () => {
-		const shelved = update(inAlice, shelfWith("made", "synced"));
-
-		const requested = update(
-			shelved.model,
-			Message.RequestedConfirm({
-				action: ConfirmAction.Remake({
-					work: "w-alice",
-					title: "Alice in Wonderland",
+		const [, orders] = through(
+			hubAt({ shelf: shelfWith("made", "synced") }),
+			inAlice,
+			[
+				RoomMessage.RequestedConfirm({
+					action: ConfirmAction.Remake({
+						work: ALICE,
+						title: "Alice in Wonderland",
+					}),
 				}),
-			})
+				RoomMessage.ConfirmedAction(),
+			]
 		);
 
-		const confirmed = update(requested.model, Message.ConfirmedAction());
-
-		expect(names(confirmed.commands ?? [])).toStrictEqual([
-			"CloseConfirmThenFocus",
-			"RemakeCopy",
+		expect(namesOf(orders)).toStrictEqual([
+			"RequestedRemakeCopy",
+			"FocusPage",
+			"RequestedToast",
 		]);
-		expect(
-			Option.map(confirmed.model.toast, (toast) => toast.message)
-		).toStrictEqual(Option.some("Asked the press to make it again"));
+		expect(toastsIn(orders)).toStrictEqual([
+			"Asked the press to make it again",
+		]);
 	});
 
 	it("updates and resets appearance and toggles theme", () => {
-		const changed = update(
+		const appearance: Appearance = {
+			...DEFAULT_APPEARANCE,
+			theme: "dark",
+			size: 120,
+		};
+
+		const [, changed] = stepIn(
+			online,
 			inCarl,
-			Message.ChangedAppearance({
-				appearance: { ...DEFAULT_APPEARANCE, theme: "dark", size: 120 },
-			})
+			RoomMessage.ChangedAppearance({ appearance })
 		);
 
-		expect(changed.model.appearance.theme).toBe("dark");
-		expect(names(changed.commands ?? [])).toStrictEqual(["ApplyAppearance"]);
-
-		const reset = update(changed.model, Message.ResetAppearance());
-
-		expect(reset.model.appearance).toStrictEqual(DEFAULT_APPEARANCE);
+		expect(changed).toStrictEqual([
+			HubRequest.ChangedAppearance({ appearance }),
+		]);
+		expect(
+			stepIn(online, inCarl, RoomMessage.ResetAppearance())[1]
+		).toStrictEqual([HubRequest.ResetAppearance()]);
 		expect(nextToggleTheme("auto", false)).toBe("dark");
 		expect(nextToggleTheme("auto", true)).toBe("light");
 	});
 
 	it("pauses, resumes, and dismisses toasts", () => {
-		const shown = update(
-			inCarl,
-			Message.ShownToast({
-				message: "Kept on this device",
-				action: Option.none(),
-			})
-		);
+		const shown = showToast(hubModelAs(adminAda), "Kept on this device");
+		const paused = hubUpdate(shown, HubMessage.PausedToast(), []).model;
+		const resumed = hubUpdate(paused, HubMessage.ResumedToast(), []).model;
 
-		expect(Option.map(shown.model.toast, (t) => t.paused)).toStrictEqual(
+		expect(Option.map(shown.toast, (toast) => toast.paused)).toStrictEqual(
 			Option.some(false)
 		);
-
-		const paused = update(shown.model, Message.PausedToast());
-
-		expect(Option.map(paused.model.toast, (t) => t.paused)).toStrictEqual(
+		expect(Option.map(paused.toast, (toast) => toast.paused)).toStrictEqual(
 			Option.some(true)
 		);
-
-		const resumed = update(paused.model, Message.ResumedToast());
-
-		expect(Option.map(resumed.model.toast, (t) => t.paused)).toStrictEqual(
+		expect(Option.map(resumed.toast, (toast) => toast.paused)).toStrictEqual(
 			Option.some(false)
 		);
-
-		const dismissed = update(resumed.model, Message.DismissedToast());
-
-		expect(Option.isNone(dismissed.model.toast)).toBeTruthy();
+		expect(
+			Option.isNone(
+				hubUpdate(resumed, HubMessage.DismissedToast(), []).model.toast
+			)
+		).toBeTruthy();
 	});
 
 	it("extracts cover monograms skipping leading punctuation", () => {
@@ -459,18 +575,14 @@ describe("shared shell primitives", () => {
 const inSection = (path: string, span: string) =>
 	Sentence.make(`${path}#${span}`);
 
-const pairContents = {
+const pairContents: Contents = audioContents({
 	audio: "carl.m4b",
 	sections: [
 		{ path: "ch1.xhtml", title: "Chapter 1", sentences: 0 },
 		{ path: "ch2.xhtml", title: "Chapter 2", sentences: 0 },
 		{ path: "notes.xhtml", title: "Notes", sentences: 0 },
 	],
-	chapters: [],
-	cover: null,
-	pictures: [],
-	headings: [],
-};
+});
 
 const pairTimeline: Timeline = [
 	{
@@ -500,114 +612,109 @@ const pairTimeline: Timeline = [
 	{ sentence: inSection("notes.xhtml", "ps-1"), state: "unaligned" },
 ];
 
-const inPair = (room: Partial<Room> = {}) =>
-	Model.make({
-		...inCarl,
-		isOnline: true,
-		room: Option.some({
-			...roomOf("w-carl", false, 1),
-			book: Book.Open({ contents: pairContents, timeline: pairTimeline }),
-			sentence: Option.some(inSection("ch1.xhtml", "ps-1")),
-			time: 10,
-			knowsPlace: true,
-			kept: Option.some({
-				sentence: inSection("ch1.xhtml", "ps-1"),
-				time: null,
-				page: null,
-				progress: null,
-				at: 1000,
-			}),
-			...room,
-		}),
-	});
-
-const roomIn = (model: Model): Room => Option.getOrThrow(model.room);
+const inPair = (room: Partial<Room> = {}): Room => ({
+	...roomOf(CARL, false, 1),
+	book: Book.Open({ contents: pairContents, timeline: pairTimeline }),
+	sentence: Option.some(inSection("ch1.xhtml", "ps-1")),
+	time: 10,
+	knowsPlace: true,
+	kept: Option.some({
+		sentence: inSection("ch1.xhtml", "ps-1"),
+		time: null,
+		page: null,
+		progress: null,
+		at: 1000,
+	}),
+	...room,
+});
 
 describe("skipping in a pair", () => {
 	it("stops at the end of what was read aloud", () => {
-		const { model, commands } = update(
+		const [room, orders] = stepIn(
+			online,
 			inPair({ time: 35 }),
-			Message.ClickedSkip({ seconds: 30 })
+			RoomMessage.ClickedSkip({ seconds: 30 })
 		);
 
-		expect(roomIn(model).time).toBe(40);
-		expect(names(commands ?? [])).toStrictEqual(["Seek"]);
+		expect(room.time).toBe(40);
+		expect(namesOf(orders)).toStrictEqual(["Seek"]);
 	});
 
 	it("stops at the beginning", () => {
-		const { model } = update(
+		const [room] = stepIn(
+			online,
 			inPair({ time: 5 }),
-			Message.ClickedSkip({ seconds: -15 })
+			RoomMessage.ClickedSkip({ seconds: -15 })
 		);
 
-		expect(roomIn(model).time).toBe(0);
+		expect(room.time).toBe(0);
 	});
 
 	it("moves by the seconds asked within the book", () => {
-		const { model } = update(
+		const [room] = stepIn(
+			online,
 			inPair({ time: 20 }),
-			Message.ClickedSkip({ seconds: -15 })
+			RoomMessage.ClickedSkip({ seconds: -15 })
 		);
 
-		expect(roomIn(model).time).toBe(5);
+		expect(room.time).toBe(5);
 	});
 });
 
 describe("the scrubber", () => {
 	it("shows where it is held without moving the audio or the place", () => {
-		const { model, commands } = update(
+		const [room, orders] = stepIn(
+			online,
 			inPair(),
-			Message.ScrubbedAudio({ time: 32 })
+			RoomMessage.ScrubbedAudio({ time: 32 })
 		);
 
-		expect(roomIn(model).scrubbingTime).toStrictEqual(Option.some(32));
-		expect(roomIn(model).time).toBe(10);
-		expect(commands ?? []).toStrictEqual([]);
-		expect(model.places).toStrictEqual({});
+		expect(room.scrubbingTime).toStrictEqual(Option.some(32));
+		expect(room.time).toBe(10);
+		expect(orders).toStrictEqual([]);
 	});
 
 	it("moves the audio and keeps the place once when let go", () => {
-		const held = update(inPair(), Message.ScrubbedAudio({ time: 31 }));
-		const again = update(held.model, Message.ScrubbedAudio({ time: 32 }));
+		const [room, orders] = through(online, inPair(), [
+			RoomMessage.ScrubbedAudio({ time: 31 }),
+			RoomMessage.ScrubbedAudio({ time: 32 }),
+			RoomMessage.CommittedScrub({ time: 32, at: 5000 }),
+		]);
 
-		const { model, commands } = update(
-			again.model,
-			Message.CommittedScrub({ time: 32, at: 5000 })
-		);
-
-		expect(roomIn(model).scrubbingTime).toStrictEqual(Option.none());
-		expect(roomIn(model).time).toBe(32);
-		expect(roomIn(model).sentence).toStrictEqual(
+		expect(room.scrubbingTime).toStrictEqual(Option.none());
+		expect(room.time).toBe(32);
+		expect(room.sentence).toStrictEqual(
 			Option.some(inSection("ch2.xhtml", "ps-2"))
 		);
-		expect(names(commands ?? [])).toStrictEqual([
+		expect(namesOf(orders)).toStrictEqual([
 			"Seek",
 			"FetchSection",
 			"FetchSection",
 			"Show",
-			"SavePlaces",
-			"KeepPlace",
+			"KeptPlace",
 			"Announce",
 		]);
-		expect(model.places["w-carl"]).toStrictEqual({
-			sentence: inSection("ch2.xhtml", "ps-2"),
-			time: null,
-			page: null,
-			progress: 0.8,
-			at: 5000,
-			commandId: "s:0",
-		});
+		expect(keptIn(orders)).toStrictEqual([
+			{
+				sentence: inSection("ch2.xhtml", "ps-2"),
+				time: null,
+				page: null,
+				progress: 0.8,
+				at: 5000,
+			},
+		]);
 	});
 
 	it("keeps no place before your place is known", () => {
-		const { model, commands } = update(
+		const [room, orders] = stepIn(
+			online,
 			inPair({ knowsPlace: false }),
-			Message.CommittedScrub({ time: 32, at: 5000 })
+			RoomMessage.CommittedScrub({ time: 32, at: 5000 })
 		);
 
-		expect(roomIn(model).time).toBe(32);
-		expect(model.places).toStrictEqual({});
-		expect(names(commands ?? [])).toStrictEqual([
+		expect(room.time).toBe(32);
+		expect(keptIn(orders)).toStrictEqual([]);
+		expect(namesOf(orders)).toStrictEqual([
 			"Seek",
 			"FetchSection",
 			"FetchSection",
@@ -617,179 +724,219 @@ describe("the scrubber", () => {
 	});
 
 	it("goes no further than the book", () => {
-		const { model } = update(
+		const [room] = stepIn(
+			online,
 			inPair(),
-			Message.CommittedScrub({ time: 900, at: 5000 })
+			RoomMessage.CommittedScrub({ time: 900, at: 5000 })
 		);
 
-		expect(roomIn(model).time).toBe(40);
+		expect(room.time).toBe(40);
 	});
 });
 
 describe("the speed", () => {
 	it("is set within its bounds", () => {
-		const fast = update(inPair(), Message.SetSpeed({ rate: 9 }));
+		const [fast, orders] = stepIn(
+			online,
+			inPair(),
+			RoomMessage.SetSpeed({ rate: 9 })
+		);
 
-		expect(roomIn(fast.model).rate).toBe(2.5);
-		expect(names(fast.commands ?? [])).toStrictEqual(["SetRate", "SaveRate"]);
-
-		const slow = update(inPair(), Message.SetSpeed({ rate: 0.2 }));
-
-		expect(roomIn(slow.model).rate).toBe(0.75);
+		expect(fast.rate).toBe(2.5);
+		expect(namesOf(orders)).toStrictEqual([
+			"SetRate",
+			"SaveRate",
+			"ChangedRate",
+			"RequestedAnnouncement",
+		]);
+		expect(
+			stepIn(online, inPair(), RoomMessage.SetSpeed({ rate: 0.2 }))[0].rate
+		).toBe(0.75);
 	});
 
 	it("is remembered for the next book opened", () => {
-		const { model: sped } = update(inPair(), Message.SetSpeed({ rate: 1.5 }));
-
-		const { model } = update(
-			sped,
-			Message.ChangedUrl({
-				url: Option.getOrThrow(fromString("https://p.test/read/w-alice")),
-			})
+		const [, orders] = stepIn(
+			online,
+			inPair(),
+			RoomMessage.SetSpeed({ rate: 1.5 })
 		);
 
+		const rate = requestsIn(orders).find(HubRequest.guards.ChangedRate);
+		const hub = hubModelAs(adminAda);
+
+		const sped = hubUpdate(
+			hub,
+			HubMessage.ChangedRate({ rate: rate?.rate ?? 1 }),
+			[]
+		).model;
+
+		const [next] = seat(hubShared(sped), roomOf(ALICE, false, 1));
+
 		expect(sped.rate).toBe(1.5);
-		expect(roomIn(model).work).toBe("w-alice");
-		expect(roomIn(model).rate).toBe(1.5);
+		expect(next.work).toBe(ALICE);
+		expect(next.rate).toBe(1.5);
 	});
 
 	it("is given to the player whenever it starts", () => {
-		const { commands } = update(
+		const [, orders] = stepIn(
+			online,
 			inPair({ rate: 1.25 }),
-			Message.Played({ at: 5000 })
+			RoomMessage.Played({ at: 5000 })
 		);
 
-		const [first] = commands ?? [];
+		const first = orders.find(isIssued);
 
 		expect(first?.name).toBe("SetRate");
 		expect(first?.args).toStrictEqual({ rate: 1.25 });
 	});
 });
 
-const asleepIn = (model: Model, minutes: number) =>
-	update(
-		model,
-		Message.SetSleepTimer({
+const asleepIn = (room: Room, minutes: number): Room =>
+	stepIn(
+		online,
+		room,
+		RoomMessage.SetSleepTimer({
 			minutes: Option.some(minutes),
 			endOfChapter: false,
 		})
-	).model;
+	)[0];
+
+const endOfChapter = RoomMessage.SetSleepTimer({
+	minutes: Option.none(),
+	endOfChapter: true,
+});
 
 describe("the sleep timer", () => {
 	it("starts counting from the first reading of the clock", () => {
 		const chosen = asleepIn(inPair({ isPlaying: true }), 15);
 
-		expect(roomIn(chosen).sleepMinutes).toStrictEqual(Option.some(15));
-		expect(roomIn(chosen).sleepEndsAt).toStrictEqual(Option.none());
-
-		const started = update(chosen, Message.SleepTimerTicked({ now: 1000 }));
-
-		expect(roomIn(started.model).sleepEndsAt).toStrictEqual(
-			Option.some(901_000)
+		const [started] = stepIn(
+			online,
+			chosen,
+			RoomMessage.SleepTimerTicked({ now: 1000 })
 		);
-		expect(roomIn(started.model).sleepLeft).toStrictEqual(Option.some(15));
+
+		expect(chosen.sleepMinutes).toStrictEqual(Option.some(15));
+		expect(chosen.sleepEndsAt).toStrictEqual(Option.none());
+		expect(started.sleepEndsAt).toStrictEqual(Option.some(901_000));
+		expect(started.sleepLeft).toStrictEqual(Option.some(15));
 	});
 
 	it("counts the minutes left down", () => {
-		const chosen = asleepIn(inPair({ isPlaying: true }), 15);
-		const started = update(chosen, Message.SleepTimerTicked({ now: 1000 }));
-
-		const later = update(
-			started.model,
-			Message.SleepTimerTicked({ now: 601_000 })
+		const [later, orders] = through(
+			online,
+			asleepIn(inPair({ isPlaying: true }), 15),
+			[
+				RoomMessage.SleepTimerTicked({ now: 1000 }),
+				RoomMessage.SleepTimerTicked({ now: 601_000 }),
+			]
 		);
 
-		expect(roomIn(later.model).sleepLeft).toStrictEqual(Option.some(5));
-		expect(later.commands ?? []).toStrictEqual([]);
+		expect(later.sleepLeft).toStrictEqual(Option.some(5));
+		expect(orders).toStrictEqual([]);
 	});
 
 	it("pauses the audio when its time is up", () => {
-		const chosen = asleepIn(inPair({ isPlaying: true }), 15);
-		const started = update(chosen, Message.SleepTimerTicked({ now: 1000 }));
-		const ended = update(started.model, Message.SleepTimerFired());
+		const [ended, orders] = through(
+			online,
+			asleepIn(inPair({ isPlaying: true }), 15),
+			[
+				RoomMessage.SleepTimerTicked({ now: 1000 }),
+				RoomMessage.SleepTimerFired(),
+			]
+		);
 
-		expect(names(ended.commands ?? [])).toStrictEqual(["Pause"]);
-		expect(roomIn(ended.model).sleepMinutes).toStrictEqual(Option.none());
-		expect(roomIn(ended.model).sleepEndsAt).toStrictEqual(Option.none());
-		expect(roomIn(ended.model).sleepLeft).toStrictEqual(Option.none());
+		expect(namesOf(orders)).toStrictEqual(["RequestedToast", "Pause"]);
+		expect(ended.sleepMinutes).toStrictEqual(Option.none());
+		expect(ended.sleepEndsAt).toStrictEqual(Option.none());
+		expect(ended.sleepLeft).toStrictEqual(Option.none());
 	});
 
 	it("pauses from the audio's own clock when no timer could fire", () => {
-		const chosen = asleepIn(inPair({ isPlaying: true }), 15);
-		const started = update(chosen, Message.SleepTimerTicked({ now: 1000 }));
-
-		const early = update(
-			started.model,
-			Message.Ticked({ time: 10.5, at: 900_000 })
+		const [early, soon] = through(
+			online,
+			asleepIn(inPair({ isPlaying: true }), 15),
+			[
+				RoomMessage.SleepTimerTicked({ now: 1000 }),
+				RoomMessage.Ticked({ time: 10.5, at: 900_000 }),
+			]
 		);
 
-		expect(names(early.commands ?? [])).not.toContain("Pause");
+		const [due, orders] = stepIn(
+			online,
+			early,
+			RoomMessage.Ticked({ time: 11, at: 901_000 })
+		);
 
-		const due = update(early.model, Message.Ticked({ time: 11, at: 901_000 }));
-
-		expect(names(due.commands ?? [])).toContain("Pause");
-		expect(roomIn(due.model).sleepMinutes).toStrictEqual(Option.none());
+		expect(namesOf(soon)).not.toContain("Pause");
+		expect(namesOf(orders)).toContain("Pause");
+		expect(due.sleepMinutes).toStrictEqual(Option.none());
 	});
 
 	it("pauses nothing that is not playing", () => {
-		const chosen = asleepIn(inPair(), 15);
-		const ended = update(chosen, Message.SleepTimerFired());
+		const [ended, orders] = stepIn(
+			online,
+			asleepIn(inPair(), 15),
+			RoomMessage.SleepTimerFired()
+		);
 
-		expect(ended.commands ?? []).toStrictEqual([]);
-		expect(roomIn(ended.model).sleepMinutes).toStrictEqual(Option.none());
+		expect(orders).toStrictEqual([]);
+		expect(ended.sleepMinutes).toStrictEqual(Option.none());
 	});
 
 	it("is turned off", () => {
-		const chosen = asleepIn(inPair(), 30);
-
-		const off = update(
-			chosen,
-			Message.SetSleepTimer({ minutes: Option.none(), endOfChapter: false })
+		const [off] = stepIn(
+			online,
+			asleepIn(inPair(), 30),
+			RoomMessage.SetSleepTimer({ minutes: Option.none(), endOfChapter: false })
 		);
 
-		expect(roomIn(off.model).sleepMinutes).toStrictEqual(Option.none());
-		expect(roomIn(off.model).sleepEndOfChapter).toBeFalsy();
+		expect(off.sleepMinutes).toStrictEqual(Option.none());
+		expect(off.sleepEndOfChapter).toBeFalsy();
 	});
 
 	it("pauses when the chapter being spoken ends", () => {
-		const armed = update(
+		const [armed] = stepIn(
+			online,
 			inPair({
 				isPlaying: true,
 				time: 24.9,
 				sentence: Option.some(inSection("ch1.xhtml", "ps-2")),
 			}),
-			Message.SetSleepTimer({ minutes: Option.none(), endOfChapter: true })
+			endOfChapter
 		);
 
-		expect(roomIn(armed.model).sleepEndOfChapter).toBeTruthy();
-
-		const within = update(
-			armed.model,
-			Message.Ticked({ time: 24.95, at: 2000 })
+		const [within, before] = stepIn(
+			online,
+			armed,
+			RoomMessage.Ticked({ time: 24.95, at: 2000 })
 		);
 
-		expect(names(within.commands ?? [])).not.toContain("Pause");
+		const [over, orders] = stepIn(
+			online,
+			within,
+			RoomMessage.Ticked({ time: 25.1, at: 2100 })
+		);
 
-		const over = update(within.model, Message.Ticked({ time: 25.1, at: 2100 }));
-
-		expect(names(over.commands ?? [])).toContain("Pause");
-		expect(roomIn(over.model).sleepEndOfChapter).toBeFalsy();
+		expect(armed.sleepEndOfChapter).toBeTruthy();
+		expect(namesOf(before)).not.toContain("Pause");
+		expect(namesOf(orders)).toContain("Pause");
+		expect(over.sleepEndOfChapter).toBeFalsy();
 	});
 
 	it("does not pause when you move to another chapter yourself", () => {
-		const armed = update(
+		const [moved, orders] = through(
+			online,
 			inPair({ isPlaying: true, time: 12 }),
-			Message.SetSleepTimer({ minutes: Option.none(), endOfChapter: true })
+			[endOfChapter, RoomMessage.Ticked({ time: 31, at: 2000 })]
 		);
 
-		const moved = update(armed.model, Message.Ticked({ time: 31, at: 2000 }));
-
-		expect(names(moved.commands ?? [])).not.toContain("Pause");
-		expect(roomIn(moved.model).sleepEndOfChapter).toBeTruthy();
+		expect(namesOf(orders)).not.toContain("Pause");
+		expect(moved.sleepEndOfChapter).toBeTruthy();
 	});
 });
 
-const playing = () =>
+const playing = (): Room =>
 	inPair({
 		isPlaying: true,
 		time: 19,
@@ -805,13 +952,14 @@ const playing = () =>
 
 describe("following the spoken sentence", () => {
 	it("turns to the section being spoken and brings the sentence into view", () => {
-		const { model, commands } = update(
+		const [room, orders] = stepIn(
+			online,
 			playing(),
-			Message.Ticked({ time: 25.1, at: 2000 })
+			RoomMessage.Ticked({ time: 25.1, at: 2000 })
 		);
 
-		expect(roomIn(model).shown).toBe(1);
-		expect(names(commands ?? [])).toStrictEqual([
+		expect(room.shown).toBe(1);
+		expect(namesOf(orders)).toStrictEqual([
 			"FetchSection",
 			"FetchSection",
 			"Follow",
@@ -820,38 +968,32 @@ describe("following the spoken sentence", () => {
 	});
 
 	it("yields when you scroll away, and leaves the page you are on", () => {
-		const yielded = update(playing(), Message.YieldedFollow());
+		const [yielded] = stepIn(online, playing(), RoomMessage.YieldedFollow());
 
-		expect(roomIn(yielded.model).isFollowing).toBeFalsy();
-
-		const { model, commands } = update(
-			yielded.model,
-			Message.Ticked({ time: 25.1, at: 2000 })
+		const [room, orders] = stepIn(
+			online,
+			yielded,
+			RoomMessage.Ticked({ time: 25.1, at: 2000 })
 		);
 
-		expect(roomIn(model).shown).toBe(0);
-		expect(roomIn(model).sentence).toStrictEqual(
+		expect(yielded.isFollowing).toBeFalsy();
+		expect(room.shown).toBe(0);
+		expect(room.sentence).toStrictEqual(
 			Option.some(inSection("ch2.xhtml", "ps-1"))
 		);
-		expect(names(commands ?? [])).toStrictEqual(["Announce"]);
+		expect(namesOf(orders)).toStrictEqual(["Announce"]);
 	});
 
 	it("resumes from the pill, back at the section being spoken", () => {
-		const yielded = update(playing(), Message.YieldedFollow());
+		const [room, orders] = through(online, playing(), [
+			RoomMessage.YieldedFollow(),
+			RoomMessage.Ticked({ time: 25.1, at: 2000 }),
+			RoomMessage.ClickedBackToPlaying(),
+		]);
 
-		const spoken = update(
-			yielded.model,
-			Message.Ticked({ time: 25.1, at: 2000 })
-		);
-
-		const { model, commands } = update(
-			spoken.model,
-			Message.ClickedBackToPlaying()
-		);
-
-		expect(roomIn(model).isFollowing).toBeTruthy();
-		expect(roomIn(model).shown).toBe(1);
-		expect(names(commands ?? [])).toStrictEqual([
+		expect(room.isFollowing).toBeTruthy();
+		expect(room.shown).toBe(1);
+		expect(namesOf(orders)).toStrictEqual([
 			"FetchSection",
 			"FetchSection",
 			"Follow",
@@ -859,43 +1001,37 @@ describe("following the spoken sentence", () => {
 	});
 
 	it("resumes when the audio is played again", () => {
-		const yielded = update(playing(), Message.YieldedFollow());
-		const { model } = update(yielded.model, Message.Played({ at: 5000 }));
+		const [room] = through(online, playing(), [
+			RoomMessage.YieldedFollow(),
+			RoomMessage.Played({ at: 5000 }),
+		]);
 
-		expect(roomIn(model).isFollowing).toBeTruthy();
-		expect(roomIn(model).isPlaying).toBeTruthy();
+		expect(room.isFollowing).toBeTruthy();
+		expect(room.isPlaying).toBeTruthy();
 	});
 
 	it("yields when you choose another chapter while it plays", () => {
-		const opened = update(
-			playing(),
-			Message.OpenedPanel({ panel: "toc", fromPlayerSheet: false })
-		);
+		const [room] = through(online, playing(), [
+			RoomMessage.OpenedPanel({ panel: "toc", fromPlayerSheet: false }),
+			RoomMessage.ClickedChapter({ index: 2 }),
+		]);
 
-		const { model } = update(
-			opened.model,
-			Message.ClickedChapter({ index: 2 })
-		);
-
-		expect(roomIn(model).shown).toBe(2);
-		expect(roomIn(model).isFollowing).toBeFalsy();
-		expect(roomIn(model).returnChapter).toStrictEqual(Option.none());
-		expect(roomIn(model).openPanel).toStrictEqual(Option.none());
+		expect(room.shown).toBe(2);
+		expect(room.isFollowing).toBeFalsy();
+		expect(room.returnChapter).toStrictEqual(Option.none());
+		expect(room.openPanel).toStrictEqual(Option.none());
 	});
 
 	it("plays from the sentence you press, and follows again", () => {
-		const yielded = update(playing(), Message.YieldedFollow());
+		const [room, orders] = through(online, playing(), [
+			RoomMessage.YieldedFollow(),
+			RoomMessage.PressedSentence({ id: "ps-1", at: 3000 }),
+		]);
 
-		const { model, commands } = update(
-			yielded.model,
-			Message.PressedSentence({ id: "ps-1", at: 3000 })
-		);
-
-		expect(roomIn(model).isFollowing).toBeTruthy();
-		expect(roomIn(model).time).toBe(10);
-		expect(names(commands ?? [])).toStrictEqual([
-			"SavePlaces",
-			"KeepPlace",
+		expect(room.isFollowing).toBeTruthy();
+		expect(room.time).toBe(10);
+		expect(namesOf(orders)).toStrictEqual([
+			"KeptPlace",
 			"FetchSection",
 			"FetchSection",
 			"Seek",
@@ -904,206 +1040,200 @@ describe("following the spoken sentence", () => {
 	});
 });
 
+const openToc = RoomMessage.OpenedPanel({
+	panel: "toc",
+	fromPlayerSheet: false,
+});
+
+const openMenu = RoomMessage.OpenedPanel({
+	panel: "menu",
+	fromPlayerSheet: false,
+});
+
 describe("the panels of a room", () => {
-	const openToc = Message.OpenedPanel({ panel: "toc", fromPlayerSheet: false });
-
 	it("open with the chrome showing, and take the focus", () => {
-		const opened = update(inPair({ chromeHidden: true }), openToc);
+		const [opened, orders] = stepIn(
+			online,
+			inPair({ chromeHidden: true }),
+			openToc
+		);
 
-		expect(roomIn(opened.model).openPanel).toStrictEqual(Option.some("toc"));
-		expect(roomIn(opened.model).chromeHidden).toBeFalsy();
-		expect(names(opened.commands ?? [])).toStrictEqual(["EnterPanel"]);
+		expect(opened.openPanel).toStrictEqual(Option.some("toc"));
+		expect(opened.chromeHidden).toBeFalsy();
+		expect(namesOf(orders)).toStrictEqual(["EnterPanel"]);
 	});
 
 	it("give way to the next one opened, which closes when asked for again", () => {
-		const opened = update(inPair(), openToc);
+		const [menu] = through(online, inPair(), [openToc, openMenu]);
+		const [again, orders] = stepIn(online, menu, openMenu);
 
-		const menu = update(
-			opened.model,
-			Message.OpenedPanel({ panel: "menu", fromPlayerSheet: false })
-		);
-
-		expect(roomIn(menu.model).openPanel).toStrictEqual(Option.some("menu"));
-
-		const again = update(
-			menu.model,
-			Message.OpenedPanel({ panel: "menu", fromPlayerSheet: false })
-		);
-
-		expect(roomIn(again.model).openPanel).toStrictEqual(Option.none());
-		expect(names(again.commands ?? [])).toStrictEqual(["FocusOn"]);
+		expect(menu.openPanel).toStrictEqual(Option.some("menu"));
+		expect(again.openPanel).toStrictEqual(Option.none());
+		expect(namesOf(orders)).toStrictEqual(["FocusOn"]);
 	});
 
 	it("return to the player sheet they were opened from", () => {
-		const sheet = update(
-			inPair(),
-			Message.OpenedPanel({ panel: "player", fromPlayerSheet: false })
-		);
+		const [speed] = through(online, inPair(), [
+			RoomMessage.OpenedPanel({ panel: "player", fromPlayerSheet: false }),
+			RoomMessage.OpenedPanel({ panel: "speed", fromPlayerSheet: true }),
+		]);
 
-		const speed = update(
-			sheet.model,
-			Message.OpenedPanel({ panel: "speed", fromPlayerSheet: true })
-		);
+		const [closed] = stepIn(online, speed, RoomMessage.ClosedPanels());
+		const [collapsed] = stepIn(online, closed, RoomMessage.ClosedPanels());
 
-		expect(roomIn(speed.model).openPanel).toStrictEqual(Option.some("speed"));
-
-		const closed = update(speed.model, Message.ClosedPanels());
-
-		expect(roomIn(closed.model).openPanel).toStrictEqual(Option.some("player"));
-
-		const collapsed = update(closed.model, Message.ClosedPanels());
-
-		expect(roomIn(collapsed.model).openPanel).toStrictEqual(Option.none());
+		expect(speed.openPanel).toStrictEqual(Option.some("speed"));
+		expect(closed.openPanel).toStrictEqual(Option.some("player"));
+		expect(collapsed.openPanel).toStrictEqual(Option.none());
 	});
 
 	it("close on Escape, which otherwise brings the chrome back", () => {
-		const opened = update(inPair(), openToc);
+		const escape = RoomMessage.PressedRoomKey({ key: "Escape" });
+		const [escaped] = through(online, inPair(), [openToc, escape]);
+		const [shown] = stepIn(online, inPair({ chromeHidden: true }), escape);
 
-		const escaped = update(
-			opened.model,
-			Message.PressedRoomKey({ key: "Escape" })
-		);
-
-		expect(roomIn(escaped.model).openPanel).toStrictEqual(Option.none());
-
-		const shown = update(
-			inPair({ chromeHidden: true }),
-			Message.PressedRoomKey({ key: "Escape" })
-		);
-
-		expect(roomIn(shown.model).chromeHidden).toBeFalsy();
+		expect(escaped.openPanel).toStrictEqual(Option.none());
+		expect(shown.chromeHidden).toBeFalsy();
 	});
 
 	it("keep the chrome while one is open", () => {
-		const opened = update(inPair(), openToc);
+		const [room] = through(online, inPair(), [
+			openToc,
+			RoomMessage.SetChromeHidden({ hidden: true }),
+		]);
 
-		const { model } = update(
-			opened.model,
-			Message.SetChromeHidden({ hidden: true })
-		);
-
-		expect(roomIn(model).chromeHidden).toBeFalsy();
+		expect(room.chromeHidden).toBeFalsy();
 	});
 });
 
-const lookedUp = () => {
-	const opened = update(
-		inPair(),
-		Message.OpenedPanel({ panel: "toc", fromPlayerSheet: false })
-	);
-
-	return update(opened.model, Message.ClickedChapter({ index: 1 }));
-};
+const lookedUp = (): Step =>
+	through(online, inPair(), [
+		openToc,
+		RoomMessage.ClickedChapter({ index: 1 }),
+	]);
 
 describe("choosing a chapter from the contents", () => {
 	it("closes the contents, shows the chapter and offers the way back", () => {
-		const { model, commands } = lookedUp();
+		const [room, orders] = lookedUp();
 
-		expect(roomIn(model).shown).toBe(1);
-		expect(roomIn(model).openPanel).toStrictEqual(Option.none());
-		expect(roomIn(model).returnChapter).toStrictEqual(Option.some(0));
-		expect(names(commands ?? [])).toStrictEqual([
+		expect(room.shown).toBe(1);
+		expect(room.openPanel).toStrictEqual(Option.none());
+		expect(room.returnChapter).toStrictEqual(Option.some(0));
+		expect(namesOf(orders)).toStrictEqual([
 			"FetchSection",
 			"FetchSection",
 			"ToTop",
 			"FocusOn",
+			"RequestedAnnouncement",
 		]);
 	});
 
 	it("leaves your place where it was", () => {
-		const { model } = lookedUp();
+		const [room, orders] = lookedUp();
 
-		expect(roomIn(model).sentence).toStrictEqual(
+		expect(room.sentence).toStrictEqual(
 			Option.some(inSection("ch1.xhtml", "ps-1"))
 		);
-		expect(model.places).toStrictEqual({});
+		expect(keptIn(orders)).toStrictEqual([]);
 	});
 
 	it("goes back to the sentence your place is at", () => {
-		const { model, commands } = update(
-			lookedUp().model,
-			Message.ClickedReturnChapter()
+		const [room, orders] = stepIn(
+			online,
+			lookedUp()[0],
+			RoomMessage.ClickedReturnChapter()
 		);
 
-		expect(roomIn(model).shown).toBe(0);
-		expect(roomIn(model).returnChapter).toStrictEqual(Option.none());
-		expect(names(commands ?? [])).toStrictEqual(["FetchSection", "Show"]);
+		expect(room.shown).toBe(0);
+		expect(room.returnChapter).toStrictEqual(Option.none());
+		expect(namesOf(orders)).toStrictEqual(["FetchSection", "Show"]);
 	});
 
 	it("keeps your place while you only look at the other chapter", () => {
-		const { model, commands } = update(
-			lookedUp().model,
-			Message.ReadTo({ id: "ps-2", at: 4000 })
+		const [room, orders] = stepIn(
+			online,
+			lookedUp()[0],
+			RoomMessage.ReadTo({ id: "ps-2", at: 4000 })
 		);
 
-		expect(roomIn(model).returnChapter).toStrictEqual(Option.some(0));
-		expect(roomIn(model).sentence).toStrictEqual(
+		expect(room.returnChapter).toStrictEqual(Option.some(0));
+		expect(room.sentence).toStrictEqual(
 			Option.some(inSection("ch1.xhtml", "ps-1"))
 		);
-		expect(model.places).toStrictEqual({});
-		expect(commands ?? []).toStrictEqual([]);
+		expect(orders).toStrictEqual([]);
 	});
 
 	it("takes the new chapter as your place once you press a sentence in it", () => {
-		const { model } = update(
-			lookedUp().model,
-			Message.PressedSentence({ id: "ps-2", at: 4000 })
+		const [room, orders] = stepIn(
+			online,
+			lookedUp()[0],
+			RoomMessage.PressedSentence({ id: "ps-2", at: 4000 })
 		);
 
-		expect(roomIn(model).returnChapter).toStrictEqual(Option.none());
-		expect(model.places["w-carl"]?.sentence).toBe(
-			inSection("ch2.xhtml", "ps-2")
-		);
+		expect(room.returnChapter).toStrictEqual(Option.none());
+		expect(keptIn(orders).map(({ sentence }) => sentence)).toStrictEqual([
+			inSection("ch2.xhtml", "ps-2"),
+		]);
 	});
 
 	it("offers no way back from the turns at the foot of a chapter", () => {
-		const { model } = update(inPair(), Message.ClickedChapter({ index: 1 }));
+		const [room] = stepIn(
+			online,
+			inPair(),
+			RoomMessage.ClickedChapter({ index: 1 })
+		);
 
-		expect(roomIn(model).returnChapter).toStrictEqual(Option.none());
+		expect(room.returnChapter).toStrictEqual(Option.none());
 	});
 });
 
+const readOn = RoomMessage.ReadTo({ id: "ps-2", at: 4000 });
+
 describe("reading on by scrolling", () => {
-	const readOn = Message.ReadTo({ id: "ps-2", at: 4000 });
-
 	it("keeps the sentence at the top of the page as your place", () => {
-		const { model } = update(inPair(), readOn);
+		const [, orders] = stepIn(online, inPair(), readOn);
 
-		expect(model.places["w-carl"]?.sentence).toBe(
-			inSection("ch1.xhtml", "ps-2")
-		);
+		expect(keptIn(orders).map(({ sentence }) => sentence)).toStrictEqual([
+			inSection("ch1.xhtml", "ps-2"),
+		]);
 	});
 
 	it("keeps nothing before your place is known", () => {
-		const { model, commands } = update(inPair({ knowsPlace: false }), readOn);
+		const [, orders] = stepIn(online, inPair({ knowsPlace: false }), readOn);
 
-		expect(model.places).toStrictEqual({});
-		expect(commands ?? []).toStrictEqual([]);
+		expect(orders).toStrictEqual([]);
 	});
 
 	it("keeps nothing while a panel is open or the audio plays", () => {
-		const opened = update(
-			inPair(),
-			Message.OpenedPanel({ panel: "aa", fromPlayerSheet: false })
-		);
+		const [, aside] = through(online, inPair(), [
+			RoomMessage.OpenedPanel({ panel: "aa", fromPlayerSheet: false }),
+			readOn,
+		]);
 
-		expect(update(opened.model, readOn).model.places).toStrictEqual({});
+		expect(keptIn(aside)).toStrictEqual([]);
 		expect(
-			update(inPair({ isPlaying: true }), readOn).model.places
-		).toStrictEqual({});
+			keptIn(stepIn(online, inPair({ isPlaying: true }), readOn)[1])
+		).toStrictEqual([]);
 	});
 });
 
-const press = (model: Model, key: RoomKey) =>
-	update(model, Message.PressedRoomKey({ key }));
+const press = (room: Room, key: RoomKey, hub: HubShared = online): Step =>
+	stepIn(hub, room, RoomMessage.PressedRoomKey({ key }));
 
-const sizesFrom = (model: Model, keys: ReadonlyArray<RoomKey>) => {
+const resizedBy = (hub: HubShared, orders: Commands): HubShared => {
+	const [last] = requestsIn(orders)
+		.filter(HubRequest.guards.ChangedAppearance)
+		.toReversed();
+
+	return last === undefined ? hub : { ...hub, appearance: last.appearance };
+};
+
+const sizesFrom = (room: Room, keys: ReadonlyArray<RoomKey>) => {
 	const sizes: Array<number> = [];
-	let next = model;
+	let hub = online;
 
 	for (const key of keys) {
-		next = press(next, key).model;
-		sizes.push(next.appearance.size);
+		hub = resizedBy(hub, press(room, key, hub)[1]);
+		sizes.push(hub.appearance.size);
 	}
 
 	return sizes;
@@ -1111,41 +1241,43 @@ const sizesFrom = (model: Model, keys: ReadonlyArray<RoomKey>) => {
 
 describe("the keys of a room", () => {
 	it("play and pause on Space", () => {
-		expect(names(press(inPair(), "Space").commands ?? [])).toStrictEqual([
-			"Play",
-		]);
+		expect(namesOf(press(inPair(), "Space")[1])).toStrictEqual(["Play"]);
 		expect(
-			names(press(inPair({ isPlaying: true }), "Space").commands ?? [])
+			namesOf(press(inPair({ isPlaying: true }), "Space")[1])
 		).toStrictEqual(["Pause"]);
 	});
 
 	it("skip on the arrows, back fifteen seconds and on thirty", () => {
-		expect(roomIn(press(inPair({ time: 20 }), "ArrowLeft").model).time).toBe(5);
-		expect(roomIn(press(inPair({ time: 5 }), "ArrowRight").model).time).toBe(
-			35
-		);
+		expect(press(inPair({ time: 20 }), "ArrowLeft")[0].time).toBe(5);
+		expect(press(inPair({ time: 5 }), "ArrowRight")[0].time).toBe(35);
 	});
 
 	it("change the speed by a tenth", () => {
-		expect(roomIn(press(inPair(), "Period").model).rate).toBe(1.1);
-		expect(roomIn(press(inPair(), "Comma").model).rate).toBe(0.9);
+		expect(press(inPair(), "Period")[0].rate).toBe(1.1);
+		expect(press(inPair(), "Comma")[0].rate).toBe(0.9);
 	});
 
 	it("turn chapters, and open the contents", () => {
-		expect(roomIn(press(inPair(), "BracketRight").model).shown).toBe(1);
-		expect(roomIn(press(inPair(), "BracketLeft").model).shown).toBe(0);
-		expect(roomIn(press(inPair(), "T").model).openPanel).toStrictEqual(
-			Option.some("toc")
-		);
+		expect(press(inPair(), "BracketRight")[0].shown).toBe(1);
+		expect(press(inPair(), "BracketLeft")[0].shown).toBe(0);
+		expect(press(inPair(), "T")[0].openPanel).toStrictEqual(Option.some("toc"));
 	});
 
 	it("size the text, and set it plain again", () => {
-		const larger = press(inPair(), "Equal");
+		const [, larger] = press(inPair(), "Equal");
+		const sized = resizedBy(online, larger);
 
-		expect(larger.model.appearance.size).toBe(110);
-		expect(names(larger.commands ?? [])).toStrictEqual(["ApplyAppearance"]);
-		expect(press(larger.model, "Zero").model.appearance.size).toBe(100);
-		expect(press(inPair(), "Minus").model.appearance.size).toBe(90);
+		expect(sized.appearance.size).toBe(110);
+		expect(namesOf(larger)).toStrictEqual([
+			"ChangedAppearance",
+			"RequestedAnnouncement",
+		]);
+		expect(
+			resizedBy(sized, press(inPair(), "Zero", sized)[1]).appearance.size
+		).toBe(100);
+		expect(resizedBy(online, press(inPair(), "Minus")[1]).appearance.size).toBe(
+			90
+		);
 	});
 
 	it("step down to the smallest size and back up through plain", () => {
@@ -1162,21 +1294,24 @@ describe("the keys of a room", () => {
 	});
 
 	it("do nothing while a question waits for its answer", () => {
-		const asked = update(
+		const [asked] = stepIn(
+			online,
 			inPair(),
-			Message.RequestedConfirm({
-				action: ConfirmAction.Realign({ work: "w-carl", title: "Carl" }),
+			RoomMessage.RequestedConfirm({
+				action: ConfirmAction.Realign({ work: CARL, title: "Carl" }),
 			})
 		);
 
-		expect(press(asked.model, "Space").commands ?? []).toStrictEqual([]);
+		expect(press(asked, "Space")[1]).toStrictEqual([]);
 	});
 
 	it("leave a book with audio alone unsized", () => {
-		expect(press(inAlice, "Equal").model.appearance.size).toBe(100);
-		expect(names(press(inAlice, "Space").commands ?? [])).toStrictEqual([
-			"Play",
-		]);
+		expect(
+			requestsIn(press(inAlice, "Equal")[1]).filter(
+				HubRequest.guards.ChangedAppearance
+			)
+		).toStrictEqual([]);
+		expect(namesOf(press(inAlice, "Space")[1])).toStrictEqual(["Play"]);
 	});
 });
 
@@ -1185,12 +1320,10 @@ describe("the chrome of a reading room", () => {
 
 	it("hides once you have scrolled well down, and returns on a little way up", () => {
 		const down = travelled(still, 590);
+		const up = travelled({ from: 900, last: 900 }, 880);
 
 		expect(chromeAfter(down, 590, false)).toBeTruthy();
 		expect(chromeAfter(travelled(still, 560), 560, false)).toBeFalsy();
-
-		const up = travelled({ from: 900, last: 900 }, 880);
-
 		expect(chromeAfter(up, 880, true)).toBeFalsy();
 		expect(
 			chromeAfter(travelled({ from: 900, last: 900 }, 895), 895, true)
@@ -1222,40 +1355,45 @@ describe("a banner for a place further on elsewhere", () => {
 			}),
 		});
 
-		const { model, commands } = update(there, Message.DismissedElsewhere());
+		const [room, orders] = stepIn(
+			online,
+			there,
+			RoomMessage.DismissedElsewhere()
+		);
 
-		expect(roomIn(model).elsewhere).toStrictEqual(Option.none());
-		expect(roomIn(model).shown).toBe(0);
-		expect(commands ?? []).toStrictEqual([]);
+		expect(room.elsewhere).toStrictEqual(Option.none());
+		expect(room.shown).toBe(0);
+		expect(orders).toStrictEqual([]);
 	});
 });
 
 describe("a book that could not be opened", () => {
 	it("is opened again when asked", () => {
-		const failed = Model.make({
-			...inCarl,
-			room: Option.some({
-				...roomOf("w-carl", false, 1),
-				book: Book.Failed({ reason: "no answer" }),
-			}),
-		});
+		const failed: Room = {
+			...roomOf(CARL, false, 1),
+			book: Book.Failed({ reason: "no answer" }),
+		};
 
-		const { model, commands } = update(failed, Message.ClickedOpenAgain());
+		const [room, orders] = stepIn(
+			offline,
+			failed,
+			RoomMessage.ClickedOpenAgain()
+		);
 
-		expect(phaseOf(model)).toStrictEqual(Option.some("opening"));
-		expect(names(commands ?? [])).toStrictEqual(["OpenCopy"]);
+		expect(phaseOf(room)).toBe("opening");
+		expect(namesOf(orders)).toStrictEqual(["OpenCopy"]);
 	});
+});
+
+const reportOf = (room: Room) => ({
+	isListening: room.isPlaying,
+	toastOver: beneathToast(room),
+	panelBeside: panelBesideToast(room),
 });
 
 describe("the toast", () => {
 	it("sits above whichever bar is at the bottom of the screen", () => {
-		const onShelf = Model.make({
-			...inCarl,
-			route: AppRoute.Shelf(),
-			room: Option.none(),
-		});
-
-		expect(beneathToast(onShelf)).toBe("tabbar");
+		expect(toastOverOf(AppRoute.Shelf(), [reportOf(inPair())])).toBe("tabbar");
 		expect(beneathToast(inPair())).toBe("dock");
 		expect(panelBesideToast(inPair({ openPanel: Option.some("player") }))).toBe(
 			"sheet"
@@ -1280,104 +1418,319 @@ describe("the toast", () => {
 	});
 });
 
-const argsOf = (
-	commands: ReadonlyArray<{ readonly name: string; readonly args?: unknown }>,
-	name: string
-) => commands.find((command) => command.name === name)?.args;
-
 describe("a pair paused in the hand", () => {
 	it("keeps your sentence when the paused audio only answers where it is", () => {
-		const { model, commands } = update(
+		const [room, orders] = stepIn(
+			online,
 			inPair({ sentence: Option.some(inSection("ch1.xhtml", "ps-2")) }),
-			Message.Ticked({ time: 10.2, at: 2000 })
+			RoomMessage.Ticked({ time: 10.2, at: 2000 })
 		);
 
-		expect(roomIn(model).sentence).toStrictEqual(
+		expect(room.sentence).toStrictEqual(
 			Option.some(inSection("ch1.xhtml", "ps-2"))
 		);
-		expect(names(commands ?? [])).not.toContain("Show");
+		expect(namesOf(orders)).not.toContain("Show");
 	});
 
 	it("follows the audio moved from the lock screen while paused", () => {
-		const { model, commands } = update(
+		const [room, orders] = stepIn(
+			online,
 			inPair(),
-			Message.Ticked({ time: 31, at: 2000 })
+			RoomMessage.Ticked({ time: 31, at: 2000 })
 		);
 
-		expect(roomIn(model).sentence).toStrictEqual(
+		expect(room.sentence).toStrictEqual(
 			Option.some(inSection("ch2.xhtml", "ps-2"))
 		);
-		expect(argsOf(commands ?? [], "Show")).toStrictEqual({
+		expect(commandNamed(orders, "Show")?.args).toStrictEqual({
 			id: "ps-2",
 			block: "center",
 		});
 	});
 
 	it("reads on without moving the audio", () => {
-		const { model, commands } = update(
-			inPair(),
-			Message.ReadTo({ id: "ps-2", at: 4000 })
-		);
+		const [room, orders] = stepIn(online, inPair(), readOn);
 
-		expect(roomIn(model).time).toBe(10);
-		expect(names(commands ?? [])).not.toContain("Seek");
-		expect(model.places["w-carl"]?.sentence).toBe(
-			inSection("ch1.xhtml", "ps-2")
-		);
+		expect(room.time).toBe(10);
+		expect(namesOf(orders)).not.toContain("Seek");
+		expect(keptIn(orders).map(({ sentence }) => sentence)).toStrictEqual([
+			inSection("ch1.xhtml", "ps-2"),
+		]);
 	});
 
 	it("plays from the sentence you read on to", () => {
-		const read = update(inPair(), Message.ReadTo({ id: "ps-2", at: 4000 }));
-		const { model, commands } = update(read.model, Message.ClickedPlay());
+		const [room, orders] = through(online, inPair(), [
+			readOn,
+			RoomMessage.ClickedPlay(),
+		]);
 
-		expect(roomIn(model).time).toBe(14.5);
-		expect(names(commands ?? [])).toStrictEqual(["Seek"]);
-		expect(argsOf(commands ?? [], "Seek")).toStrictEqual({
+		expect(room.time).toBe(14.5);
+		expect(namesOf(orders)).toStrictEqual(["Seek"]);
+		expect(commandNamed(orders, "Seek")?.args).toStrictEqual({
 			time: 14.5,
 			play: true,
 		});
 	});
 
 	it("plays on from the audio when it is at your sentence", () => {
-		const { commands } = update(inPair(), Message.ClickedPlay());
+		const [, orders] = stepIn(online, inPair(), RoomMessage.ClickedPlay());
 
-		expect(names(commands ?? [])).toStrictEqual(["Play"]);
+		expect(namesOf(orders)).toStrictEqual(["Play"]);
 	});
 });
 
 describe("pausing a pair", () => {
 	it("keeps the sentence the audio stopped at", () => {
-		const { model } = update(playing(), Message.Paused({ time: 31, at: 5000 }));
+		const [room, orders] = stepIn(
+			online,
+			playing(),
+			RoomMessage.Paused({ time: 31, at: 5000 })
+		);
 
-		expect(roomIn(model).isPlaying).toBeFalsy();
-		expect(roomIn(model).pausedAt).toStrictEqual(Option.some(5000));
-		expect(roomIn(model).sentence).toStrictEqual(
+		expect(room.isPlaying).toBeFalsy();
+		expect(room.pausedAt).toStrictEqual(Option.some(5000));
+		expect(room.sentence).toStrictEqual(
 			Option.some(inSection("ch2.xhtml", "ps-2"))
 		);
-		expect(model.places["w-carl"]?.sentence).toBe(
-			inSection("ch2.xhtml", "ps-2")
-		);
+		expect(keptIn(orders).map(({ sentence }) => sentence)).toStrictEqual([
+			inSection("ch2.xhtml", "ps-2"),
+		]);
 	});
 
 	it("keeps nothing before your place is known", () => {
-		const { model } = update(
+		const [room, orders] = stepIn(
+			online,
 			inPair({ isPlaying: true, knowsPlace: false }),
-			Message.Paused({ time: 31, at: 5000 })
+			RoomMessage.Paused({ time: 31, at: 5000 })
 		);
 
-		expect(roomIn(model).isPlaying).toBeFalsy();
-		expect(model.places).toStrictEqual({});
+		expect(room.isPlaying).toBeFalsy();
+		expect(keptIn(orders)).toStrictEqual([]);
 	});
 });
 
-const pausedFor = (time: number, from: number, to: number) => {
-	const paused = update(
-		inPair({ isPlaying: true, time }),
-		Message.Paused({ time, at: from })
-	);
+describe("a pause while the socket is stale", () => {
+	it("tells the hub the listening stopped", () => {
+		const [, orders] = stepIn(
+			hubAt({ socketStale: true }),
+			playing(),
+			RoomMessage.Paused({ time: 31, at: 5000 })
+		);
 
-	return update(paused.model, Message.Played({ at: to }));
-};
+		expect(
+			requestsIn(orders).filter(HubRequest.guards.StoppedListening)
+		).toStrictEqual([HubRequest.StoppedListening()]);
+	});
+
+	it("tells the hub nothing while the socket is sound", () => {
+		const [, orders] = stepIn(
+			online,
+			playing(),
+			RoomMessage.Paused({ time: 31, at: 5000 })
+		);
+
+		expect(
+			requestsIn(orders).filter(HubRequest.guards.StoppedListening)
+		).toStrictEqual([]);
+	});
+});
+
+describe("a place watch that fails", () => {
+	it("asks the hub to check the session when signed out", () => {
+		const [, orders] = stepIn(
+			online,
+			inPair(),
+			RoomMessage.FailedWatchPlace({ reason: "SignedOut" })
+		);
+
+		expect(requestsIn(orders)).toStrictEqual([HubRequest.RequestedRecheck()]);
+	});
+
+	it("tells the hub the connection was lost for any other reason", () => {
+		const [, orders] = stepIn(
+			online,
+			inPair(),
+			RoomMessage.FailedWatchPlace({ reason: "The connection failed" })
+		);
+
+		expect(requestsIn(orders)).toStrictEqual([HubRequest.LostConnection()]);
+	});
+});
+
+const inRoomHub = hubModelAs(adminAda, { route: routeAt("/read/w-carl") });
+
+const hubNamesOf = (next: {
+	readonly commands: ReadonlyArray<{ readonly name: string }>;
+}) => next.commands.map(({ name }) => name);
+
+describe("the appearance kept by the hub", () => {
+	it("takes a changed appearance and applies it", () => {
+		const appearance: Appearance = {
+			...DEFAULT_APPEARANCE,
+			theme: "sepia",
+			size: 130,
+		};
+
+		const next = hubUpdate(
+			inRoomHub,
+			HubMessage.ChangedAppearance({ appearance }),
+			[]
+		);
+
+		expect(next.model.appearance).toStrictEqual(appearance);
+		expect(hubNamesOf(next)).toStrictEqual(["ApplyAppearance"]);
+	});
+
+	it("goes back to the default appearance and applies it", () => {
+		const next = hubUpdate(
+			{
+				...inRoomHub,
+				appearance: { ...DEFAULT_APPEARANCE, theme: "dark", size: 80 },
+			},
+			HubMessage.ResetAppearance(),
+			[]
+		);
+
+		expect(next.model.appearance).toStrictEqual(DEFAULT_APPEARANCE);
+		expect(hubNamesOf(next)).toStrictEqual(["ApplyAppearance"]);
+	});
+});
+
+const answeredWith = (
+	fields: Partial<
+		Omit<Parameters<typeof HubMessage.AnsweredRoomCommand>[0], "_tag">
+	>
+): HubMessage =>
+	HubMessage.AnsweredRoomCommand({
+		work: CARL,
+		answer: Option.none(),
+		failure: Option.none(),
+		refusal: Option.none(),
+		...fields,
+	});
+
+describe("a room's command carried by the hub", () => {
+	const target = readingOf(ADA, CARL);
+
+	it.each([
+		[HubRequest.RequestedOpenBook({ target, at: 1000 }), "OpenBook"],
+		[HubRequest.RequestedFinishBook({ target, at: 1000 }), "FinishBook"],
+		[HubRequest.RequestedSetAside({ target, at: 1000 }), "SetAside"],
+		[
+			HubRequest.RequestedRealignNarration({ target: CARL }),
+			"RealignNarration",
+		],
+		[HubRequest.RequestedRemakeCopy({ target: ALICE }), "RemakeCopy"],
+	] as const)("runs %s for the room", (request, name) => {
+		const next = hubUpdate(inRoomHub, request, []);
+
+		expect(next.model).toStrictEqual(inRoomHub);
+		expect(hubNamesOf(next)).toStrictEqual([name]);
+	});
+
+	it("says nothing when it is taken, or refused without words", () => {
+		for (const failure of [Option.none(), Option.some("Rejected" as const)]) {
+			const next = hubUpdate(
+				inRoomHub,
+				answeredWith({ failure, refusal: Option.none() }),
+				[]
+			);
+
+			expect(next.model).toStrictEqual(inRoomHub);
+			expect(next.commands).toStrictEqual([]);
+		}
+	});
+
+	it("tells the room each answer it waits on, in turn", () => {
+		const opened = hubUpdate(
+			inRoomHub,
+			answeredWith({ answer: Option.some("opened") }),
+			[]
+		);
+
+		const failed = hubUpdate(
+			opened.model,
+			answeredWith({
+				answer: Option.some("remakeFailed"),
+				failure: Option.some("Rejected"),
+			}),
+			[]
+		);
+
+		expect(opened.model.roomAnswer).toStrictEqual(
+			Option.some({ work: CARL, kind: "opened", seq: 1 })
+		);
+		expect(failed.model.roomAnswer).toStrictEqual(
+			Option.some({ work: CARL, kind: "remakeFailed", seq: 2 })
+		);
+	});
+
+	it("toasts a refusal from the press", () => {
+		const next = hubUpdate(
+			inRoomHub,
+			answeredWith({
+				failure: Option.some("Rejected"),
+				refusal: Option.some("The press could not take it."),
+			}),
+			[]
+		);
+
+		expect(
+			Option.map(next.model.toast, ({ message }) => message)
+		).toStrictEqual(Option.some("The press could not take it."));
+	});
+
+	it("checks the session when denied, and goes offline when unanswered", () => {
+		const denied = hubUpdate(
+			inRoomHub,
+			answeredWith({ failure: Option.some("Denied") }),
+			[]
+		);
+
+		const lost = hubUpdate(
+			inRoomHub,
+			answeredWith({ failure: Option.some("Unknown") }),
+			[]
+		);
+
+		expect(denied.model.socketStale).toBeTruthy();
+		expect(hubNamesOf(denied)).toStrictEqual(["FetchMe"]);
+		expect(lost.model.isOnline).toBeFalsy();
+		expect(hubNamesOf(lost)).toStrictEqual(["TryAgain"]);
+	});
+});
+
+describe("the reports settling while the socket is stale", () => {
+	const stale = { ...inRoomHub, socketStale: true };
+
+	it("asks who is signed in once nothing is heard", () => {
+		const next = hubUpdate(stale, HubMessage.SettledReports(), [
+			reportOf(inPair()),
+		]);
+
+		expect(hubNamesOf(next)).toStrictEqual(["FetchMe"]);
+	});
+
+	it("waits while a book is still heard", () => {
+		const next = hubUpdate(stale, HubMessage.SettledReports(), [
+			reportOf(inPair({ isPlaying: true })),
+		]);
+
+		expect(next.commands).toStrictEqual([]);
+	});
+
+	it("asks nothing while the socket is sound", () => {
+		const next = hubUpdate(inRoomHub, HubMessage.SettledReports(), []);
+
+		expect(next.commands).toStrictEqual([]);
+	});
+});
+
+const pausedFor = (time: number, from: number, to: number): Step =>
+	through(online, inPair({ isPlaying: true, time }), [
+		RoomMessage.Paused({ time, at: from }),
+		RoomMessage.Played({ at: to }),
+	]);
 
 describe("playing again after a pause", () => {
 	it("goes back three seconds before playing after a long pause", () => {
@@ -1395,180 +1748,176 @@ describe("playing again after a pause", () => {
 	});
 
 	it("leaves the rewind to the player, so playing sends no second seek", () => {
-		const { model, commands } = pausedFor(19, 1000, 40_000);
+		const [room, orders] = pausedFor(19, 1000, 40_000);
 
-		expect(roomIn(model).time).toBe(19);
-		expect(roomIn(model).pausedAt).toStrictEqual(Option.none());
-		expect(names(commands ?? [])).not.toContain("Seek");
+		expect(room.time).toBe(19);
+		expect(room.pausedAt).toStrictEqual(Option.none());
+		expect(namesOf(orders)).not.toContain("Seek");
 	});
 
 	it("plays from the player when pressed after a long pause", () => {
-		const paused = update(
-			inPair({ isPlaying: true, time: 19 }),
-			Message.Paused({ time: 19, at: 1000 })
-		);
+		const [, orders] = through(online, inPair({ isPlaying: true, time: 19 }), [
+			RoomMessage.Paused({ time: 19, at: 1000 }),
+			RoomMessage.ClickedPlay(),
+		]);
 
-		const { commands } = update(paused.model, Message.ClickedPlay());
-
-		expect(names(commands ?? [])).toStrictEqual(["Play"]);
+		expect(namesOf(orders)).toStrictEqual(["Play"]);
 	});
 });
 
-const heardToEnd = () => update(playing(), Message.AudioEnded());
+const heardToEnd = (): Room =>
+	stepIn(online, playing(), RoomMessage.AudioEnded())[0];
+
+const reading = hubAt({
+	nightstand: Option.some({
+		works: {
+			[CARL]: { stage: "reading", at: 3000, device: "studio", progress: null },
+		},
+	}),
+});
+
+const endedScene = (hub: HubShared) =>
+	Effect.gen(function* () {
+		const s = yield* HtmlScene.make(RoomPage, { work: CARL });
+
+		return s
+			.given(
+				{ room: { ...heardToEnd(), sections: {} }, seen: Option.some(hub) },
+				undefined,
+				[[HubKey, hub]]
+			)
+			.expectMount(ConfirmBackdrop())
+			.expectMount(Listen())
+			.expectMount(Paginate({ isSynced: true }))
+			.expectMount(Scrub());
+	});
 
 describe("the end of the audio", () => {
 	it("forgets the pause, so the end is not rewound from", () => {
-		const paused = update(playing(), Message.Paused({ time: 39, at: 1000 }));
-		const { model } = update(paused.model, Message.AudioEnded());
+		const [room] = through(online, playing(), [
+			RoomMessage.Paused({ time: 39, at: 1000 }),
+			RoomMessage.AudioEnded(),
+		]);
 
-		expect(roomIn(model).audioEnded).toBeTruthy();
-		expect(roomIn(model).pausedAt).toStrictEqual(Option.none());
+		expect(room.audioEnded).toBeTruthy();
+		expect(room.pausedAt).toStrictEqual(Option.none());
 	});
 
 	it("plays the book again from its start when play is pressed", () => {
-		const { model, commands } = update(
-			heardToEnd().model,
-			Message.ClickedPlay()
+		const [room, orders] = stepIn(
+			online,
+			heardToEnd(),
+			RoomMessage.ClickedPlay()
 		);
 
-		expect(roomIn(model).audioEnded).toBeFalsy();
-		expect(roomIn(model).time).toBe(10);
-		expect(roomIn(model).shown).toBe(0);
-		expect(roomIn(model).sentence).toStrictEqual(
+		expect(room.audioEnded).toBeFalsy();
+		expect(room.time).toBe(10);
+		expect(room.shown).toBe(0);
+		expect(room.sentence).toStrictEqual(
 			Option.some(inSection("ch1.xhtml", "ps-1"))
 		);
-		expect(argsOf(commands ?? [], "Seek")).toStrictEqual({
+		expect(commandNamed(orders, "Seek")?.args).toStrictEqual({
 			time: 10,
 			play: true,
 		});
 	});
 
-	it.each([
-		["skipping back", Message.ClickedSkip({ seconds: -15 })],
-		["scrubbing", Message.CommittedScrub({ time: 20, at: 9000 })],
-		["pressing a sentence", Message.PressedSentence({ id: "ps-1", at: 9000 })],
-		["marking it finished", Message.ClickedFinish()],
-	])("puts the banner away on %s", (_doing, message) => {
-		const { model } = update(heardToEnd().model, message);
-
-		expect(roomIn(model).audioEnded).toBeFalsy();
+	it.for([
+		["skipping back", RoomMessage.ClickedSkip({ seconds: -15 })],
+		["scrubbing", RoomMessage.CommittedScrub({ time: 20, at: 9000 })],
+		[
+			"pressing a sentence",
+			RoomMessage.PressedSentence({ id: "ps-1", at: 9000 }),
+		],
+		["marking it finished", RoomMessage.ClickedFinish()],
+	] as const)("puts the banner away on %s", ([, message]) => {
+		expect(stepIn(online, heardToEnd(), message)[0].audioEnded).toBeFalsy();
 	});
 
-	const settled = [
-		Scene.Mount.resolve({ name: "Listen" }, Message.AudioReady()),
-		Scene.Mount.resolve({ name: "Scrub" }, Message.AudioReady()),
-		Scene.Mount.resolve(
-			{ name: "Paginate" },
-			Message.CountedPages({ count: 1 })
-		),
-	];
+	it.effect(
+		"says the end was heard, with no finish to mark off the nightstand",
+		() =>
+			Effect.gen(function* () {
+				const s = yield* endedScene(online);
 
-	it("offers to mark it finished only while the book is being read", () => {
-		const reading = Model.make({
-			...heardToEnd().model,
-			nightstand: Option.some({
-				works: {
-					"w-carl": {
-						stage: "reading",
-						at: 3000,
-						device: "studio",
-						progress: null,
-					},
-				},
-			}),
-		});
+				s.expect(
+					Locator.text("You have heard the end of this book.")
+				).toExist();
+				s.expect(Locator.text("Mark as finished")).toBeAbsent();
+			})
+	);
 
-		expect(() => {
-			Scene.scene(
-				{ update, view },
-				Scene.given(heardToEnd().model),
-				...settled,
-				Scene.expect(
-					Scene.text("You have heard the end of this book.")
-				).toExist(),
-				Scene.expect(Scene.text("Mark as finished")).toBeAbsent()
-			);
-		}).not.toThrow();
-		expect(() => {
-			Scene.scene(
-				{ update, view },
-				Scene.given(reading),
-				...settled,
-				Scene.expect(Scene.text("Mark as finished")).toExist()
-			);
-		}).not.toThrow();
-	});
+	it.effect(
+		"offers to mark it finished only while the book is being read",
+		() =>
+			Effect.gen(function* () {
+				const s = yield* endedScene(reading);
+
+				s.expect(Locator.text("Mark as finished")).toExist();
+			})
+	);
 });
+
+const placeFrom = (work: WorkId) =>
+	RoomMessage.ReceivedPlace({
+		work,
+		state: Option.some({
+			place: {
+				sentence: inSection("ch2.xhtml", "ps-2"),
+				time: null,
+				page: null,
+				progress: null,
+				at: 9000,
+				device: "laptop",
+			},
+		}),
+		cursor: 1,
+	});
 
 describe("a place from the model", () => {
 	it("is not taken for another book than the one open", () => {
 		const cold = inPair({ knowsPlace: false, sentence: Option.none() });
+		const [room, orders] = stepIn(online, cold, placeFrom(ALICE));
 
-		const { model } = update(
-			cold,
-			Message.ReceivedPlace({
-				work: "w-alice",
-				state: Option.some({
-					place: {
-						sentence: inSection("ch2.xhtml", "ps-2"),
-						time: null,
-						page: null,
-						progress: null,
-						at: 9000,
-						device: "laptop",
-					},
-				}),
-				cursor: 1,
-			})
-		);
-
-		expect(roomIn(model).knowsPlace).toBeFalsy();
-		expect(model.places).toStrictEqual({});
+		expect(room.knowsPlace).toBeFalsy();
+		expect(orders).toStrictEqual([]);
 	});
 
 	it("is waited for only once Prosody says who is signed in", () => {
 		const cold = inPair({ knowsPlace: false });
 
-		expect(placeAwaited(cold)).toStrictEqual(Option.some("w-carl"));
+		expect(placeAwaited(online, cold)).toBeTruthy();
 		expect(
-			placeAwaited(Model.make({ ...cold, auth: AuthState.Checking() }))
-		).toStrictEqual(Option.none());
-		expect(placeAwaited(inPair())).toStrictEqual(Option.none());
+			placeAwaited(hubAt({ auth: AuthState.Checking() }), cold)
+		).toBeFalsy();
+		expect(placeAwaited(online, inPair())).toBeFalsy();
 	});
 
 	it("is not kept while playing before it is known", () => {
-		const { model } = update(
+		const [, orders] = stepIn(
+			online,
 			inPair({ isPlaying: true, knowsPlace: false, kept: Option.none() }),
-			Message.Ticked({ time: 12, at: 60_000 })
+			RoomMessage.Ticked({ time: 12, at: 60_000 })
 		);
 
-		expect(model.places).toStrictEqual({});
+		expect(keptIn(orders)).toStrictEqual([]);
 	});
 });
 
 describe("the contents opened from the player sheet", () => {
 	it("plays the chapter chosen and goes back to the sheet", () => {
-		const sheet = update(
-			inPair(),
-			Message.OpenedPanel({ panel: "player", fromPlayerSheet: false })
-		);
+		const [room, orders] = through(online, inPair(), [
+			RoomMessage.OpenedPanel({ panel: "player", fromPlayerSheet: false }),
+			RoomMessage.OpenedPanel({ panel: "toc", fromPlayerSheet: true }),
+			RoomMessage.ClickedChapter({ index: 1 }),
+		]);
 
-		const toc = update(
-			sheet.model,
-			Message.OpenedPanel({ panel: "toc", fromPlayerSheet: true })
-		);
-
-		const { model, commands } = update(
-			toc.model,
-			Message.ClickedChapter({ index: 1 })
-		);
-
-		expect(roomIn(model).time).toBe(25);
-		expect(roomIn(model).sentence).toStrictEqual(
+		expect(room.time).toBe(25);
+		expect(room.sentence).toStrictEqual(
 			Option.some(inSection("ch2.xhtml", "ps-1"))
 		);
-		expect(roomIn(model).openPanel).toStrictEqual(Option.some("player"));
-		expect(argsOf(commands ?? [], "Seek")).toStrictEqual({
+		expect(room.openPanel).toStrictEqual(Option.some("player"));
+		expect(commandNamed(orders, "Seek")?.args).toStrictEqual({
 			time: 25,
 			play: false,
 		});
@@ -1577,98 +1926,97 @@ describe("the contents opened from the player sheet", () => {
 
 describe("the chapter buttons of the lock screen", () => {
 	it("move the audio to the next chapter read aloud", () => {
-		const { model, commands } = update(
+		const [room, orders] = stepIn(
+			online,
 			playing(),
-			Message.PressedMediaChapter({ by: 1 })
+			RoomMessage.PressedMediaChapter({ by: 1 })
 		);
 
-		expect(roomIn(model).time).toBe(25);
-		expect(argsOf(commands ?? [], "Seek")).toStrictEqual({
+		expect(room.time).toBe(25);
+		expect(commandNamed(orders, "Seek")?.args).toStrictEqual({
 			time: 25,
 			play: true,
 		});
 	});
 
 	it("go nowhere before the first chapter", () => {
-		const { model, commands } = update(
+		const [room, orders] = stepIn(
+			online,
 			playing(),
-			Message.PressedMediaChapter({ by: -1 })
+			RoomMessage.PressedMediaChapter({ by: -1 })
 		);
 
-		expect(roomIn(model).time).toBe(19);
-		expect(commands ?? []).toStrictEqual([]);
+		expect(room.time).toBe(19);
+		expect(orders).toStrictEqual([]);
 	});
 });
 
 describe("the sleep timer at speed", () => {
 	it("pauses at the end of a chapter heard at two and a half times", () => {
-		const armed = update(
-			playing(),
-			Message.SetSleepTimer({ minutes: Option.none(), endOfChapter: true })
-		);
+		const [, orders] = through(online, playing(), [
+			endOfChapter,
+			RoomMessage.Ticked({ time: 28, at: 2000 }),
+		]);
 
-		const over = update(armed.model, Message.Ticked({ time: 28, at: 2000 }));
-
-		expect(names(over.commands ?? [])).toContain("Pause");
+		expect(namesOf(orders)).toContain("Pause");
 	});
 });
 
 describe("the audio as it plays", () => {
 	it("shows that it is waiting, ready or failed", () => {
-		const waited = update(playing(), Message.AudioWaiting());
+		const [waited] = stepIn(online, playing(), RoomMessage.AudioWaiting());
+		const [ready] = stepIn(online, waited, RoomMessage.AudioReady());
 
-		expect(roomIn(waited.model).audioStatus).toBe("loading");
-
-		const ready = update(waited.model, Message.AudioReady());
-
-		expect(roomIn(ready.model).audioStatus).toBe("playing");
-
-		const failed = update(
-			ready.model,
-			Message.AudioFailed({ reason: "network" })
+		const [failed, orders] = stepIn(
+			online,
+			ready,
+			RoomMessage.AudioFailed({ reason: "network" })
 		);
 
-		expect(roomIn(failed.model).audioStatus).toBe("error");
-		expect(roomIn(failed.model).isPlaying).toBeFalsy();
-		expect(Option.isSome(failed.model.toast)).toBeTruthy();
+		expect(waited.audioStatus).toBe("loading");
+		expect(ready.audioStatus).toBe("playing");
+		expect(failed.audioStatus).toBe("error");
+		expect(failed.isPlaying).toBeFalsy();
+		expect(toastsIn(orders)).toStrictEqual([
+			"The audio could not play. Press play to try again.",
+		]);
 	});
 
 	it("offers to mark the book finished at its end", () => {
-		const ended = update(playing(), Message.AudioEnded());
+		const ended = heardToEnd();
 
-		expect(roomIn(ended.model).audioEnded).toBeTruthy();
-		expect(roomIn(ended.model).isPlaying).toBeFalsy();
-
-		const dismissed = update(ended.model, Message.DismissedEnd());
-
-		expect(roomIn(dismissed.model).audioEnded).toBeFalsy();
-
-		const again = update(ended.model, Message.Played({ at: 9000 }));
-
-		expect(roomIn(again.model).audioEnded).toBeFalsy();
+		expect(ended.audioEnded).toBeTruthy();
+		expect(ended.isPlaying).toBeFalsy();
+		expect(
+			stepIn(online, ended, RoomMessage.DismissedEnd())[0].audioEnded
+		).toBeFalsy();
+		expect(
+			stepIn(online, ended, RoomMessage.Played({ at: 9000 }))[0].audioEnded
+		).toBeFalsy();
 	});
 
 	it("clears the ended state and plays from the sentence you read back to", () => {
-		const ended = update(
+		const [ended] = stepIn(
+			online,
 			inPair({
 				isPlaying: true,
 				shown: 1,
 				time: 40,
 				sentence: Option.some(inSection("ch2.xhtml", "ps-2")),
 			}),
-			Message.AudioEnded()
+			RoomMessage.AudioEnded()
 		);
 
-		const readEarlier = update(
-			ended.model,
-			Message.ReadTo({ id: "ps-1", at: 9100 })
+		const [readEarlier] = stepIn(
+			online,
+			ended,
+			RoomMessage.ReadTo({ id: "ps-1", at: 9100 })
 		);
 
-		expect(roomIn(readEarlier.model).audioEnded).toBeFalsy();
+		const [, orders] = stepIn(online, readEarlier, RoomMessage.ClickedPlay());
 
-		const resumed = update(readEarlier.model, Message.ClickedPlay());
-
-		expect(argsOf(resumed.commands ?? [], "Seek")).toStrictEqual({
+		expect(readEarlier.audioEnded).toBeFalsy();
+		expect(commandNamed(orders, "Seek")?.args).toStrictEqual({
 			time: 25,
 			play: true,
 		});
@@ -1677,83 +2025,171 @@ describe("the audio as it plays", () => {
 
 describe("a room put away and brought back", () => {
 	it("keeps the place at once when hidden while playing", () => {
-		const { model, commands } = update(
+		const [, orders] = stepIn(
+			online,
 			playing(),
-			Message.PageHidden({ at: 3000 })
+			RoomMessage.PageHidden({ at: 3000 })
 		);
 
-		expect(names(commands ?? [])).toContain("KeepPlace");
-		expect(model.places["w-carl"]?.at).toBe(3000);
+		expect(namesOf(orders)).toContain("KeptPlace");
+		expect(keptIn(orders).map(({ at }) => at)).toStrictEqual([3000]);
 	});
 
 	it("keeps nothing when hidden while paused", () => {
-		const { commands } = update(inPair(), Message.PageHidden({ at: 3000 }));
+		const [, orders] = stepIn(
+			online,
+			inPair(),
+			RoomMessage.PageHidden({ at: 3000 })
+		);
 
-		expect(commands ?? []).toStrictEqual([]);
+		expect(orders).toStrictEqual([]);
 	});
 
 	it("checks the player and shows the spoken sentence when it is back", () => {
-		const { commands } = update(playing(), Message.PageVisible({ at: 3000 }));
+		const [, orders] = stepIn(
+			online,
+			playing(),
+			RoomMessage.PageVisible({ at: 3000 })
+		);
 
-		expect(names(commands ?? [])).toStrictEqual([
-			"SyncPlayer",
-			"Announce",
-			"Show",
-		]);
+		expect(namesOf(orders)).toStrictEqual(["SyncPlayer", "Announce", "Show"]);
 	});
 });
 
 describe("a copy kept while its room is open", () => {
 	const copy = { title: "Carl", author: "Matt Dinniman", bytes: 1000 };
+	const kept = hubAt({ copies: { [CARL]: copy } });
 
 	it("is heard from the device from then on", () => {
-		const { model, commands } = update(
-			inPair({ time: 14 }),
-			Message.KeptCopy({ work: "w-carl", copy })
-		);
+		const [room, orders] = hubStep(online, kept, inPair({ time: 14 }));
 
-		expect(roomIn(model).isKeptHere).toBeTruthy();
-		expect(argsOf(commands ?? [], "Reseek")).toStrictEqual({ time: 14 });
+		expect(room.isKeptHere).toBeTruthy();
+		expect(commandNamed(orders, "Reseek")?.args).toStrictEqual({ time: 14 });
 	});
 
 	it("waits for the next visit while the audio plays", () => {
-		const { model, commands } = update(
-			playing(),
-			Message.KeptCopy({ work: "w-carl", copy })
-		);
+		const [room, orders] = hubStep(online, kept, playing());
 
-		expect(roomIn(model).isKeptHere).toBeFalsy();
-		expect(names(commands ?? [])).not.toContain("Reseek");
+		expect(room.isKeptHere).toBeFalsy();
+		expect(namesOf(orders)).not.toContain("Reseek");
 	});
 
 	it("is heard from the network again once removed", () => {
-		const { model } = update(
-			inPair({ isKeptHere: true }),
-			Message.RemovedCopy({ work: "w-carl" })
-		);
+		const [room] = hubStep(kept, online, inPair({ isKeptHere: true }));
 
-		expect(roomIn(model).isKeptHere).toBeFalsy();
+		expect(room.isKeptHere).toBeFalsy();
 	});
 });
 
 describe("the last room", () => {
 	it("is remembered when a book is opened and forgotten on the shelf", () => {
-		const opened = update(
-			Model.make({ ...inPair(), route: AppRoute.Shelf(), room: Option.none() }),
-			Message.ChangedUrl({
-				url: Option.getOrThrow(fromString("https://p.test/read/w-carl")),
-			})
+		const [, orders] = opening(CARL);
+
+		const left = hubUpdate(
+			hubModelAs(adminAda, { route: routeAt("/read/w-carl") }),
+			HubMessage.ChangedRoute({ route: AppRoute.Shelf() }),
+			[]
 		);
 
-		expect(names(opened.commands ?? [])).toContain("RememberRoom");
-
-		const left = update(
-			opened.model,
-			Message.ChangedUrl({
-				url: Option.getOrThrow(fromString("https://p.test/")),
-			})
-		);
-
-		expect(names(left.commands ?? [])).toContain("ForgetRoom");
+		expect(namesOf(orders)).toContain("RememberRoom");
+		expect(left.commands.map(({ name }) => name)).toContain("ForgetRoom");
 	});
+});
+
+const fetched = Section.Fetched({
+	html: '<p><span id="ps-1">One.</span> <span id="ps-2">Two.</span></p>',
+});
+
+describe("the room page as a story", () => {
+	it.effect("opens its copy and remembers the room when it mounts", () =>
+		Effect.gen(function* () {
+			const s = yield* Story.make(RoomPage, { work: CARL });
+
+			s.shared(HubKey, online)
+				.expectExact(SeatRoom, OpenCopy, RememberRoom)
+				.resolve(SeatRoom, RoomMessage.Seated())
+				.resolve(OpenCopy, RoomMessage.FoundUnmade({ work: CARL }))
+				.resolve(RememberRoom, Component.noop);
+
+			assert.isTrue(Book.guards.Unmade(s.model.room.book));
+		})
+	);
+
+	it.effect("seeks to a pressed sentence and sends its place to the hub", () =>
+		Effect.gen(function* () {
+			const s = yield* Story.make(RoomPage, { work: CARL });
+
+			s.given(
+				{
+					room: inPair({
+						sections: { "ch1.xhtml": fetched, "ch2.xhtml": fetched },
+					}),
+					seen: Option.some(online),
+				},
+				undefined,
+				[[HubKey, online]]
+			)
+				.send(RoomMessage.PressedSentence({ id: "ps-2", at: 3000 }))
+				.sent(
+					HubKey,
+					HubRequest.KeptPlace({
+						work: CARL,
+						place: {
+							sentence: inSection("ch1.xhtml", "ps-2"),
+							time: null,
+							page: null,
+							progress: 0.4,
+							at: 3000,
+						},
+					})
+				)
+				.expectExact(Seek, Show)
+				.resolve(Seek, Component.noop)
+				.resolve(Show, Component.noop);
+
+			assert.strictEqual(s.model.room.time, 14.5);
+		})
+	);
+
+	it.effect(
+		"asks the press to align it again once the question is confirmed",
+		() =>
+			Effect.gen(function* () {
+				const s = yield* Story.make(RoomPage, { work: CARL });
+
+				s.given({ room: inCarl, seen: Option.some(online) }, undefined, [
+					[HubKey, online],
+				])
+					.send(realign)
+					.send(RoomMessage.ConfirmedAction())
+					.sent(HubKey, HubRequest.RequestedRealignNarration({ target: CARL }))
+					.sent(
+						HubKey,
+						HubRequest.RequestedToast({
+							message: "Asked the press to align it again",
+							action: Option.none(),
+						})
+					)
+					.expectExact(FocusPage)
+					.resolve(FocusPage, Component.noop);
+
+				assert.strictEqual(phaseOf(s.model.room), "asked");
+			})
+	);
+
+	it.effect("stops listening for room keys while the question is open", () =>
+		Effect.gen(function* () {
+			const s = yield* Story.make(RoomPage, { work: CARL });
+
+			s.given({ room: inPair(), seen: Option.some(online) }, undefined, [
+				[HubKey, online],
+			]);
+
+			assert.include(s.subscriptions, 'roomKeys:"synced",true');
+
+			s.send(realign);
+
+			assert.notInclude(s.subscriptions.join(" "), "roomKeys");
+		})
+	);
 });

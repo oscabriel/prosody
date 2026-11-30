@@ -1,31 +1,32 @@
-import * as DomainFoldkit from "@alchemy.run/domain/Foldkit";
-import { WorkId } from "@prosody/domain/Library/Work.id";
+import { Command, Component } from "@effect/ui";
+import type { WorkId } from "@prosody/domain/Library/Work.id";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { editionToCopy } from "@prosody/domain/Reading/CopyEdition.command";
-import { Effect, Option, Schema } from "effect";
-import { Command } from "foldkit";
-import { modifyFields } from "foldkit/struct";
+import { Effect, Match, Option, Schema } from "effect";
 
 import { forgetLastRoom, saveLastRoom } from "./Appearance.ts";
 import { kindOf, OpenCopy } from "./Copy.ts";
-import { Book, Message } from "./Model.ts";
-import type { Model, Move, Room } from "./Model.ts";
+import { HubRequest } from "./HubContract.ts";
+import type { HubShared } from "./HubContract.ts";
+import { Book } from "./Model.ts";
+import type { Move } from "./Model.ts";
 import { Stamp } from "./Nightstand.ts";
 import { PRINTED } from "./Pages.ts";
-import { isDue, keepIn, placeOn } from "./Places.ts";
-import type { Kept } from "./Places.ts";
 import { Play, Seek, SetRate } from "./Player.ts";
-import { Prosody } from "./Prosody.ts";
+import { RoomMessage } from "./RoomContract.ts";
+import type { Room } from "./RoomContract.ts";
 import { closed, isOpen, withoutPanels } from "./RoomPanels.ts";
 import { awake, sleptThrough } from "./RoomSleep.ts";
-import { AppRoute } from "./Route.ts";
 import {
 	andThen,
+	announce,
 	chapterOf,
 	chaptersIn,
 	goTo,
-	inRoom,
+	isDue,
+	keepIn,
 	listenFrom,
+	placeOn,
 	roomOf,
 	settle,
 	spotOf,
@@ -33,11 +34,11 @@ import {
 	turnTo,
 	withRoom,
 } from "./Steps.ts";
-import type { Return, Step } from "./Steps.ts";
+import type { Kept, RoomCommand, Step } from "./Steps.ts";
 import { Follow, Show, ToTop } from "./Text.ts";
 import {
-	bookDuration,
 	alignedOf,
+	bookDuration,
 	indexOf,
 	sectionBounds,
 	sectionOf,
@@ -50,17 +51,19 @@ import type { Aligned } from "./Timeline.ts";
 
 const ECHO = 1;
 
-export const RememberRoom = Command.define("RememberRoom", {
-	args: { work: Schema.String },
-	messages: [Message.CompletedRoomDom],
-	execute: ({ work }) =>
-		saveLastRoom(work).pipe(Effect.as(Message.CompletedRoomDom())),
-});
+export const RememberRoom = Command.make(
+	"RememberRoom",
+	{ args: { work: Schema.String } },
+	({ work }) => saveLastRoom(work).pipe(Effect.as(Component.noop))
+);
 
-export const ForgetRoom = Command.define("ForgetRoom", {
-	messages: [Message.CompletedRoomDom],
-	execute: forgetLastRoom.pipe(Effect.as(Message.CompletedRoomDom())),
-});
+export const SeatRoom = Command.make("SeatRoom", {}, () =>
+	Effect.succeed(RoomMessage.Seated())
+);
+
+export const ForgetRoom = Command.make("ForgetRoom", {}, () =>
+	forgetLastRoom.pipe(Effect.as(Component.noop))
+);
 
 const isListening = (room: Room): boolean =>
 	Book.match(room.book, {
@@ -81,8 +84,8 @@ const isMovedByHand = (room: Room, time: number): boolean =>
 
 const spokenIn = (room: Room, contents: Contents): Step =>
 	Option.match(room.sentence, {
-		onNone: () => [room, []],
-		onSome: (sentence) => {
+		onNone: (): Step => [room, []],
+		onSome: (sentence): Step => {
 			const index = indexOf(contents, sectionOf(sentence));
 
 			return index === room.shown || index === -1
@@ -96,59 +99,64 @@ const isEcho = (room: Room, contents: Contents, time: number): boolean =>
 	!room.isPlaying &&
 	Math.abs(room.time - time) <= ECHO;
 
-export const follow = (model: Model, time: number, at: number): Return => {
-	const step = (room: Room): Step =>
-		Book.match<Step>(room.book, {
-			Open: ({ contents, timeline }) => {
-				const moved = { ...room, time };
-				const sentence = sentenceAt(alignedOf(timeline), time);
+const heard = (room: Room, time: number): Step =>
+	Book.match(room.book, {
+		Open: ({ contents, timeline }): Step => {
+			const moved = { ...room, time };
+			const sentence = sentenceAt(alignedOf(timeline), time);
 
-				if (
-					sentence === undefined ||
-					Option.contains(room.sentence, sentence) ||
-					isEcho(room, contents, time)
-				) {
-					return [moved, []];
-				}
+			if (
+				sentence === undefined ||
+				Option.contains(room.sentence, sentence) ||
+				isEcho(room, contents, time)
+			) {
+				return [moved, []];
+			}
 
-				const spoken = { ...moved, sentence: Option.some(sentence) };
+			const spoken = { ...moved, sentence: Option.some(sentence) };
 
-				if (!room.isFollowing) {
-					return [spoken, []];
-				}
+			if (!room.isFollowing) {
+				return [spoken, []];
+			}
 
-				const [turned, fetches] = spokenIn(
-					{ ...spoken, returnChapter: Option.none() },
-					contents
-				);
+			const [turned, fetches] = spokenIn(
+				{ ...spoken, returnChapter: Option.none() },
+				contents
+			);
 
-				const id = spanOf(sentence);
+			const id = spanOf(sentence);
 
-				return [
-					turned,
-					[
-						...fetches,
-						room.isPlaying ? Follow({ id }) : Show({ id, block: "center" }),
-					],
-				];
-			},
-			Opening: () => [{ ...room, time }, []],
-			Unmade: () => [{ ...room, time }, []],
-			Failed: () => [{ ...room, time }, []],
-		});
+			return [
+				turned,
+				[
+					...fetches,
+					room.isPlaying
+						? Follow.make({ id })
+						: Show.make({ id, block: "center" }),
+				],
+			];
+		},
+		Opening: (): Step => [{ ...room, time }, []],
+		Unmade: (): Step => [{ ...room, time }, []],
+		Failed: (): Step => [{ ...room, time }, []],
+	});
 
-	const followed = Option.exists(
-		model.room,
-		(room) => isDue(room, at) || isMovedByHand(room, time)
-	)
-		? keepIn(model, (room) => {
-				const [next, commands] = step(room);
+export const follow = (room: Room, time: number, at: number): Step => {
+	const followed =
+		isDue(room, at) || isMovedByHand(room, time)
+			? keepIn(room, (open) => {
+					const [next, commands] = heard(open, time);
 
-				return Option.map(spotOf(next), (spot) => [next, spot, at, commands]);
-			})
-		: inRoom(model, step);
+					return Option.map(spotOf(next), (spot): Kept => [
+						next,
+						spot,
+						at,
+						commands,
+					]);
+				})
+			: heard(room, time);
 
-	return andThen(followed, (next) => sleptThrough(next, model.room, at));
+	return andThen(followed, (next) => sleptThrough(room, next, at));
 };
 
 export const chapterStartOf = (
@@ -166,44 +174,43 @@ export const chapterStartOf = (
 			)?.start ?? 0);
 };
 
-export const played = (model: Model): Return =>
-	inRoom(model, (room) => {
-		const playing: Room = {
-			...room,
-			isPlaying: true,
-			isFollowing: true,
-			returnChapter: Option.none(),
-			pausedAt: Option.none(),
-			audioStatus: "playing",
-			audioEnded: false,
-		};
+export const played = (room: Room): Step => {
+	const playing: Room = {
+		...room,
+		isPlaying: true,
+		isFollowing: true,
+		returnChapter: Option.none(),
+		pausedAt: Option.none(),
+		audioStatus: "playing",
+		audioEnded: false,
+	};
 
-		const atSpeed = SetRate({ rate: room.rate });
+	const atSpeed = SetRate.make({ rate: room.rate });
 
-		return Book.match<Step>(room.book, {
-			Open: ({ contents }) => {
-				const [turned, fetches] = spokenIn(playing, contents);
+	return Book.match(room.book, {
+		Open: ({ contents }): Step => {
+			const [turned, fetches] = spokenIn(playing, contents);
 
-				return [
-					turned,
-					Option.match(
-						Option.filter(room.sentence, () => kindOf(contents) === "synced"),
-						{
-							onNone: () => [atSpeed, ...fetches],
-							onSome: (sentence) => [
-								atSpeed,
-								...fetches,
-								Show({ id: spanOf(sentence), block: "center" }),
-							],
-						}
-					),
-				];
-			},
-			Opening: () => [playing, [atSpeed]],
-			Unmade: () => [playing, [atSpeed]],
-			Failed: () => [playing, [atSpeed]],
-		});
+			return [
+				turned,
+				Option.match(
+					Option.filter(room.sentence, () => kindOf(contents) === "synced"),
+					{
+						onNone: () => [atSpeed, ...fetches],
+						onSome: (sentence) => [
+							atSpeed,
+							...fetches,
+							Show.make({ id: spanOf(sentence), block: "center" }),
+						],
+					}
+				),
+			];
+		},
+		Opening: (): Step => [playing, [atSpeed]],
+		Unmade: (): Step => [playing, [atSpeed]],
+		Failed: (): Step => [playing, [atSpeed]],
 	});
+};
 
 const heardAt = (
 	room: Room,
@@ -242,91 +249,82 @@ const restarted = (
 		contents
 	);
 
-	return [turned, [...fetches, Seek({ time: start, play: true })]];
+	return [turned, [...fetches, Seek.make({ time: start, play: true })]];
 };
 
-export const playFrom = (model: Model): Return =>
-	Option.match(model.room, {
-		onNone: () => ({ model, commands: [Play()] }),
-		onSome: (room) =>
-			Book.match<Return>(room.book, {
-				Open: ({ contents, timeline }) =>
-					room.audioEnded
-						? inRoom(model, (open) => restarted(open, contents, timeline))
-						: Option.match(heardAt(room, contents, timeline), {
-								onNone: () => ({ model, commands: [Play()] }),
-								onSome: (start) =>
-									inRoom(model, (open) => [
-										{ ...open, time: start, pausedAt: Option.none() },
-										[Seek({ time: start, play: true })],
-									]),
-							}),
-				Opening: () => ({ model, commands: [Play()] }),
-				Unmade: () => ({ model, commands: [Play()] }),
-				Failed: () => ({ model, commands: [Play()] }),
-			}),
-	});
-
-export const backToPlaying = (model: Model): Return =>
-	inRoom(model, (room) =>
-		Book.match<Step>(room.book, {
-			Open: ({ contents }) => {
-				const [turned, fetches] = spokenIn(
-					{ ...room, isFollowing: true, returnChapter: Option.none() },
-					contents
-				);
-
-				return [
-					turned,
-					Option.match(room.sentence, {
-						onNone: () => fetches,
-						onSome: (sentence) => [
-							...fetches,
-							Follow({ id: spanOf(sentence) }),
+export const playFrom = (room: Room): Step =>
+	Book.match(room.book, {
+		Open: ({ contents, timeline }): Step =>
+			room.audioEnded
+				? restarted(room, contents, timeline)
+				: Option.match(heardAt(room, contents, timeline), {
+						onNone: (): Step => [room, [Play.make()]],
+						onSome: (start): Step => [
+							{ ...room, time: start, pausedAt: Option.none() },
+							[Seek.make({ time: start, play: true })],
 						],
 					}),
-				];
-			},
-			Opening: () => [room, []],
-			Unmade: () => [room, []],
-			Failed: () => [room, []],
-		})
-	);
+		Opening: (): Step => [room, [Play.make()]],
+		Unmade: (): Step => [room, [Play.make()]],
+		Failed: (): Step => [room, [Play.make()]],
+	});
 
-export const returnToChapter = (model: Model): Return =>
-	inRoom(model, (room) =>
-		Option.match(room.returnChapter, {
-			onNone: () => [room, []],
-			onSome: (index) => {
-				const [turned, fetches] = turnTo(
-					{ ...room, returnChapter: Option.none(), isFollowing: true },
-					index
-				);
+export const backToPlaying = (room: Room): Step =>
+	Book.match(room.book, {
+		Open: ({ contents }): Step => {
+			const [turned, fetches] = spokenIn(
+				{ ...room, isFollowing: true, returnChapter: Option.none() },
+				contents
+			);
 
-				const kept = Option.filter(room.sentence, (sentence) =>
-					Book.match(room.book, {
-						Open: ({ contents }) =>
-							indexOf(contents, sectionOf(sentence)) === index,
-						Opening: () => false,
-						Unmade: () => false,
-						Failed: () => false,
-					})
-				);
-
-				return [
-					turned,
-					[
+			return [
+				turned,
+				Option.match(room.sentence, {
+					onNone: () => fetches,
+					onSome: (sentence) => [
 						...fetches,
-						Option.match(kept, {
-							onNone: () => ToTop(),
-							onSome: (sentence) =>
-								Show({ id: spanOf(sentence), block: "start" }),
-						}),
+						Follow.make({ id: spanOf(sentence) }),
 					],
-				];
-			},
-		})
-	);
+				}),
+			];
+		},
+		Opening: (): Step => [room, []],
+		Unmade: (): Step => [room, []],
+		Failed: (): Step => [room, []],
+	});
+
+export const returnToChapter = (room: Room): Step =>
+	Option.match(room.returnChapter, {
+		onNone: (): Step => [room, []],
+		onSome: (index): Step => {
+			const [turned, fetches] = turnTo(
+				{ ...room, returnChapter: Option.none(), isFollowing: true },
+				index
+			);
+
+			const kept = Option.filter(room.sentence, (sentence) =>
+				Book.match(room.book, {
+					Open: ({ contents }) =>
+						indexOf(contents, sectionOf(sentence)) === index,
+					Opening: () => false,
+					Unmade: () => false,
+					Failed: () => false,
+				})
+			);
+
+			return [
+				turned,
+				[
+					...fetches,
+					Option.match(kept, {
+						onNone: (): RoomCommand => ToTop.make(),
+						onSome: (sentence): RoomCommand =>
+							Show.make({ id: spanOf(sentence), block: "start" }),
+					}),
+				],
+			];
+		},
+	});
 
 const lookedUp = (room: Room, contents: Contents, index: number): Room => {
 	const place = chapterOf(room, contents);
@@ -348,122 +346,104 @@ const firstAlignedIn = (
 		(entry) => sectionOf(entry.sentence) === contents.sections[index]?.path
 	);
 
-const turnedTo = (model: Model, index: number): Return =>
-	inRoom(model, (room) =>
-		Book.match<Step>(room.book, {
-			Open: ({ contents, timeline }) => {
-				const isPicked = isOpen(room, "toc");
+const turnedTo = (room: Room, index: number): Step =>
+	Book.match(room.book, {
+		Open: ({ contents, timeline }): Step => {
+			const isPicked = isOpen(room, "toc");
 
-				const isFromSheet =
-					isPicked && room.returnToPlayerSheet && kindOf(contents) === "synced";
+			const isFromSheet =
+				isPicked && room.returnToPlayerSheet && kindOf(contents) === "synced";
 
-				const [left, focus] = isPicked
-					? closed(isFromSheet ? room : { ...room, returnToPlayerSheet: false })
-					: [room, []];
+			const [left, focus] = isPicked
+				? closed(isFromSheet ? room : { ...room, returnToPlayerSheet: false })
+				: [room, []];
 
-				if (kindOf(contents) === "audio") {
-					const [listened, seeks] = listenFrom(
-						left,
-						contents.chapters[index]?.start ?? 0
-					);
-
-					return [listened, [...seeks, ...focus]];
-				}
-
-				if (kindOf(contents) === "pages") {
-					const page = contents.headings[index]?.page ?? 1;
-					const [turned, fetches] = turnTo(left, page - 1);
-
-					return [
-						turned,
-						[...fetches, Show({ id: PRINTED, block: "start" }), ...focus],
-					];
-				}
-
-				if (isFromSheet || isOpen(room, "player")) {
-					const entry = firstAlignedIn(contents, timeline, index);
-
-					if (entry === undefined) {
-						return [left, focus];
-					}
-
-					const [went, commands] = goTo(left, entry.sentence);
-
-					return [went, [...commands, ...focus]];
-				}
-
-				const [turned, fetches] = turnTo(
-					isPicked
-						? lookedUp(left, contents, index)
-						: {
-								...left,
-								isFollowing: !room.isPlaying,
-								returnChapter: Option.none(),
-							},
-					index
+			if (kindOf(contents) === "audio") {
+				const [listened, seeks] = listenFrom(
+					left,
+					contents.chapters[index]?.start ?? 0
 				);
 
+				return [listened, [...seeks, ...focus]];
+			}
+
+			if (kindOf(contents) === "pages") {
+				const page = contents.headings[index]?.page ?? 1;
+				const [turned, fetches] = turnTo(left, page - 1);
+
 				return [
-					{ ...turned, chromeHidden: false },
-					[...fetches, ToTop(), ...focus],
+					turned,
+					[...fetches, Show.make({ id: PRINTED, block: "start" }), ...focus],
 				];
-			},
-			Opening: () => [room, []],
-			Unmade: () => [room, []],
-			Failed: () => [room, []],
-		})
-	);
+			}
 
-export const toChapter = (model: Model, index: number): Return => {
-	const turned = turnedTo(model, index);
+			if (isFromSheet || isOpen(room, "player")) {
+				const entry = firstAlignedIn(contents, timeline, index);
 
-	const title = Option.flatMap(model.room, (room) =>
-		Book.match(room.book, {
-			Open: ({ contents }) => Option.some(titleOf(contents, index)),
-			Opening: () => Option.none(),
-			Unmade: () => Option.none(),
-			Failed: () => Option.none(),
-		})
-	);
+				if (entry === undefined) {
+					return [left, focus];
+				}
+
+				const [went, commands] = goTo(left, entry.sentence);
+
+				return [went, [...commands, ...focus]];
+			}
+
+			const [turned, fetches] = turnTo(
+				isPicked
+					? lookedUp(left, contents, index)
+					: {
+							...left,
+							isFollowing: !room.isPlaying,
+							returnChapter: Option.none(),
+						},
+				index
+			);
+
+			return [
+				{ ...turned, chromeHidden: false },
+				[...fetches, ToTop.make(), ...focus],
+			];
+		},
+		Opening: (): Step => [room, []],
+		Unmade: (): Step => [room, []],
+		Failed: (): Step => [room, []],
+	});
+
+export const toChapter = (room: Room, index: number): Step => {
+	const [turned, commands] = turnedTo(room, index);
+
+	const title = Book.match(room.book, {
+		Open: ({ contents }) => Option.some(titleOf(contents, index)),
+		Opening: () => Option.none(),
+		Unmade: () => Option.none(),
+		Failed: () => Option.none(),
+	});
 
 	return Option.match(title, {
-		onNone: () => turned,
-		onSome: (name) => ({
-			...turned,
-			model: modifyFields(turned.model, {
-				announcement: () => `Opened ${name}`,
-			}),
-		}),
+		onNone: (): Step => [turned, commands],
+		onSome: (name): Step => [turned, [...commands, announce(`Opened ${name}`)]],
 	});
 };
 
-export const stepChapter = (model: Model, by: number): Return =>
-	Option.match(model.room, {
-		onNone: () => ({ model }),
-		onSome: (room) =>
-			Book.match<Return>(room.book, {
-				Open: ({ contents }) => {
-					const count = chaptersIn(contents).length;
+export const stepChapter = (room: Room, by: number): Step =>
+	Book.match(room.book, {
+		Open: ({ contents }): Step => {
+			const count = chaptersIn(contents).length;
 
-					const from = ["audio", "pages"].includes(kindOf(contents))
-						? chapterOf(room, contents)
-						: room.shown;
+			const from = ["audio", "pages"].includes(kindOf(contents))
+				? chapterOf(room, contents)
+				: room.shown;
 
-					const index = from + by;
+			const index = from + by;
 
-					return index < 0 || index >= count
-						? { model }
-						: toChapter(
-								modifyFields(model, {
-									room: () => Option.some(withoutPanels(room)),
-								}),
-								index
-							);
-				},
-				Opening: () => ({ model }),
-				Unmade: () => ({ model }),
-				Failed: () => ({ model }),
-			}),
+			return index < 0 || index >= count
+				? [room, []]
+				: toChapter(withoutPanels(room), index);
+		},
+		Opening: (): Step => [room, []],
+		Unmade: (): Step => [room, []],
+		Failed: (): Step => [room, []],
 	});
 
 export const chapterBeside = (
@@ -491,143 +471,128 @@ export const chapterBeside = (
 	return undefined;
 };
 
-export const mediaChapter = (model: Model, by: number): Return =>
-	Option.match(model.room, {
-		onNone: () => ({ model }),
-		onSome: (room) =>
-			Book.match<Return>(room.book, {
-				Open: ({ contents, timeline }) => {
-					if (kindOf(contents) === "audio") {
-						return stepChapter(model, by);
-					}
+export const mediaChapter = (room: Room, by: number): Step =>
+	Book.match(room.book, {
+		Open: ({ contents, timeline }): Step => {
+			if (kindOf(contents) === "audio") {
+				return stepChapter(room, by);
+			}
 
-					const to =
-						kindOf(contents) === "synced"
-							? chapterBeside(contents, timeline, chapterOf(room, contents), by)
-							: undefined;
+			const to =
+				kindOf(contents) === "synced"
+					? chapterBeside(contents, timeline, chapterOf(room, contents), by)
+					: undefined;
 
-					const entry =
-						to === undefined
-							? undefined
-							: firstAlignedIn(contents, timeline, to);
+			const entry =
+				to === undefined ? undefined : firstAlignedIn(contents, timeline, to);
 
-					return entry === undefined
-						? { model }
-						: inRoom(model, (open) => goTo(open, entry.sentence));
-				},
-				Opening: () => ({ model }),
-				Unmade: () => ({ model }),
-				Failed: () => ({ model }),
-			}),
+			return entry === undefined ? [room, []] : goTo(room, entry.sentence);
+		},
+		Opening: (): Step => [room, []],
+		Unmade: (): Step => [room, []],
+		Failed: (): Step => [room, []],
 	});
 
-export const turnPage = (model: Model, index: number): Return =>
-	inRoom(model, (room) =>
-		Book.match<Step>(room.book, {
-			Open: ({ contents }) =>
-				kindOf(contents) === "pages" &&
-				index >= 0 &&
-				index < contents.pictures.length
-					? turnTo({ ...room, scrubbingTime: Option.none() }, index)
-					: [{ ...room, scrubbingTime: Option.none() }, []],
-			Opening: () => [room, []],
-			Unmade: () => [room, []],
-			Failed: () => [room, []],
-		})
-	);
+export const turnPage = (room: Room, index: number): Step =>
+	Book.match(room.book, {
+		Open: ({ contents }): Step =>
+			kindOf(contents) === "pages" &&
+			index >= 0 &&
+			index < contents.pictures.length
+				? turnTo({ ...room, scrubbingTime: Option.none() }, index)
+				: [{ ...room, scrubbingTime: Option.none() }, []],
+		Opening: (): Step => [room, []],
+		Unmade: (): Step => [room, []],
+		Failed: (): Step => [room, []],
+	});
 
 const isReadText = (contents: Contents): boolean =>
 	kindOf(contents) === "synced" || kindOf(contents) === "text";
 
-export const turnTextPage = (model: Model, by: number): Return =>
-	inRoom(model, (room) =>
-		Book.match<Step>(room.book, {
-			Open: ({ contents }) => {
-				if (!isReadText(contents) || by === 0) {
-					return [room, []];
-				}
+export const turnTextPage = (room: Room, by: number): Step =>
+	Book.match(room.book, {
+		Open: ({ contents }): Step => {
+			if (!isReadText(contents) || by === 0) {
+				return [room, []];
+			}
 
-				const turned: Room = room.isPlaying
-					? { ...room, isFollowing: false }
-					: room;
+			const turned: Room = room.isPlaying
+				? { ...room, isFollowing: false }
+				: room;
 
-				const page = room.pageIndex + by;
+			const page = room.pageIndex + by;
 
-				if (page >= 0 && page < room.pageCount) {
-					return [{ ...turned, pageIndex: page }, []];
-				}
+			if (page >= 0 && page < room.pageCount) {
+				return [{ ...turned, pageIndex: page }, []];
+			}
 
-				const index = room.shown + (by > 0 ? 1 : -1);
+			const index = room.shown + (by > 0 ? 1 : -1);
 
-				if (index < 0 || index >= contents.sections.length) {
-					return [room, []];
-				}
+			if (index < 0 || index >= contents.sections.length) {
+				return [room, []];
+			}
 
-				const [next, fetches] = turnTo(turned, index);
+			const [next, fetches] = turnTo(turned, index);
 
-				return [{ ...next, landAt: by > 0 ? "start" : "end" }, fetches];
-			},
-			Opening: () => [room, []],
-			Unmade: () => [room, []],
-			Failed: () => [room, []],
-		})
-	);
+			return [{ ...next, landAt: by > 0 ? "start" : "end" }, fetches];
+		},
+		Opening: (): Step => [room, []],
+		Unmade: (): Step => [room, []],
+		Failed: (): Step => [room, []],
+	});
 
 export const measuredPages = (
-	model: Model,
+	room: Room,
 	count: number,
 	page: number
-): Return =>
-	inRoom(model, (room) => {
-		const pages = Math.max(1, count);
+): Step => {
+	const pages = Math.max(1, count);
 
-		return [
-			{
-				...room,
-				pageCount: pages,
-				pageIndex: Math.min(pages - 1, Math.max(0, page)),
-				landAt: "start",
-			},
-			[],
-		];
-	});
-
-export const countedPages = (model: Model, count: number): Return =>
-	inRoom(model, (room) => {
-		const pages = Math.max(1, count);
-
-		return [
-			{
-				...room,
-				pageCount: pages,
-				pageIndex: Math.min(pages - 1, room.pageIndex),
-			},
-			[],
-		];
-	});
-
-export const resumedFollow = (model: Model): Return =>
-	inRoom(model, (room) => [
-		room.isPlaying && !room.isFollowing
-			? { ...room, isFollowing: true, returnChapter: Option.none() }
-			: room,
+	return [
+		{
+			...room,
+			pageCount: pages,
+			pageIndex: Math.min(pages - 1, Math.max(0, page)),
+			landAt: "start",
+		},
 		[],
-	]);
+	];
+};
 
-export const showedPage = (model: Model, index: number, at: number): Return =>
-	keepIn(model, (room) => {
-		const was = Option.match(room.kept, {
+export const countedPages = (room: Room, count: number): Step => {
+	const pages = Math.max(1, count);
+
+	return [
+		{
+			...room,
+			pageCount: pages,
+			pageIndex: Math.min(pages - 1, room.pageIndex),
+		},
+		[],
+	];
+};
+
+export const resumedFollow = (room: Room): Step => [
+	room.isPlaying && !room.isFollowing
+		? { ...room, isFollowing: true, returnChapter: Option.none() }
+		: room,
+	[],
+];
+
+export const showedPage = (room: Room, index: number, at: number): Step =>
+	keepIn(room, (open) => {
+		const was = Option.match(open.kept, {
 			onNone: () => 1,
 			onSome: (kept) => kept.page,
 		});
 
 		return Option.map(
 			Option.filter(
-				spotOf(room),
+				spotOf(open),
 				(spot) =>
-					room.knowsPlace && spot.page === index + 1 && spot.page !== was
+					open.knowsPlace && spot.page === index + 1 && spot.page !== was
 			),
-			(spot) => [room, spot, at, []] as const
+			(spot): Kept => [open, spot, at, []]
 		);
 	});
 
@@ -636,68 +601,64 @@ export const bookEnd = (contents: Contents, timeline: Timeline): number =>
 		? (contents.chapters.at(-1)?.end ?? 0)
 		: bookDuration(alignedOf(timeline));
 
-export const skip = (model: Model, seconds: number): Return =>
-	inRoom(model, (room) =>
-		Book.match<Step>(room.book, {
-			Open: ({ contents, timeline }) => {
-				const end = bookEnd(contents, timeline);
-				const on = Math.max(0, room.time + seconds);
+export const skip = (room: Room, seconds: number): Step =>
+	Book.match(room.book, {
+		Open: ({ contents, timeline }): Step => {
+			const end = bookEnd(contents, timeline);
+			const on = Math.max(0, room.time + seconds);
 
-				return listenFrom(room, end > 0 ? Math.min(end, on) : on);
-			},
-			Opening: () => [room, []],
-			Unmade: () => [room, []],
-			Failed: () => [room, []],
-		})
-	);
+			return listenFrom(room, end > 0 ? Math.min(end, on) : on);
+		},
+		Opening: (): Step => [room, []],
+		Unmade: (): Step => [room, []],
+		Failed: (): Step => [room, []],
+	});
 
-export const scrubbed = (model: Model, time: number, at: number): Return => {
-	const landed = inRoom(model, (room) =>
-		Book.match<Step>(room.book, {
-			Open: ({ contents, timeline }) => {
-				const [listened, seeks] = listenFrom(
-					{ ...room, scrubbingTime: Option.none() },
-					Math.min(Math.max(0, time), bookEnd(contents, timeline))
-				);
+const landedAt = (room: Room, time: number): Step =>
+	Book.match(room.book, {
+		Open: ({ contents, timeline }): Step => {
+			const [listened, seeks] = listenFrom(
+				{ ...room, scrubbingTime: Option.none() },
+				Math.min(Math.max(0, time), bookEnd(contents, timeline))
+			);
 
-				const sentence = sentenceAt(alignedOf(timeline), listened.time);
+			const sentence = sentenceAt(alignedOf(timeline), listened.time);
 
-				if (sentence === undefined) {
-					return [listened, seeks];
-				}
+			if (sentence === undefined) {
+				return [listened, seeks];
+			}
 
-				const spoken = { ...listened, sentence: Option.some(sentence) };
+			const spoken = { ...listened, sentence: Option.some(sentence) };
 
-				if (!room.isFollowing) {
-					return [spoken, seeks];
-				}
+			if (!room.isFollowing) {
+				return [spoken, seeks];
+			}
 
-				const [turned, fetches] = spokenIn(spoken, contents);
+			const [turned, fetches] = spokenIn(spoken, contents);
 
-				return [
-					turned,
-					[
-						...seeks,
-						...fetches,
-						Show({ id: spanOf(sentence), block: "center" }),
-					],
-				];
-			},
-			Opening: () => [{ ...room, scrubbingTime: Option.none() }, []],
-			Unmade: () => [{ ...room, scrubbingTime: Option.none() }, []],
-			Failed: () => [{ ...room, scrubbingTime: Option.none() }, []],
-		})
-	);
+			return [
+				turned,
+				[
+					...seeks,
+					...fetches,
+					Show.make({ id: spanOf(sentence), block: "center" }),
+				],
+			];
+		},
+		Opening: (): Step => [{ ...room, scrubbingTime: Option.none() }, []],
+		Unmade: (): Step => [{ ...room, scrubbingTime: Option.none() }, []],
+		Failed: (): Step => [{ ...room, scrubbingTime: Option.none() }, []],
+	});
 
-	return andThen(landed, (next) =>
-		keepIn(next, (room) =>
+export const scrubbed = (room: Room, time: number, at: number): Step =>
+	andThen(landedAt(room, time), (landed) =>
+		keepIn(landed, (open) =>
 			Option.map(
-				Option.filter(spotOf(room), () => room.knowsPlace),
-				(spot) => [room, spot, at, []] as const
+				Option.filter(spotOf(open), () => open.knowsPlace),
+				(spot): Kept => [open, spot, at, []]
 			)
 		)
 	);
-};
 
 const isQuiet = (room: Room): boolean =>
 	room.isPlaying ||
@@ -705,20 +666,20 @@ const isQuiet = (room: Room): boolean =>
 	Option.isSome(room.openPanel) ||
 	Option.isSome(room.returnChapter);
 
-export const readTo = (model: Model, id: string, at: number): Return =>
-	Option.exists(model.room, isQuiet)
-		? { model }
-		: keepIn(model, (room) =>
-				Book.match<Option.Option<Kept>>(room.book, {
-					Open: ({ contents }) => {
+export const readTo = (room: Room, id: string, at: number): Step =>
+	isQuiet(room)
+		? [room, []]
+		: keepIn(room, (open) =>
+				Book.match(open.book, {
+					Open: ({ contents }): Option.Option<Kept> => {
 						const sentence = sentenceOf(
-							contents.sections[room.shown]?.path ?? "",
+							contents.sections[open.shown]?.path ?? "",
 							id
 						);
 
 						return Option.some([
 							{
-								...room,
+								...open,
 								sentence: Option.some(sentence),
 								pausedAt: Option.none(),
 								audioEnded: false,
@@ -726,7 +687,7 @@ export const readTo = (model: Model, id: string, at: number): Return =>
 							{ sentence, time: null, page: null },
 							at,
 							[],
-						] as const);
+						]);
 					},
 					Opening: () => Option.none(),
 					Unmade: () => Option.none(),
@@ -734,91 +695,46 @@ export const readTo = (model: Model, id: string, at: number): Return =>
 				})
 			);
 
-export const stampIn = (model: Model, move: Move): Return =>
-	inRoom(model, (room) => [
-		move === "finish" ? { ...room, audioEnded: false } : room,
-		[Stamp({ work: room.work, move })],
-	]);
+export const stampIn = (room: Room, move: Move): Step => [
+	move === "finish" ? { ...room, audioEnded: false } : room,
+	[Stamp.make({ work: room.work, move })],
+];
 
-export const hearOwn = (model: Model): Return =>
-	inRoom(model, (room) =>
-		room.knowsPlace
-			? [room, []]
-			: settle({
-					...room,
-					knowsPlace: true,
-					knownPlace: placeOn(model, room.work),
-				})
-	);
+export const hearOwn = (hub: HubShared, room: Room): Step =>
+	room.knowsPlace
+		? [room, []]
+		: settle({
+				...room,
+				knowsPlace: true,
+				knownPlace: placeOn(hub, room.work),
+			});
 
-const openRoom = (model: Model, next: AppRoute, work: string): Return => {
-	const opened = {
-		model: modifyFields(model, {
-			route: () => next,
-			room: () =>
-				Option.some(roomOf(work, model.copies[work] !== undefined, model.rate)),
-		}),
-		commands: [OpenCopy({ work }), RememberRoom({ work })],
-	};
+export const opening = (work: WorkId): Step => [
+	roomOf(work, false, 1),
+	[SeatRoom.make(), OpenCopy.make({ work }), RememberRoom.make({ work })],
+];
 
-	return model.isOnline ? opened : andThen(opened, hearOwn);
-};
+export const openAgain = (room: Room): Step =>
+	Book.guards.Failed(room.book)
+		? [{ ...room, book: Book.Opening() }, [OpenCopy.make({ work: room.work })]]
+		: [room, []];
 
-export const openAgain = (model: Model): Return =>
-	inRoom(model, (room) =>
-		Book.guards.Failed(room.book)
-			? [{ ...room, book: Book.Opening() }, [OpenCopy({ work: room.work })]]
-			: [room, []]
-	);
-
-export const reopen = (model: Model): Return =>
-	inRoom(model, (room) =>
-		Book.match<Step>(room.book, {
-			Failed: () => [
-				{ ...room, book: Book.Opening() },
-				[OpenCopy({ work: room.work })],
-			],
-			Open: () =>
-				room.hasOpened
-					? [room, []]
-					: [room, [Stamp({ work: room.work, move: "open" })]],
-			Opening: () => [room, []],
-			Unmade: () => [room, []],
-		})
-	);
-
-const leaveRoom = (model: Model, next: AppRoute): Return => ({
-	model: modifyFields(model, {
-		route: () => next,
-		room: () => Option.none(),
-	}),
-});
-
-const putAway = (model: Model, next: AppRoute): Return => ({
-	model: modifyFields(model, {
-		route: () => next,
-		room: () => Option.none(),
-	}),
-	commands: Option.isSome(model.room) ? [ForgetRoom()] : [],
-});
-
-export const route = (model: Model, next: AppRoute): Return =>
-	AppRoute.match<Return>(next, {
-		Room: ({ work }) =>
-			Option.exists(model.room, (room) => room.work === work)
-				? { model: modifyFields(model, { route: () => next }) }
-				: openRoom(model, next, work),
-		Shelf: () => putAway(model, next),
-		Desk: () => putAway(model, next),
-		NotFound: () => leaveRoom(model, next),
-		Login: () => leaveRoom(model, next),
-		Setup: () => leaveRoom(model, next),
-		Invite: () => leaveRoom(model, next),
-		Account: () => putAway(model, next),
+export const reopen = (room: Room): Step =>
+	Book.match(room.book, {
+		Failed: (): Step => [
+			{ ...room, book: Book.Opening() },
+			[OpenCopy.make({ work: room.work })],
+		],
+		Open: (): Step =>
+			room.hasOpened
+				? [room, []]
+				: [room, [Stamp.make({ work: room.work, move: "open" })]],
+		Opening: (): Step => [room, []],
+		Unmade: (): Step => [room, []],
 	});
 
-export const isAlone = (model: Model, work: string): boolean =>
-	Option.exists(model.shelf, ({ works }) => {
+export const isAlone = (hub: HubShared, work: string): boolean =>
+	Option.exists(hub.shelf, ({ works }) => {
 		const entry = works[work];
 
 		return (
@@ -827,102 +743,120 @@ export const isAlone = (model: Model, work: string): boolean =>
 	});
 
 export const copyFailureOf = (
-	model: Model,
+	hub: HubShared,
 	work: string
 ): Option.Option<string> =>
-	Option.flatMap(model.shelf, ({ copies, syncs }) => {
-		const made = isAlone(model, work) ? copies[work] : syncs[work];
+	Option.flatMap(hub.shelf, ({ copies, syncs }) => {
+		const made = isAlone(hub, work) ? copies[work] : syncs[work];
 
 		return made?.state === "failed" ? Option.some(made.note) : Option.none();
 	});
 
-const isPressing = (model: Model, work: string): boolean =>
-	Option.exists(model.shelf, ({ syncs, copies }) =>
-		isAlone(model, work)
+const isPressing = (hub: HubShared, work: string): boolean =>
+	Option.exists(hub.shelf, ({ syncs, copies }) =>
+		isAlone(hub, work)
 			? copies[work]?.state === "copying"
 			: syncs[work]?.state === "syncing"
 	);
 
-export const unmade = (model: Model, work: string): Return =>
-	withRoom(model, work, (room) => [
+export const unmade = (hub: HubShared, room: Room, work: string): Step =>
+	withRoom(room, work, (open) => [
 		{
-			...room,
+			...open,
 			book: Book.Unmade({
-				phase: isPressing(model, work) ? "aligning" : "idle",
+				phase: isPressing(hub, work) ? "aligning" : "idle",
 			}),
 		},
 		[],
 	]);
 
-const toMessage = (result: typeof Prosody.Message.Type) =>
-	Message.ReceivedResult({ result });
-
-export const remake = (model: Model): Return =>
-	Option.match(model.room, {
-		onNone: () => ({ model }),
-		onSome: (room) => {
-			const allocation = DomainFoldkit.next(model.commandIds);
-
-			const args = {
-				target: WorkId.make(room.work),
-				input: {},
-				commandId: allocation.commandId,
-			};
-
-			return {
-				model: modifyFields(model, {
-					commandIds: () => allocation.commandIds,
-					room: () =>
-						Option.some({
-							...awake(withoutPanels(room)),
-							book: Book.Unmade({ phase: "asked" }),
-							isPlaying: false,
-						}),
-				}),
-				commands: [
-					isAlone(model, room.work)
-						? Command.mapMessage(Prosody.RemakeCopy(args), toMessage)
-						: Command.mapMessage(Prosody.RealignNarration(args), toMessage),
-				],
-			};
-		},
-	});
-
-export const answeredRemake = (
-	model: Model,
-	phase: "idle" | "aligning"
-): Return =>
-	inRoom(model, (room) => [
-		Book.guards.Unmade(room.book)
-			? { ...room, book: Book.Unmade({ phase }) }
-			: room,
-		[],
-	]);
-
-export const realigned = (model: Model): Return =>
-	inRoom(model, (room) =>
-		Book.match<Step>(room.book, {
-			Unmade: ({ phase }) => {
-				const isBusy = isPressing(model, room.work);
-
-				if (phase !== "aligning" && isBusy) {
-					return [{ ...room, book: Book.Unmade({ phase: "aligning" }) }, []];
-				}
-
-				if (phase === "aligning" && !isBusy) {
-					return [
-						{
-							...roomOf(room.work, room.isKeptHere, room.rate),
-							hasOpened: room.hasOpened,
-						},
-						[OpenCopy({ work: room.work })],
-					];
-				}
-
-				return [room, []];
-			},
-			Opening: () => [room, []],
-			Open: () => [room, []],
-			Failed: () => [room, []],
-		})
+const madeOf = (hub: HubShared, work: string) =>
+	Option.flatMap(hub.shelf, ({ copies, syncs }) =>
+		Option.fromUndefinedOr(isAlone(hub, work) ? copies[work] : syncs[work])
 	);
+
+const isMadeAgain = (was: HubShared, hub: HubShared, work: string): boolean => {
+	const before = Option.getOrUndefined(madeOf(was, work));
+
+	return Option.exists(
+		madeOf(hub, work),
+		(after) => before?.state !== after.state || before.note !== after.note
+	);
+};
+
+const remakeOf = (hub: HubShared, work: WorkId): HubRequest =>
+	isAlone(hub, work)
+		? HubRequest.RequestedRemakeCopy({ target: work })
+		: HubRequest.RequestedRealignNarration({ target: work });
+
+export const remake = (hub: HubShared, room: Room): Step => [
+	{
+		...awake(withoutPanels(room)),
+		book: Book.Unmade({ phase: "asked" }),
+		isPlaying: false,
+	},
+	[remakeOf(hub, room.work)],
+];
+
+export const answeredRemake = (room: Room, phase: "idle" | "aligning"): Room =>
+	Book.guards.Unmade(room.book)
+		? { ...room, book: Book.Unmade({ phase }) }
+		: room;
+
+export const answeredRoom = (
+	was: HubShared,
+	hub: HubShared,
+	room: Room
+): Room =>
+	Option.match(
+		Option.filter(
+			hub.roomAnswer,
+			(answer) =>
+				answer.work === room.work &&
+				!Option.exists(was.roomAnswer, ({ seq }) => seq === answer.seq)
+		),
+		{
+			onNone: () => room,
+			onSome: ({ kind }) =>
+				Match.value(kind).pipe(
+					Match.when("opened", (): Room => ({ ...room, hasOpened: true })),
+					Match.when("remakeOk", () => answeredRemake(room, "aligning")),
+					Match.when("remakeFailed", () => answeredRemake(room, "idle")),
+					Match.exhaustive
+				),
+		}
+	);
+
+const reopened = (room: Room): Step => [
+	{
+		...roomOf(room.work, room.isKeptHere, room.rate),
+		hasOpened: room.hasOpened,
+	},
+	[OpenCopy.make({ work: room.work })],
+];
+
+export const realigned = (was: HubShared, hub: HubShared, room: Room): Step =>
+	Book.match(room.book, {
+		Unmade: ({ phase }): Step => {
+			const isBusy = isPressing(hub, room.work);
+
+			if (phase !== "aligning" && isBusy) {
+				return [{ ...room, book: Book.Unmade({ phase: "aligning" }) }, []];
+			}
+
+			if (isBusy) {
+				return [room, []];
+			}
+
+			if (phase === "aligning") {
+				return reopened(room);
+			}
+
+			return phase === "asked" && isMadeAgain(was, hub, room.work)
+				? reopened(room)
+				: [room, []];
+		},
+		Opening: (): Step => [room, []],
+		Open: (): Step => [room, []],
+		Failed: (): Step => [room, []],
+	});
