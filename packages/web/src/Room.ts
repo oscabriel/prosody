@@ -49,6 +49,7 @@ import type { RoomPanel } from "./Model.ts";
 import { bookMenuView } from "./Moves.ts";
 import { standingOf } from "./Nightstand.ts";
 import {
+	edgeHintsView,
 	headingAt,
 	jumpView,
 	pageDisplayView,
@@ -998,7 +999,8 @@ const readingView = (
 		.children(
 			h.h1.class("sr-only").children(title),
 			bannersView(h, hub, room),
-			pagedView(h, hub, room, contents)
+			pagedView(h, hub, room, contents),
+			edgeHintsView(h)
 		);
 };
 

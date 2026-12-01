@@ -820,6 +820,66 @@
 	filter: invert(0.87) hue-rotate(180deg) contrast(0.95);
 }
 
+.edge-hint {
+	display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.edge-hint {
+		position: fixed;
+		top: 50%;
+		z-index: var(--z-sticky);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 2.75rem;
+		height: 2.75rem;
+		margin-top: -1.375rem;
+		border-radius: 50%;
+		color: var(--ink-soft);
+		background: var(--surface-glass);
+		box-shadow: var(--shadow-sm);
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity var(--dur-ui) ease;
+	}
+
+	.edge-hint.is-prev {
+		left: max(var(--space-4), env(safe-area-inset-left));
+	}
+
+	.edge-hint.is-next {
+		right: max(var(--space-4), env(safe-area-inset-right));
+	}
+
+	.pages-figure > .edge-hint {
+		position: absolute;
+	}
+
+	.pages-figure > .edge-hint.is-prev {
+		left: var(--space-3);
+	}
+
+	.pages-figure > .edge-hint.is-next {
+		right: var(--space-3);
+	}
+
+	[data-edge] > .edge-hint {
+		opacity: 0.45;
+	}
+
+	[data-edge="prev"] > .edge-hint.is-prev,
+	[data-edge="next"] > .edge-hint.is-next {
+		color: var(--ink);
+		opacity: 1;
+	}
+
+	.reader-canvas.is-paginated[data-edge="prev"],
+	.reader-canvas.is-paginated[data-edge="next"] {
+		cursor: pointer;
+	}
+}
+
 .pages-ahead {
 	display: none;
 }

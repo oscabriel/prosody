@@ -8,7 +8,7 @@ import { HubRequest } from "../src/HubContract.ts";
 import type { HubShared } from "../src/HubContract.ts";
 import { announced, nowPlaying } from "../src/LockScreen.ts";
 import { Book } from "../src/Model.ts";
-import { turnOf } from "../src/Pages.ts";
+import { sideOf, turnOf } from "../src/Pages.ts";
 import { RoomMessage } from "../src/RoomContract.ts";
 import type { Room } from "../src/RoomContract.ts";
 import { updateRoom } from "../src/RoomUpdate.ts";
@@ -166,6 +166,20 @@ describe("a touch on a page", () => {
 	it("turns nothing when it scrolls or drags a little", () => {
 		expect(turnOf({ x: 200, y: 300 }, { x: 230, y: 100 }, page)).toBe("none");
 		expect(turnOf({ x: 200, y: 300 }, { x: 230, y: 300 }, page)).toBe("none");
+	});
+});
+
+describe("a pointer over a page", () => {
+	const page = { left: 100, width: 300 };
+
+	it("points back over the left quarter and on over the right quarter", () => {
+		expect(sideOf(150, page)).toBe("prev");
+		expect(sideOf(380, page)).toBe("next");
+	});
+
+	it("points at the middle half, where a click shows or hides the controls", () => {
+		expect(sideOf(180, page)).toBe("middle");
+		expect(sideOf(320, page)).toBe("middle");
 	});
 });
 

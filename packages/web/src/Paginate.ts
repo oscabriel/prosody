@@ -10,7 +10,7 @@ import {
 	pagerIn,
 } from "./Pager.ts";
 import type { Pager } from "./Pager.ts";
-import { turnOf } from "./Pages.ts";
+import { edgesOn, turnOf } from "./Pages.ts";
 import type { Turn } from "./Pages.ts";
 import { RoomMessage } from "./RoomContract.ts";
 
@@ -535,6 +535,11 @@ export const Paginate = Mount.makeStream(
 			Stream.drain
 		);
 
-		return Stream.merge(paging(canvas, synced), followed);
+		return Stream.mergeAll(
+			[paging(canvas, synced), edgesOn(canvas), followed],
+			{
+				concurrency: "unbounded",
+			}
+		);
 	}
 );

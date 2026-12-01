@@ -24,6 +24,8 @@ const EDGE = 0.25;
 
 export type Turn = "prev" | "next" | "toggle" | "none";
 
+export type Side = "prev" | "next" | "middle";
+
 export interface Point {
 	readonly x: number;
 	readonly y: number;
@@ -46,14 +48,57 @@ export const turnOf = (down: Point, up: Point, page: Sheet): Turn => {
 		return "none";
 	}
 
-	const within = page.width > 0 ? (up.x - page.left) / page.width : 0.5;
+	const side = sideOf(up.x, page);
+
+	return side === "middle" ? "toggle" : side;
+};
+
+export const sideOf = (x: number, page: Sheet): Side => {
+	const within = page.width > 0 ? (x - page.left) / page.width : 0.5;
 
 	if (within < EDGE) {
 		return "prev";
 	}
 
-	return within > 1 - EDGE ? "next" : "toggle";
+	return within > 1 - EDGE ? "next" : "middle";
 };
+
+const EDGE_ATTRIBUTE = "data-edge";
+
+const pointedAt = (element: HTMLElement, side: Side): Effect.Effect<void> => {
+	const shown = Effect.sync(() => {
+		element.setAttribute(EDGE_ATTRIBUTE, side);
+	});
+
+	return side === "middle"
+		? shown.pipe(
+				Effect.andThen(Effect.sleep("2 seconds")),
+				Effect.andThen(
+					Effect.sync(() => {
+						element.removeAttribute(EDGE_ATTRIBUTE);
+					})
+				)
+			)
+		: shown;
+};
+
+export const edgesOn = (element: HTMLElement): Stream.Stream<never> =>
+	Stream.merge(
+		Stream.fromEventListener<PointerEvent>(element, "pointermove").pipe(
+			Stream.filter((moved) => moved.pointerType === "mouse"),
+			Stream.map((moved) =>
+				sideOf(moved.clientX, element.getBoundingClientRect())
+			),
+			Stream.switchMap((side) => Stream.fromEffect(pointedAt(element, side)))
+		),
+		Stream.fromEventListener<PointerEvent>(element, "pointerleave").pipe(
+			Stream.tap(() =>
+				Effect.sync(() => {
+					element.removeAttribute(EDGE_ATTRIBUTE);
+				})
+			)
+		)
+	).pipe(Stream.drain);
 
 const isZoomed = (): boolean => (window.visualViewport?.scale ?? 1) > 1;
 
@@ -169,12 +214,26 @@ export const Leaf = Mount.makeStream(
 				shown,
 				clicksOn(figure, leafing),
 				touchesOn(figure, leafing),
+				edgesOn(figure),
 				followed,
 			],
 			{ concurrency: "unbounded" }
 		);
 	}
 );
+
+export const edgeHintsView = (h: Html.H<RoomMessage>) => [
+	h.span
+		.key("edge-prev")
+		.class("edge-hint is-prev")
+		.attr("aria-hidden", "true")
+		.children(backIcon(h, 22)),
+	h.span
+		.key("edge-next")
+		.class("edge-hint is-next")
+		.attr("aria-hidden", "true")
+		.children(chevRightIcon(h, 22)),
+];
 
 export const headingAt = (contents: Contents, shown: number): number =>
 	contents.headings.findLastIndex(({ page }) => page <= shown + 1);
@@ -221,7 +280,8 @@ export const pagesView = (
 			)
 			.onMount(Leaf({ index: shown }))
 			.children(
-				h.img.attrs({ src: picture(shown), alt: pageLabel(shown, count) })
+				h.img.attrs({ src: picture(shown), alt: pageLabel(shown, count) }),
+				edgeHintsView(h)
 			),
 		shown + 1 < count &&
 			h.img.class("pages-ahead").attrs({

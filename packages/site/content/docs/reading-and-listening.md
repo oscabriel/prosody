@@ -39,7 +39,7 @@ The book fills the viewport beneath a top bar:
 
 Books with text open page by page by default (you can switch to continuous scrolling in **Aa**):
 
-- **Turn pages:** Tap the right or left quarter of the screen, swipe left or right, or press `PageDown` and `PageUp` (in text alone, `ArrowRight` and `ArrowLeft` also turn pages). Turning past the end of a chapter moves straight into the next one, and turning back from its first page lands on the previous chapter's last page.
+- **Turn pages:** Tap the right or left quarter of the screen, swipe left or right, or press `PageDown` and `PageUp` (in text alone, `ArrowRight` and `ArrowLeft` also turn pages). With a mouse, an arrow appears at the edge you point at. Turning past the end of a chapter moves straight into the next one, and turning back from its first page lands on the previous chapter's last page.
 - **Show or hide controls:** Tap the middle half of the page (or press `Escape`). In scroll mode, the top bar slides away as you scroll down and returns when you scroll up or move the pointer to the top edge.
 
 ### Synced books
