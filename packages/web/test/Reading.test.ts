@@ -52,6 +52,7 @@ const textContents: Contents = {
 	cover: null,
 	pictures: [],
 	headings: [],
+	assets: [],
 };
 
 const pairContents: Contents = { ...textContents, audio: "pair.m4b" };

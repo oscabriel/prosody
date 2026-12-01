@@ -27,7 +27,7 @@ import type {
 	SetupAlreadyDone,
 	UsernameTaken,
 } from "./AuthStore.ts";
-import { AuthStore, isValidUsername } from "./AuthStore.ts";
+import { AuthStore, isValidUsername, SignInMode } from "./AuthStore.ts";
 import type { CryptoFailed } from "./Crypto.ts";
 import {
 	constantTimeEqual,
@@ -37,7 +37,7 @@ import {
 	sha256Base64Url,
 	verifyPassword,
 } from "./Crypto.ts";
-import type { OidcFailed } from "./Oidc.ts";
+import type { CodeExchange, OidcFailed } from "./Oidc.ts";
 import { OidcClient } from "./Oidc.ts";
 import {
 	bearerOf,
@@ -74,6 +74,16 @@ const MAX_PASSWORD = 1024;
 const MAX_NAME = 64;
 
 const MAX_NOTE = 200;
+
+const CLIENT_CHALLENGE = /^[A-Za-z0-9_-]{43,128}$/u;
+
+const CLIENT_VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/u;
+
+export const APP_CALLBACK = "prosody://auth/callback";
+
+const APP_SSO_FAILED = `${APP_CALLBACK}?error=sso`;
+
+const SSO_FAILED = "/login?error=sso";
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -138,18 +148,14 @@ export const safeRedirect = (target: string | null): string =>
 		? target
 		: "/";
 
-const cleanName = (value: string | undefined, max: number): string =>
+const cleanName = (value: string | null | undefined, max: number): string =>
 	(value ?? "").replaceAll(/\s+/gu, " ").trim().slice(0, max);
-
-const Mode = Schema.Literals(["cookie", "bearer"]);
-
-type Mode = typeof Mode.Type;
 
 const Credentials = Schema.Struct({
 	username: Schema.String,
 	password: Schema.String,
 	deviceName: Schema.optionalKey(Schema.String),
-	mode: Schema.optionalKey(Mode),
+	mode: Schema.optionalKey(SignInMode),
 });
 
 const Setup = Schema.Struct({
@@ -157,7 +163,7 @@ const Setup = Schema.Struct({
 	password: Schema.String,
 	displayName: Schema.optionalKey(Schema.String),
 	deviceName: Schema.optionalKey(Schema.String),
-	mode: Schema.optionalKey(Mode),
+	mode: Schema.optionalKey(SignInMode),
 });
 
 const Register = Schema.Struct({
@@ -166,10 +172,16 @@ const Register = Schema.Struct({
 	password: Schema.String,
 	displayName: Schema.optionalKey(Schema.String),
 	deviceName: Schema.optionalKey(Schema.String),
-	mode: Schema.optionalKey(Mode),
+	mode: Schema.optionalKey(SignInMode),
 });
 
 const Rename = Schema.Struct({ deviceName: Schema.String });
+
+const AppHandoff = Schema.Struct({
+	code: Schema.String,
+	verifier: Schema.String,
+	deviceName: Schema.optionalKey(Schema.String),
+});
 
 const InviteRequest = Schema.Struct({
 	role: Schema.optionalKey(Role),
@@ -280,6 +292,11 @@ const segmentsOf = (path: string): ReadonlyArray<string> =>
 	path.split("/").filter((segment) => segment !== "");
 
 const PARAMETER = ":";
+
+const pageOf = (url: URL) => segmentsOf(url.pathname).slice(1).join("/");
+
+const ssoFailedAt = (url: URL) =>
+	url.searchParams.get("mode") === "bearer" ? APP_SSO_FAILED : SSO_FAILED;
 
 const matches = (
 	pattern: ReadonlyArray<string>,
@@ -400,7 +417,7 @@ export class AuthRoutes extends Context.Service<
 			headers: Headers.Headers,
 			user: PublicUser,
 			named: string | undefined,
-			mode: Mode,
+			mode: SignInMode,
 			status: number
 		) {
 			const chosen = cleanName(named, MAX_NAME);
@@ -563,16 +580,47 @@ export class AuthRoutes extends Context.Service<
 			return expireSessionCookie(noContent, headers);
 		});
 
+		const requireOidc = oidc.enabled
+			? Effect.void
+			: Effect.fail(rejected(404, "Single sign-on is not set up on this host"));
+
+		const modeOf = (raw: string | null) => {
+			if (raw === null) {
+				return Effect.succeed<SignInMode>("cookie");
+			}
+
+			return Schema.is(SignInMode)(raw)
+				? Effect.succeed(raw)
+				: Effect.fail(rejected(400, "A sign-in mode is cookie or bearer"));
+		};
+
+		const clientChallengeOf = (raw: string | null) =>
+			raw !== null && CLIENT_CHALLENGE.test(raw)
+				? Effect.succeed(raw)
+				: Effect.fail(
+						rejected(
+							400,
+							"An app signing in needs an S256 code challenge of 43 to 128 characters"
+						)
+					);
+
 		const oidcStart = Effect.fnUntraced(function* (
 			headers: Headers.Headers,
 			url: URL
 		) {
-			if (!oidc.enabled) {
-				return yield* rejected(
-					404,
-					"Single sign-on is not set up on this host"
-				);
-			}
+			yield* requireOidc;
+
+			const mode = yield* modeOf(url.searchParams.get("mode"));
+
+			const clientChallenge =
+				mode === "bearer"
+					? yield* clientChallengeOf(url.searchParams.get("challenge"))
+					: null;
+
+			const named =
+				mode === "bearer"
+					? cleanName(url.searchParams.get("deviceName"), MAX_NAME)
+					: "";
 
 			const state = yield* randomToken(32);
 			const nonce = yield* randomToken(32);
@@ -585,6 +633,9 @@ export class AuthRoutes extends Context.Service<
 				nonce,
 				redirectTo: safeRedirect(url.searchParams.get("redirect")),
 				expiresAt: now + OIDC_STATE_LIFETIME,
+				mode,
+				clientChallenge,
+				deviceName: named === "" ? null : named,
 			});
 
 			const location = yield* oidc.authorizationUrl({
@@ -602,6 +653,32 @@ export class AuthRoutes extends Context.Service<
 			);
 		});
 
+		const handToApp = Effect.fnUntraced(function* (
+			headers: Headers.Headers,
+			exchange: CodeExchange,
+			challenge: string,
+			deviceName: string | null
+		) {
+			const identity = yield* oidc.exchange(exchange);
+
+			const user = yield* store.upsertOidcUser({
+				...identity,
+				adminGroup: settings.adminGroup,
+			});
+
+			const { rawCode } = yield* store.createOidcCode({
+				userId: user.id,
+				deviceName:
+					deviceName ?? deviceNameFromUserAgent(headers["user-agent"]),
+				challenge,
+			});
+
+			return expireStateCookie(
+				redirect(`${APP_CALLBACK}?code=${encodeURIComponent(rawCode)}`),
+				headers
+			);
+		});
+
 		const oidcCallback = Effect.fnUntraced(function* (
 			headers: Headers.Headers,
 			url: URL
@@ -612,7 +689,6 @@ export class AuthRoutes extends Context.Service<
 
 			if (
 				!oidc.enabled ||
-				code === null ||
 				state === null ||
 				bound === undefined ||
 				!constantTimeEqual(bound, state)
@@ -629,12 +705,43 @@ export class AuthRoutes extends Context.Service<
 				return yield* rejected(400, "This sign-in has expired. Start again.");
 			}
 
-			const identity = yield* oidc.exchange({
+			const { mode, clientChallenge, deviceName } = record.value;
+
+			if (code === null || code === "") {
+				return expireStateCookie(
+					redirect(mode === "bearer" ? APP_SSO_FAILED : SSO_FAILED),
+					headers
+				);
+			}
+
+			const exchange: CodeExchange = {
 				code,
 				redirectUri: `${originOf(headers, settings.publicUrl)}/auth/oidc/callback`,
 				codeVerifier: record.value.codeVerifier,
 				nonce: record.value.nonce,
-			});
+			};
+
+			if (mode === "bearer") {
+				if (clientChallenge === null) {
+					return expireStateCookie(redirect(APP_SSO_FAILED), headers);
+				}
+
+				return yield* handToApp(
+					headers,
+					exchange,
+					clientChallenge,
+					deviceName
+				).pipe(
+					Effect.catchTag("OidcFailed", ({ reason }) =>
+						Effect.as(
+							Effect.logWarning("single sign-on failed", { reason }),
+							expireStateCookie(redirect(APP_SSO_FAILED), headers)
+						)
+					)
+				);
+			}
+
+			const identity = yield* oidc.exchange(exchange);
 
 			const user = yield* store.upsertOidcUser({
 				...identity,
@@ -649,6 +756,53 @@ export class AuthRoutes extends Context.Service<
 			return expireStateCookie(
 				sessionCookie(redirect(record.value.redirectTo), headers, rawToken),
 				headers
+			);
+		});
+
+		const oidcHandoff = Effect.fnUntraced(function* (headers: Headers.Headers) {
+			yield* requireOidc;
+
+			const body = yield* bodyOf(AppHandoff);
+
+			if (body.code === "" || !CLIENT_VERIFIER.test(body.verifier)) {
+				return yield* rejected(
+					400,
+					"A sign-in code and a code verifier of 43 to 128 characters are needed"
+				);
+			}
+
+			const consumed = yield* store.consumeOidcCode(body.code);
+
+			if (Option.isNone(consumed)) {
+				return yield* rejected(
+					400,
+					"This sign-in code is used, expired or unknown"
+				);
+			}
+
+			if (
+				!constantTimeEqual(
+					sha256Base64Url(body.verifier),
+					consumed.value.challenge
+				)
+			) {
+				return yield* rejected(400, "This sign-in code could not be verified");
+			}
+
+			const user = yield* store.findUserById(consumed.value.userId);
+
+			if (Option.isNone(user)) {
+				return yield* rejected(401, "Signed out");
+			}
+
+			const named = cleanName(body.deviceName, MAX_NAME);
+
+			return yield* signIn(
+				headers,
+				user.value,
+				named === "" ? consumed.value.deviceName : named,
+				"bearer",
+				200
 			);
 		});
 
@@ -824,6 +978,7 @@ export class AuthRoutes extends Context.Service<
 				["oidc", "callback"],
 				({ headers, url }) => oidcCallback(headers, url),
 			],
+			["POST", ["oidc", "exchange"], ({ headers }) => oidcHandoff(headers)],
 			[
 				"GET",
 				["sessions"],
@@ -916,9 +1071,13 @@ export class AuthRoutes extends Context.Service<
 			});
 		});
 
-		const failToLogin = (headers: Headers.Headers, url: URL) =>
-			url.pathname.startsWith("/auth/oidc/")
-				? Option.some(expireStateCookie(redirect("/login?error=sso"), headers))
+		const failToLogin = (
+			headers: Headers.Headers,
+			url: URL,
+			pages: ReadonlyArray<string>
+		) =>
+			pages.includes(pageOf(url))
+				? Option.some(expireStateCookie(redirect(ssoFailedAt(url)), headers))
 				: Option.none();
 
 		const replyTo = (
@@ -930,15 +1089,18 @@ export class AuthRoutes extends Context.Service<
 				Rejected: ({ status, reason }) =>
 					Effect.succeed(
 						Option.getOrElse(
-							status === 400 ? failToLogin(headers, url) : Option.none(),
+							status === 400
+								? failToLogin(headers, url, ["oidc/callback"])
+								: Option.none(),
 							() => respond(status, { error: reason })
 						)
 					),
 				OidcFailed: ({ reason }) =>
 					Effect.as(
 						Effect.logWarning("single sign-on failed", { reason }),
-						Option.getOrElse(failToLogin(headers, url), () =>
-							respond(502, { error: reason })
+						Option.getOrElse(
+							failToLogin(headers, url, ["oidc/start", "oidc/callback"]),
+							() => respond(502, { error: reason })
 						)
 					),
 				UsernameTaken: () =>

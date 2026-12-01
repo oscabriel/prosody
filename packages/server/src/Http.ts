@@ -8,9 +8,13 @@ import { HttpApiBuilder } from "effect/http-api";
 export const ReaderHttp = DomainHttp.toHttpApi(ReaderApi, {
 	expose: [
 		"Wanted.get",
+		"Wanted.watch",
 		"Shelf.get",
+		"Shelf.watch",
 		"Place.get",
+		"Place.watch",
 		"Nightstand.get",
+		"Nightstand.watch",
 		"WantBook",
 		"WithdrawWant",
 		"SearchAgain",

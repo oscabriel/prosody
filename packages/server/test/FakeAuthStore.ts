@@ -3,6 +3,7 @@ import type { Role } from "@prosody/domain/Reader.id";
 import { Clock, Effect, Layer, Option } from "effect";
 
 import type {
+	OidcCode,
 	OidcState,
 	PublicInvite,
 	PublicUser,
@@ -14,6 +15,7 @@ import {
 	InvalidInvite,
 	LastAdmin,
 	NotFound,
+	OIDC_CODE_LIFETIME,
 	roleFromGroups,
 	sanitizeUsername,
 	SESSION_LIFETIME,
@@ -46,6 +48,7 @@ const makeFake = () => {
 	const sessions = new Map<string, FakeSession>();
 	const invites = new Map<string, FakeInvite>();
 	const states = new Map<string, OidcState>();
+	const codes = new Map<string, OidcCode>();
 	let made = 0;
 
 	const mint = () => {
@@ -412,6 +415,40 @@ const makeFake = () => {
 					Option.fromUndefinedOr(found),
 					(record) => record.expiresAt > now
 				);
+			}),
+		createOidcCode: ({ userId, deviceName, challenge }) =>
+			Effect.gen(function* () {
+				const now = yield* Clock.currentTimeMillis;
+				const rawCode = `code-${mint()}`;
+
+				for (const [key, code] of codes) {
+					if (code.expiresAt <= now) {
+						codes.delete(key);
+					}
+				}
+
+				codes.set(sha256Hex(rawCode), {
+					userId,
+					deviceName,
+					challenge,
+					expiresAt: now + OIDC_CODE_LIFETIME,
+				});
+
+				return { rawCode };
+			}),
+		consumeOidcCode: (rawCode) =>
+			Effect.gen(function* () {
+				const now = yield* Clock.currentTimeMillis;
+				const key = sha256Hex(rawCode);
+				const found = codes.get(key);
+
+				if (found === undefined || found.expiresAt <= now) {
+					return Option.none();
+				}
+
+				codes.delete(key);
+
+				return Option.some(found);
 			}),
 	});
 };

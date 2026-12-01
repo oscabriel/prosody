@@ -39,6 +39,7 @@ export interface Marked {
 	readonly sentences: number;
 	readonly sections: ReadonlyArray<TitledSection>;
 	readonly cover: string | undefined;
+	readonly assets: ReadonlyArray<string>;
 }
 
 export interface Aligned extends Marked {
@@ -194,11 +195,16 @@ export class Aligner extends Context.Service<
 			text: string
 		) {
 			const book = yield* openEpub(epub);
-			const { markups, sections, sentences } = markSections(book);
+			const { markups, sections, sentences, assets } = markSections(book);
 
 			yield* writeText(book, markups, text);
 
-			return { sentences: sentences.length, sections, cover: book.cover };
+			return {
+				sentences: sentences.length,
+				sections,
+				cover: book.cover,
+				assets,
+			};
 		});
 
 		const alignPair = Effect.fn("Aligner.align")(function* (pair: Pair) {
@@ -218,7 +224,7 @@ export class Aligner extends Context.Service<
 			}
 
 			const book = yield* openEpub(pair.epub);
-			const { markups, sections, sentences } = markSections(book);
+			const { markups, sections, sentences, assets } = markSections(book);
 
 			const said = yield* Effect.forEach(
 				sentences,
@@ -315,6 +321,7 @@ export class Aligner extends Context.Service<
 				entries,
 				sections,
 				cover: book.cover,
+				assets,
 				checked,
 				heard,
 			};

@@ -1,5 +1,5 @@
 import { assert, describe, it, layer } from "@effect/vitest";
-import { ConfigProvider, Effect, Layer, Schema } from "effect";
+import { ConfigProvider, Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import {
 	Headers,
@@ -9,10 +9,12 @@ import {
 	HttpServerRequest,
 	HttpServerResponse,
 } from "effect/http";
+import { TestClock } from "effect/testing";
 
 import type { Attempts } from "../src/AuthRoutes.ts";
 import {
 	admit,
+	APP_CALLBACK,
 	ATTEMPT_WINDOW,
 	ATTEMPTS_PER_USERNAME,
 	AuthRoutes,
@@ -27,8 +29,10 @@ import {
 	AuthStore,
 	AuthStoreError,
 	isValidUsername,
+	OIDC_CODE_LIFETIME,
 } from "../src/AuthStore.ts";
-import { OidcClient } from "../src/Oidc.ts";
+import { sha256Base64Url } from "../src/Crypto.ts";
+import { OidcClient, OidcFailed } from "../src/Oidc.ts";
 import { Sessions } from "../src/Session.ts";
 import { FakeAuthStore } from "./FakeAuthStore.ts";
 
@@ -72,6 +76,63 @@ const routesWith = (settings: Readonly<Record<string, string>> = {}) =>
 
 const fresh = (settings: Readonly<Record<string, string>> = {}) =>
 	layer(routesWith(settings), { buildPerTest: true });
+
+const IDP = "https://id.example.com";
+
+const CALLBACK = `http://${HOST}/auth/oidc/callback`;
+
+const REFUSED = "refused";
+
+const FakeIdp = Layer.sync(OidcClient, () => {
+	const challenges = new Set<string>();
+
+	return OidcClient.of({
+		enabled: true,
+		authorizationUrl: ({ redirectUri, state, codeChallenge }) =>
+			Effect.sync(() => {
+				challenges.add(codeChallenge);
+
+				const location = new URL(`${IDP}/authorize`);
+
+				location.searchParams.set("redirect_uri", redirectUri);
+				location.searchParams.set("state", state);
+
+				return location.toString();
+			}),
+		exchange: ({ code, redirectUri, codeVerifier }) =>
+			code === REFUSED ||
+			redirectUri !== CALLBACK ||
+			!challenges.has(sha256Base64Url(codeVerifier))
+				? Effect.fail(new OidcFailed({ reason: "the provider said no" }))
+				: Effect.succeed({
+						issuer: IDP,
+						subject: code,
+						displayName: "Ada Lovelace",
+						usernameHint: code,
+						groups: Option.some(["admins"]),
+					}),
+	});
+});
+
+const withIdp = layer(
+	AuthRoutes.layer.pipe(
+		Layer.provideMerge(Sessions.layer),
+		Layer.provideMerge(FakeAuthStore),
+		Layer.provideMerge(FakeIdp),
+		Layer.provideMerge(AuthSettings.layer),
+		Layer.provideMerge(SecureRandom.layerWebCrypto),
+		Layer.provide(
+			ConfigProvider.layer(
+				ConfigProvider.fromUnknown({
+					OIDC_ISSUER_URL: IDP,
+					OIDC_CLIENT_ID: "prosody",
+					OIDC_ADMIN_GROUP: "admins",
+				})
+			)
+		)
+	),
+	{ buildPerTest: true }
+);
 
 const UserView = Schema.Struct({
 	id: Schema.String,
@@ -138,6 +199,7 @@ interface Answer {
 	readonly status: number;
 	readonly text: string;
 	readonly cookies: ReadonlyArray<string>;
+	readonly location: string | null;
 }
 
 const call = (
@@ -175,6 +237,7 @@ const call = (
 			status: response.status,
 			text: yield* Effect.promise(async () => await response.text()),
 			cookies: response.headers.getSetCookie(),
+			location: response.headers.get("location"),
 		};
 
 		return answer;
@@ -879,6 +942,358 @@ fresh({ PROSODY_PUBLIC_URL: `https://${HOST}` })(
 		test.effect("is marked Secure", () =>
 			Effect.map(secureCookieOf({}), (secure) => {
 				assert.isTrue(secure);
+			})
+		);
+	}
+);
+
+const IPHONE =
+	"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+
+const VERIFIER = "app-verifier-".repeat(4);
+
+const CHALLENGE = sha256Base64Url(VERIFIER);
+
+const Refusal = Schema.Struct({ error: Schema.String });
+
+const cookieOf = (answer: Answer, name: string) =>
+	answer.cookies.find((cookie) => cookie.startsWith(`${name}=`));
+
+const stateOf = (answer: Answer): string =>
+	(cookieOf(answer, "prosody_oidc_state") ?? "")
+		.split(";")[0]
+		?.slice("prosody_oidc_state=".length) ?? "";
+
+const expiresState = (answer: Answer): boolean =>
+	/^prosody_oidc_state=;.*(?:Max-Age=0|Expires=Thu, 01 Jan 1970)/iu.test(
+		cookieOf(answer, "prosody_oidc_state") ?? ""
+	);
+
+const signInAtIdp = (query: string, code = "ada") =>
+	Effect.gen(function* () {
+		const started = yield* call("GET", `/auth/oidc/start?${query}`, {
+			headers: { "user-agent": IPHONE },
+		});
+
+		assert.strictEqual(started.status, 302);
+
+		const sent = new URL(started.location ?? "");
+
+		assert.strictEqual(sent.origin, IDP);
+		assert.strictEqual(sent.searchParams.get("redirect_uri"), CALLBACK);
+
+		const state = stateOf(started);
+
+		return yield* call(
+			"GET",
+			`/auth/oidc/callback?code=${code}&state=${encodeURIComponent(state)}`,
+			{
+				headers: {
+					cookie: `prosody_oidc_state=${state}`,
+					"user-agent": IPHONE,
+				},
+			}
+		);
+	});
+
+const appCodeOf = (answer: Answer): string => {
+	assert.strictEqual(answer.status, 302);
+	assert.isTrue(expiresState(answer));
+	assert.isUndefined(cookieOf(answer, "prosody_session"));
+
+	const back = new URL(answer.location ?? "");
+
+	assert.strictEqual(
+		`${back.protocol}//${back.host}${back.pathname}`,
+		APP_CALLBACK
+	);
+
+	return back.searchParams.get("code") ?? "";
+};
+
+const appStart = (extra = "") => `mode=bearer&challenge=${CHALLENGE}${extra}`;
+
+const trade = (body: Schema.Json) =>
+	call("POST", "/auth/oidc/exchange", { body });
+
+const refusalOf = (answer: Answer) =>
+	Effect.map(read(answer, Refusal), ({ error }) => [answer.status, error]);
+
+withIdp("single sign-on in a browser", (test) => {
+	test.effect("signs the browser in with a cookie and sends it back", () =>
+		Effect.gen(function* () {
+			const back = yield* signInAtIdp("redirect=%2Fdesk");
+
+			assert.strictEqual(back.status, 302);
+			assert.strictEqual(back.location, "/desk");
+			assert.isTrue(expiresState(back));
+
+			const me = yield* read(
+				yield* call("GET", "/auth/me", { headers: as(sessionOf(back)) }),
+				Me
+			);
+
+			assert.strictEqual(me.user?.username, "ada");
+			assert.strictEqual(me.user?.role, "admin");
+			assert.strictEqual(me.session?.deviceName, "Safari on iPhone");
+		})
+	);
+
+	test.effect("sends the browser to the sign-in page when it fails", () =>
+		Effect.gen(function* () {
+			const refused = yield* signInAtIdp("", REFUSED);
+
+			const forged = yield* call(
+				"GET",
+				"/auth/oidc/callback?code=ada&state=forged",
+				{ headers: { cookie: "prosody_oidc_state=other" } }
+			);
+
+			assert.deepStrictEqual(
+				[refused, forged].map(({ status, location }) => [status, location]),
+				[
+					[302, "/login?error=sso"],
+					[302, "/login?error=sso"],
+				]
+			);
+			assert.isUndefined(cookieOf(refused, "prosody_session"));
+		})
+	);
+});
+
+withIdp("single sign-on for an app", (test) => {
+	test.effect("hands the app a code it trades for a bearer token", () =>
+		Effect.gen(function* () {
+			const code = appCodeOf(yield* signInAtIdp(appStart()));
+
+			assert.isAbove(code.length, 0);
+
+			const traded = yield* trade({ code, verifier: VERIFIER });
+			const made = yield* read(traded, SignedIn);
+
+			assert.strictEqual(traded.status, 200);
+			assert.isUndefined(cookieOf(traded, "prosody_session"));
+			assert.strictEqual(made.user.username, "ada");
+			assert.strictEqual(made.session.deviceName, "Safari on iPhone");
+
+			const me = yield* read(
+				yield* call("GET", "/auth/me", {
+					headers: { authorization: `Bearer ${made.token ?? ""}` },
+				}),
+				Me
+			);
+
+			assert.strictEqual(me.user?.id, made.user.id);
+			assert.strictEqual(me.session?.id, made.session.id);
+		})
+	);
+
+	test.effect("refuses to start without a mode and challenge it knows", () =>
+		Effect.gen(function* () {
+			const refused = yield* Effect.forEach(
+				[
+					"mode=bearer",
+					"mode=bearer&challenge=short",
+					`mode=bearer&challenge=${CHALLENGE.slice(0, 42)}+`,
+					`mode=popup&challenge=${CHALLENGE}`,
+				],
+				(query) => call("GET", `/auth/oidc/start?${query}`),
+				{ concurrency: 1 }
+			);
+
+			for (const answer of refused) {
+				assert.strictEqual(answer.status, 400);
+				assert.isNull(answer.location);
+				assert.isUndefined(cookieOf(answer, "prosody_oidc_state"));
+				assert.isAbove((yield* read(answer, Refusal)).error.length, 0);
+			}
+		})
+	);
+
+	test.effect("sends the app an error when the provider refuses", () =>
+		Effect.gen(function* () {
+			const back = yield* signInAtIdp(appStart(), REFUSED);
+
+			assert.strictEqual(back.status, 302);
+			assert.strictEqual(back.location, `${APP_CALLBACK}?error=sso`);
+			assert.isTrue(expiresState(back));
+			assert.isUndefined(cookieOf(back, "prosody_session"));
+		})
+	);
+
+	test.effect(
+		"sends the app an error when the reader cancels at the provider",
+		() =>
+			Effect.gen(function* () {
+				const started = yield* call("GET", `/auth/oidc/start?${appStart()}`, {
+					headers: { "user-agent": IPHONE },
+				});
+
+				const state = stateOf(started);
+
+				const cancelled = yield* call(
+					"GET",
+					`/auth/oidc/callback?error=access_denied&state=${encodeURIComponent(state)}`,
+					{
+						headers: {
+							cookie: `prosody_oidc_state=${state}`,
+							"user-agent": IPHONE,
+						},
+					}
+				);
+
+				assert.strictEqual(cancelled.status, 302);
+				assert.strictEqual(cancelled.location, `${APP_CALLBACK}?error=sso`);
+				assert.isTrue(expiresState(cancelled));
+				assert.isUndefined(cookieOf(cancelled, "prosody_session"));
+
+				const replayed = yield* call(
+					"GET",
+					`/auth/oidc/callback?code=ada&state=${encodeURIComponent(state)}`,
+					{ headers: { cookie: `prosody_oidc_state=${state}` } }
+				);
+
+				assert.strictEqual(replayed.status, 302);
+				assert.strictEqual(replayed.location, "/login?error=sso");
+			})
+	);
+
+	test.effect("burns a code that was tried with the wrong verifier", () =>
+		Effect.gen(function* () {
+			const code = appCodeOf(yield* signInAtIdp(appStart()));
+
+			const wrong = yield* trade({
+				code,
+				verifier: "another-verifier-".repeat(3),
+			});
+
+			const right = yield* trade({ code, verifier: VERIFIER });
+
+			assert.deepStrictEqual(
+				[yield* refusalOf(wrong), yield* refusalOf(right)],
+				[
+					[400, "This sign-in code could not be verified"],
+					[400, "This sign-in code is used, expired or unknown"],
+				]
+			);
+		})
+	);
+
+	test.effect("keeps a code when the verifier cannot be one", () =>
+		Effect.gen(function* () {
+			const code = appCodeOf(yield* signInAtIdp(appStart()));
+
+			const malformed = yield* Effect.all(
+				[
+					trade({ code, verifier: "short" }),
+					trade({ code, verifier: `${VERIFIER.slice(0, 50)}/` }),
+					trade({ code: "", verifier: VERIFIER }),
+					trade({ code }),
+				],
+				{ concurrency: 1 }
+			);
+
+			assert.deepStrictEqual(
+				malformed.map(({ status, location }) => [status, location]),
+				[
+					[400, null],
+					[400, null],
+					[400, null],
+					[400, null],
+				]
+			);
+
+			const right = yield* trade({ code, verifier: VERIFIER });
+
+			assert.strictEqual(right.status, 200);
+		})
+	);
+
+	test.effect("takes a code once", () =>
+		Effect.gen(function* () {
+			const code = appCodeOf(yield* signInAtIdp(appStart()));
+
+			const first = yield* trade({ code, verifier: VERIFIER });
+			const again = yield* trade({ code, verifier: VERIFIER });
+
+			assert.strictEqual(first.status, 200);
+			assert.deepStrictEqual(yield* refusalOf(again), [
+				400,
+				"This sign-in code is used, expired or unknown",
+			]);
+		})
+	);
+
+	test.effect("lets a code lapse after two minutes", () =>
+		Effect.gen(function* () {
+			const code = appCodeOf(yield* signInAtIdp(appStart()));
+
+			yield* TestClock.adjust(OIDC_CODE_LIFETIME);
+
+			assert.deepStrictEqual(
+				yield* refusalOf(yield* trade({ code, verifier: VERIFIER })),
+				[400, "This sign-in code is used, expired or unknown"]
+			);
+		})
+	);
+
+	test.effect("names the device as the app asks, last ask winning", () =>
+		Effect.gen(function* () {
+			const named = appCodeOf(
+				yield* signInAtIdp(
+					appStart(`&deviceName=${encodeURIComponent("  Ada's   iPhone ")}`)
+				)
+			);
+
+			const renamed = appCodeOf(
+				yield* signInAtIdp(appStart("&deviceName=Ada%27s%20iPhone"))
+			);
+
+			const kept = yield* read(
+				yield* trade({ code: named, verifier: VERIFIER, deviceName: " " }),
+				SignedIn
+			);
+
+			const changed = yield* read(
+				yield* trade({
+					code: renamed,
+					verifier: VERIFIER,
+					deviceName: "Reading iPad",
+				}),
+				SignedIn
+			);
+
+			assert.deepStrictEqual(
+				[kept.session.deviceName, changed.session.deviceName],
+				["Ada's iPhone", "Reading iPad"]
+			);
+		})
+	);
+});
+
+fresh()("trading a sign-in code where single sign-on is off", (test) => {
+	test.effect("answers in JSON that there is nothing to trade with", () =>
+		Effect.gen(function* () {
+			const answer = yield* trade({ code: "code", verifier: VERIFIER });
+
+			assert.strictEqual(answer.status, 404);
+			assert.isNull(answer.location);
+		})
+	);
+});
+
+fresh({ OIDC_ISSUER_URL: IDP, OIDC_CLIENT_ID: "prosody" })(
+	"starting single sign-on while the provider is unreachable",
+	(test) => {
+		test.effect("sends a browser to sign-in and an app to its error", () =>
+			Effect.gen(function* () {
+				const browser = yield* call("GET", "/auth/oidc/start");
+				const app = yield* call("GET", `/auth/oidc/start?${appStart()}`);
+
+				assert.deepStrictEqual(
+					[browser.location, app.location],
+					["/login?error=sso", `${APP_CALLBACK}?error=sso`]
+				);
 			})
 		);
 	}

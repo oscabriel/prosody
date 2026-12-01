@@ -224,6 +224,7 @@ export class ReadingCopies extends Context.Service<
 					cover: Option.getOrNull(cover),
 					pictures: [],
 					headings: [],
+					assets: aligned.assets,
 				});
 
 				return {
@@ -266,6 +267,7 @@ export class ReadingCopies extends Context.Service<
 				cover: Option.getOrNull(cover),
 				pictures: [],
 				headings: [],
+				assets: marked.assets,
 			});
 
 			return { chapters: marked.sections.length };
@@ -303,6 +305,7 @@ export class ReadingCopies extends Context.Service<
 				cover: Option.getOrNull(cover),
 				pictures: [],
 				headings: [],
+				assets: [],
 			});
 
 			return { chapters: chapters.length };
@@ -334,6 +337,7 @@ export class ReadingCopies extends Context.Service<
 				cover: Option.getOrNull(cover),
 				pictures,
 				headings,
+				assets: [],
 			});
 
 			return { chapters: headings.length };

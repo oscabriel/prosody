@@ -84,11 +84,28 @@ export const PublicInvite = Schema.Struct({
 
 export type PublicInvite = typeof PublicInvite.Type;
 
+export const SignInMode = Schema.Literals(["cookie", "bearer"]);
+
+export type SignInMode = typeof SignInMode.Type;
+
 export interface OidcState {
 	readonly state: string;
 	readonly codeVerifier: string;
 	readonly nonce: string;
 	readonly redirectTo: string;
+	readonly expiresAt: number;
+	readonly mode: SignInMode;
+	readonly clientChallenge: string | null;
+	readonly deviceName: string | null;
+}
+
+export interface NewOidcCode {
+	readonly userId: ReaderId;
+	readonly deviceName: string;
+	readonly challenge: string;
+}
+
+export interface OidcCode extends NewOidcCode {
 	readonly expiresAt: number;
 }
 
@@ -151,6 +168,8 @@ const displayNameOf = (name: string): string => {
 };
 
 export const INVITE_LIFETIME = Duration.toMillis(Duration.days(7));
+
+export const OIDC_CODE_LIFETIME = Duration.toMillis(Duration.minutes(2));
 
 const USERNAME = /^[a-z0-9][a-z0-9._-]{0,31}$/u;
 
@@ -254,6 +273,16 @@ const StateRow = Schema.Struct({
 	nonce: Schema.String,
 	redirect_to: Schema.String,
 	expires_at: Millis,
+	mode: SignInMode,
+	client_challenge: Schema.NullOr(Schema.String),
+	device_name: Schema.NullOr(Schema.String),
+});
+
+const CodeRow = Schema.Struct({
+	user_id: ReaderId,
+	device_name: Schema.String,
+	challenge: Schema.String,
+	expires_at: Millis,
 });
 
 const CountRow = Schema.Struct({ count: Millis });
@@ -349,6 +378,16 @@ const TABLES = [
 		code_verifier TEXT NOT NULL,
 		nonce TEXT NOT NULL,
 		redirect_to TEXT NOT NULL,
+		expires_at BIGINT NOT NULL
+	)`,
+	"ALTER TABLE prosody_oidc_states ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'cookie' CHECK (mode IN ('cookie', 'bearer'))",
+	"ALTER TABLE prosody_oidc_states ADD COLUMN IF NOT EXISTS client_challenge TEXT",
+	"ALTER TABLE prosody_oidc_states ADD COLUMN IF NOT EXISTS device_name TEXT",
+	`CREATE TABLE IF NOT EXISTS prosody_oidc_codes (
+		code_hash TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL REFERENCES prosody_users(id) ON DELETE CASCADE,
+		device_name TEXT NOT NULL,
+		challenge TEXT NOT NULL,
 		expires_at BIGINT NOT NULL
 	)`,
 	"CREATE INDEX IF NOT EXISTS prosody_sessions_user ON prosody_sessions (user_id)",
@@ -533,6 +572,12 @@ export class AuthStore extends Context.Service<
 		readonly consumeOidcState: (
 			state: string
 		) => Effect.Effect<Option.Option<OidcState>, AuthStoreError>;
+		readonly createOidcCode: (
+			code: NewOidcCode
+		) => Effect.Effect<{ readonly rawCode: string }, AuthStoreError>;
+		readonly consumeOidcCode: (
+			rawCode: string
+		) => Effect.Effect<Option.Option<OidcCode>, AuthStoreError>;
 	}
 >()("@prosody/server/AuthStore", {
 	make: Effect.gen(function* () {
@@ -1026,7 +1071,7 @@ export class AuthStore extends Context.Service<
 				const now = yield* Clock.currentTimeMillis;
 
 				yield* sql`DELETE FROM prosody_oidc_states WHERE expires_at <= ${now}`;
-				yield* sql`INSERT INTO prosody_oidc_states (state, code_verifier, nonce, redirect_to, expires_at) VALUES (${record.state}, ${record.codeVerifier}, ${record.nonce}, ${record.redirectTo}, ${record.expiresAt})`;
+				yield* sql`INSERT INTO prosody_oidc_states (state, code_verifier, nonce, redirect_to, expires_at, mode, client_challenge, device_name) VALUES (${record.state}, ${record.codeVerifier}, ${record.nonce}, ${record.redirectTo}, ${record.expiresAt}, ${record.mode}, ${record.clientChallenge}, ${record.deviceName})`;
 			},
 			Effect.catchTag("SqlError", unavailable)
 		);
@@ -1037,7 +1082,7 @@ export class AuthStore extends Context.Service<
 				const now = yield* Clock.currentTimeMillis;
 
 				const rows =
-					yield* sql`DELETE FROM prosody_oidc_states WHERE state = ${state} AND expires_at > ${now} RETURNING state, code_verifier, nonce, redirect_to, expires_at`.pipe(
+					yield* sql`DELETE FROM prosody_oidc_states WHERE state = ${state} AND expires_at > ${now} RETURNING state, code_verifier, nonce, redirect_to, expires_at, mode, client_challenge, device_name`.pipe(
 						Effect.flatMap(rowsOf(StateRow))
 					);
 
@@ -1046,6 +1091,43 @@ export class AuthStore extends Context.Service<
 					codeVerifier: row.code_verifier,
 					nonce: row.nonce,
 					redirectTo: row.redirect_to,
+					expiresAt: row.expires_at,
+					mode: row.mode,
+					clientChallenge: row.client_challenge,
+					deviceName: row.device_name,
+				}));
+			},
+			Effect.catchTag("SqlError", unavailable)
+		);
+
+		const createOidcCode = Effect.fn("AuthStore.createOidcCode")(
+			function* (code: NewOidcCode) {
+				const sql = yield* database.sql;
+				const now = yield* Clock.currentTimeMillis;
+				const rawCode = base64UrlOf(yield* random.randomBytes(32));
+
+				yield* sql`DELETE FROM prosody_oidc_codes WHERE expires_at <= ${now}`;
+				yield* sql`INSERT INTO prosody_oidc_codes (code_hash, user_id, device_name, challenge, expires_at) VALUES (${sha256Hex(rawCode)}, ${code.userId}, ${code.deviceName}, ${code.challenge}, ${now + OIDC_CODE_LIFETIME})`;
+
+				return { rawCode };
+			},
+			Effect.catchTag("SqlError", unavailable)
+		);
+
+		const consumeOidcCode = Effect.fn("AuthStore.consumeOidcCode")(
+			function* (rawCode: string) {
+				const sql = yield* database.sql;
+				const now = yield* Clock.currentTimeMillis;
+
+				const rows =
+					yield* sql`DELETE FROM prosody_oidc_codes WHERE code_hash = ${sha256Hex(rawCode)} AND expires_at > ${now} RETURNING user_id, device_name, challenge, expires_at`.pipe(
+						Effect.flatMap(rowsOf(CodeRow))
+					);
+
+				return Option.map(Option.fromUndefinedOr(rows[0]), (row) => ({
+					userId: row.user_id,
+					deviceName: row.device_name,
+					challenge: row.challenge,
 					expiresAt: row.expires_at,
 				}));
 			},
@@ -1074,6 +1156,8 @@ export class AuthStore extends Context.Service<
 			registerWithInvite,
 			saveOidcState,
 			consumeOidcState,
+			createOidcCode,
+			consumeOidcCode,
 		};
 	}),
 }) {

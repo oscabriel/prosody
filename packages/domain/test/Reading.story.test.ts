@@ -428,6 +428,42 @@ describe("a reading kept before", () => {
 			{ path: "ch1.xhtml", title: "One", sentences: 0 },
 		]);
 	});
+
+	it("assets were listed has a copy that lists none", () => {
+		const contents = Schema.decodeSync(Contents)({
+			audio: null,
+			pages: [{ path: "ch1.xhtml", title: "One", sentences: 3 }],
+		});
+
+		expect(contents.assets).toStrictEqual([]);
+	});
+});
+
+describe("a copy that lists its assets", () => {
+	it("keeps them as they were written", () => {
+		const contents = Schema.decodeSync(Contents)({
+			audio: null,
+			pages: [{ path: "OEBPS/ch1.xhtml", title: "One", sentences: 3 }],
+			assets: ["OEBPS/images/map.png", "OEBPS/styles/fig.svg"],
+		});
+
+		expect(contents.assets).toStrictEqual([
+			"OEBPS/images/map.png",
+			"OEBPS/styles/fig.svg",
+		]);
+	});
+
+	it("writes them back under the same name", () => {
+		const encoded = Schema.encodeSync(Contents)(
+			Schema.decodeSync(Contents)({
+				audio: null,
+				pages: [],
+				assets: ["OEBPS/images/map.png"],
+			})
+		);
+
+		expect(encoded.assets).toStrictEqual(["OEBPS/images/map.png"]);
+	});
 });
 
 const bobsCarl = reading(bob, "w-carl");

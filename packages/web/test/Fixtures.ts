@@ -141,6 +141,7 @@ export const audioContents = (overrides: Partial<Contents> = {}): Contents => ({
 	cover: null,
 	pictures: [],
 	headings: [],
+	assets: [],
 	...overrides,
 });
 

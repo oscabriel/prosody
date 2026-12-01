@@ -8,6 +8,7 @@ import {
 	AuthDatabase,
 	AuthStore,
 	isValidUsername,
+	OIDC_CODE_LIFETIME,
 	roleFromGroups,
 	sanitizeUsername,
 	SESSION_LIFETIME,
@@ -83,7 +84,78 @@ const clean = Effect.gen(function* () {
 	const database = yield* AuthDatabase;
 	const sql: SqlClient.SqlClient = yield* database.sql;
 
-	yield* sql`TRUNCATE prosody_oidc_states, prosody_invites, prosody_sessions, prosody_users`;
+	yield* sql`TRUNCATE prosody_oidc_codes, prosody_oidc_states, prosody_invites, prosody_sessions, prosody_users`;
+});
+
+const keepsAnAppsState = Effect.gen(function* () {
+	const store = yield* AuthStore;
+
+	yield* TestClock.setTime(5000);
+
+	yield* store.saveOidcState({
+		state: "state-app",
+		codeVerifier: "verifier",
+		nonce: "nonce",
+		redirectTo: "/",
+		expiresAt: 10_000,
+		mode: "bearer",
+		clientChallenge: "c".repeat(43),
+		deviceName: "Prosody on iPhone",
+	});
+
+	const found = yield* store.consumeOidcState("state-app");
+
+	assert.deepStrictEqual(
+		Option.getOrNull(
+			Option.map(found, ({ mode, clientChallenge, deviceName }) => ({
+				mode,
+				clientChallenge,
+				deviceName,
+			}))
+		),
+		{
+			mode: "bearer",
+			clientChallenge: "c".repeat(43),
+			deviceName: "Prosody on iPhone",
+		}
+	);
+});
+
+const handsBackACodeOnce = Effect.gen(function* () {
+	const store = yield* AuthStore;
+
+	yield* TestClock.setTime(START);
+
+	const reader = yield* store.upsertOidcUser({
+		issuer: "https://id.example.com",
+		subject: "cy-1",
+		usernameHint: "cy",
+		displayName: "Cy",
+		groups: Option.none(),
+		adminGroup: "admins",
+	});
+
+	const made = {
+		userId: reader.id,
+		deviceName: "Prosody on iPhone",
+		challenge: "c".repeat(43),
+	};
+
+	const { rawCode } = yield* store.createOidcCode(made);
+	const late = yield* store.createOidcCode(made);
+
+	assert.notStrictEqual(rawCode, late.rawCode);
+
+	assert.deepStrictEqual(
+		yield* store.consumeOidcCode(rawCode),
+		Option.some({ ...made, expiresAt: START + OIDC_CODE_LIFETIME })
+	);
+	assert.isOk(Option.isNone(yield* store.consumeOidcCode(rawCode)));
+	assert.isOk(Option.isNone(yield* store.consumeOidcCode("never-made")));
+
+	yield* TestClock.adjust(OIDC_CODE_LIFETIME);
+
+	assert.isOk(Option.isNone(yield* store.consumeOidcCode(late.rawCode)));
 });
 
 describe("a username Prosody picks from a sign-in name", () => {
@@ -126,6 +198,16 @@ layer(FakeAuthStore)("the stand-in sign-in store", (test) => {
 	test.effect(
 		"slides a session for a reader who visits twice a day",
 		() => visitTwiceADay
+	);
+
+	test.effect(
+		"keeps how an app asked to sign in with the state",
+		() => keepsAnAppsState
+	);
+
+	test.effect(
+		"hands an app's sign-in code back once, while it lasts",
+		() => handsBackACodeOnce
 	);
 });
 
@@ -426,6 +508,9 @@ describe.skipIf(DATABASE === "")("the sign-in store in Postgres", () => {
 						nonce: "nonce",
 						redirectTo: "/desk",
 						expiresAt: 10_000,
+						mode: "cookie",
+						clientChallenge: null,
+						deviceName: null,
 					});
 
 					const first = yield* store.consumeOidcState("state-1");
@@ -437,6 +522,14 @@ describe.skipIf(DATABASE === "")("the sign-in store in Postgres", () => {
 					assert.isOk(Option.isNone(yield* store.consumeOidcState("state-1")));
 				})
 			)
+		);
+
+		test.effect("keeps how an app asked to sign in with the state", () =>
+			Effect.andThen(clean, keepsAnAppsState)
+		);
+
+		test.effect("hands an app's sign-in code back once, while it lasts", () =>
+			Effect.andThen(clean, handsBackACodeOnce)
 		);
 	});
 });

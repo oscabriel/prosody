@@ -49,6 +49,7 @@ const alice = {
 	cover: null,
 	pictures: [],
 	headings: [],
+	assets: [],
 };
 
 describe("what a room with audio alone is hearing", () => {
@@ -106,6 +107,7 @@ const carl = {
 	cover: null,
 	pictures: [],
 	headings: [],
+	assets: [],
 };
 
 const carlTimeline: Timeline = [

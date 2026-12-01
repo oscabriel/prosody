@@ -80,7 +80,7 @@ const keepText = (cache: Cache, work: string) =>
 			});
 		}
 
-		const { cover, sections: listed, pictures } = contents.value;
+		const { cover, sections: listed, pictures, assets } = contents.value;
 
 		const timeline =
 			kindOf(contents.value) === "synced"
@@ -112,17 +112,29 @@ const keepText = (cache: Cache, work: string) =>
 			{ concurrency: 6 }
 		);
 
-		const shown = yield* Effect.forEach(
-			sections,
-			(section) =>
-				attempt(async () => {
-					const response = await cache.match(section);
-					const xhtml = (await response?.text()) ?? "";
+		const shown =
+			assets.length > 0
+				? [
+						assets.map((asset) =>
+							copyUrl(
+								work,
+								`text/${asset.split("/").map(encodeURIComponent).join("/")}`
+							)
+						),
+					]
+				: yield* Effect.forEach(
+						sections,
+						(section) =>
+							attempt(async () => {
+								const response = await cache.match(section);
+								const xhtml = (await response?.text()) ?? "";
 
-					return filesOf(bodyOf(xhtml, new URL(section, location.origin).href));
-				}),
-			{ concurrency: 1 }
-		);
+								return filesOf(
+									bodyOf(xhtml, new URL(section, location.origin).href)
+								);
+							}),
+						{ concurrency: 1 }
+					);
 
 		const files = [
 			...new Set(

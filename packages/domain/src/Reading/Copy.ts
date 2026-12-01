@@ -42,6 +42,9 @@ export const Contents = Schema.Struct({
 	headings: Schema.Array(Heading).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed([]))
 	),
+	assets: Schema.Array(Schema.String).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed([]))
+	),
 }).pipe(Schema.encodeKeys({ sections: "pages" }));
 
 export type Contents = typeof Contents.Type;

@@ -24,6 +24,7 @@ const contents = (change: Partial<Contents> = {}): Contents => ({
 	cover: null,
 	pictures: [],
 	headings: [],
+	assets: [],
 	...change,
 });
 
