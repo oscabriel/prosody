@@ -1,6 +1,8 @@
 packages:
   - "packages/*"
 
+blockExoticSubdeps: false
+
 allowBuilds:
   esbuild: false
   onnxruntime-node: false
@@ -9,11 +11,9 @@ allowBuilds:
 
 catalog:
   alchemy: 2.0.0-beta.87
-  "@alchemy.run/cloudflare": 2.0.0-beta.87
   "@alchemy.run/docker": 2.0.0-beta.87
   "@alchemy.run/domain": 2.0.0-beta.87
   "@alchemy.run/effect-cluster": 2.0.0-beta.87
-  "@alchemy.run/frontend-frameworks": 2.0.0-beta.87
   effect: 4.2.0
   "@effect/platform-bun": 4.2.0
   "@effect/platform-node": 4.2.0
@@ -42,3 +42,6 @@ minimumReleaseAgeExclude:
 
 overrides:
   effect: 4.2.0
+  "@effect/platform-bun": 4.2.0
+  "@effect/platform-node": 4.2.0
+  "@effect/sql-pg": 4.2.0
