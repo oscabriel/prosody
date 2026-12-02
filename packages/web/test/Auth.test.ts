@@ -1,7 +1,3 @@
-import { Component } from "@effect/ui";
-import { Html } from "@effect/ui/html";
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Locator, Story } from "@effect/ui/testing";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { KeepPlace as KeepPlaceCommand } from "@prosody/domain/Reading/KeepPlace.command";
 import { readingOf } from "@prosody/domain/Reading/Reading.id";
@@ -11,6 +7,10 @@ import { Effect, Fiber, Option, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { AsyncResult } from "effect/reactivity";
 import { TestClock } from "effect/testing";
+import { Component } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator, Story } from "effect/ui/testing";
 
 import { AccountSections } from "../src/Account.ts";
 import { INITIAL_ACCOUNT_SECTIONS } from "../src/AccountUpdate.ts";
@@ -81,7 +81,7 @@ const targetsOf = (commands: ReadonlyArray<Issued>) =>
 		Option.getOrUndefined(Schema.decodeUnknownOption(Targeted)(command.args))
 	);
 
-const REPLACE = "@effect/ui/Router/Replace";
+const REPLACE = "effect/ui/Router/Replace";
 
 const RELOAD = "ReloadAs";
 

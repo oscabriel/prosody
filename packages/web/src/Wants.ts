@@ -1,4 +1,3 @@
-import { Command } from "@effect/ui";
 import type { AbandonGrab as AbandonGrabCommand } from "@prosody/domain/Acquisition/AbandonGrab.command";
 import type { GrabRelease as GrabReleaseCommand } from "@prosody/domain/Acquisition/GrabRelease.command";
 import type { ReleasePayload as ReleasePayloadCommand } from "@prosody/domain/Acquisition/ReleasePayload.command";
@@ -9,6 +8,7 @@ import type { WithdrawWant as WithdrawWantCommand } from "@prosody/domain/Acquis
 import type { CorrectTitle as CorrectTitleCommand } from "@prosody/domain/Library/CorrectTitle.command";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Match, Option } from "effect";
+import { Command } from "effect/ui";
 
 import {
 	changeDesk,

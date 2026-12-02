@@ -11,7 +11,6 @@
 		"destroy": "bunx --bun alchemy destroy --env-file ../../.env --stage prod"
 	},
 	"dependencies": {
-		"@effect/ui": "catalog:",
 		"effect": "catalog:"
 	},
 	"devDependencies": {

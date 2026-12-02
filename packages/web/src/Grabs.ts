@@ -1,7 +1,7 @@
-import { Command } from "@effect/ui";
 import { GrabId } from "@prosody/domain/Acquisition/Grab.id";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Match, Option } from "effect";
+import { Command } from "effect/ui";
 
 import { DeskPageDef, withProblem } from "./DeskUpdate.ts";
 import { HubKey } from "./HubContract.ts";

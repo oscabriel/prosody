@@ -1,5 +1,5 @@
-import { Head, Router } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Head, Router } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { blogView, postView } from "./Blog.ts";
 import { FIRST } from "./Content.ts";

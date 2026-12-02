@@ -1,7 +1,7 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { Option } from "effect";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { copyUrl, kindOf } from "./Copy.ts";
 import type { HubShared } from "./HubContract.ts";

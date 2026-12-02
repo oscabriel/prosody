@@ -1,7 +1,3 @@
-import { Component } from "@effect/ui";
-import type { Command } from "@effect/ui";
-import { HtmlScene } from "@effect/ui/html/testing";
-import { Locator, Story } from "@effect/ui/testing";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Shelfmark } from "@prosody/domain/Library/Shelfmark";
 import { WorkId } from "@prosody/domain/Library/Work.id";
@@ -9,6 +5,10 @@ import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { readingOf } from "@prosody/domain/Reading/Reading.id";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
 import { Effect, Option, Predicate } from "effect";
+import { Component } from "effect/ui";
+import type { Command } from "effect/ui";
+import { HtmlScene } from "effect/ui/html/testing";
+import { Locator, Story } from "effect/ui/testing";
 
 import { DEFAULT_APPEARANCE, nextToggleTheme } from "../src/Appearance.ts";
 import type { Appearance } from "../src/Appearance.ts";
@@ -200,7 +200,7 @@ describe("finishing or setting aside a book", () => {
 				move === "finish" ? "RequestedFinishBook" : "RequestedSetAside",
 				"RequestedToast",
 				"ForgetRoom",
-				"@effect/ui/Router/Replace",
+				"effect/ui/Router/Replace",
 				"ScrollToTop",
 			]);
 			expect(requestsIn(orders)[0]).toStrictEqual(

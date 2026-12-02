@@ -1,8 +1,8 @@
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { Role } from "@prosody/domain/Reader.id";
 import { Effect, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import {
 	CreateInvite,

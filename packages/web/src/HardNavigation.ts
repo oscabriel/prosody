@@ -1,5 +1,5 @@
-import { Command } from "@effect/ui";
 import { Context, Effect, Layer, Schema } from "effect";
+import { Command } from "effect/ui";
 
 export class HardNavigation extends Context.Service<
 	HardNavigation,

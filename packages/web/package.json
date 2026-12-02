@@ -9,8 +9,6 @@
 	},
 	"dependencies": {
 		"@alchemy.run/domain": "catalog:",
-		"@effect/ui": "catalog:",
-		"@effect/ui-kit": "catalog:",
 		"@prosody/domain": "workspace:*",
 		"effect": "catalog:"
 	},

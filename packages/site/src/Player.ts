@@ -1,5 +1,5 @@
-import { Command, Component, Mount } from "@effect/ui";
 import { Cause, Effect, Schema, Stream } from "effect";
+import { Command, Component, Mount } from "effect/ui";
 
 import { SiteMessage } from "./Model.ts";
 

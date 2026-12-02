@@ -1,4 +1,3 @@
-import { Command } from "@effect/ui";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { AbandonGrab as AbandonGrabCommand } from "@prosody/domain/Acquisition/AbandonGrab.command";
 import { GrabRelease as GrabReleaseCommand } from "@prosody/domain/Acquisition/GrabRelease.command";
@@ -30,6 +29,7 @@ import {
 } from "@prosody/domain/Session.middleware";
 import { Cause, Effect, Exit, Layer, Option, Schema, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
+import { Command } from "effect/ui";
 
 import {
 	AbandonGrab,

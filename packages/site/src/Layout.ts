@@ -1,5 +1,5 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import type { SiteMessage } from "./Model.ts";
 import { AppRoute, blogHref, docsHref, homeHref } from "./Route.ts";

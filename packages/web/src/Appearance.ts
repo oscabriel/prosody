@@ -1,6 +1,6 @@
-import { Command, Component } from "@effect/ui";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Effect, Option, Schema } from "effect";
+import { Command, Component } from "effect/ui";
 
 import { APPEARANCE_STORE, paintTheme } from "./Theme.ts";
 import type { Scheme } from "./Theme.ts";

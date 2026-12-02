@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 
 import type { Listening, SiteMessage } from "./Model.ts";
 import { roomView } from "./Room.ts";

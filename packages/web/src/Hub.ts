@@ -1,11 +1,11 @@
-import { Command, Head, Router, Subscription } from "@effect/ui";
-import type { View } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
 import { SHELF } from "@prosody/domain/Library/Shelf.view";
 import type { WorkId } from "@prosody/domain/Library/Work.id";
 import { ReaderId } from "@prosody/domain/Reader.id";
 import { workOf } from "@prosody/domain/Reading/Reading.id";
 import { Duration, Effect, Match, Option, Predicate, Stream } from "effect";
+import { Command, Head, Router, Subscription } from "effect/ui";
+import type { View } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
 import {
 	ApplyAppearance,

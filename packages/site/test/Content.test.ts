@@ -1,6 +1,6 @@
-import { MarkdownParser } from "@effect/ui/html";
 import { describe, expect, it } from "@effect/vitest";
 import { Option } from "effect";
+import { MarkdownParser } from "effect/ui/html";
 
 import { Frontmatter } from "../src/Frontmatter.ts";
 import { PASSAGE, sentenceAt } from "../src/Passage.ts";

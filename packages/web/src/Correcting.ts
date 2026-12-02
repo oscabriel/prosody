@@ -1,7 +1,7 @@
-import { Command } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Option } from "effect";
+import { Command } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import {
 	changeDesk,

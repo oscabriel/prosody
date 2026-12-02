@@ -1,8 +1,8 @@
-import type { View } from "@effect/ui";
-import { Mount } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import type { Contents } from "@prosody/domain/Reading/Copy";
 import { Clock, Effect, Option, Schema, Stream } from "effect";
+import type { View } from "effect/ui";
+import { Mount } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { effectiveTheme } from "./Appearance.ts";
 import type { Appearance, PageFit, PageTone } from "./Appearance.ts";

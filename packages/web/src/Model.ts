@@ -1,4 +1,3 @@
-import { UiSchema } from "@effect/ui";
 import { Wanted } from "@prosody/domain/Acquisition/Wanted.view";
 import { Shelf } from "@prosody/domain/Library/Shelf.view";
 import { WorkId } from "@prosody/domain/Library/Work.id";
@@ -7,6 +6,7 @@ import { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { Nightstand } from "@prosody/domain/Reading/Nightstand.view";
 import { KeptPlace, PlaceAt, Sentence } from "@prosody/domain/Reading/Sentence";
 import { Option, Schema } from "effect";
+import { UiSchema } from "effect/ui";
 
 import { Appearance, DEFAULT_SHELF_LAYOUT, ShelfLayout } from "./Appearance.ts";
 

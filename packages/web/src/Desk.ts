@@ -1,6 +1,3 @@
-import { Head } from "@effect/ui";
-import { makeTabs } from "@effect/ui-kit";
-import type { Html } from "@effect/ui/html";
 import type { Release } from "@prosody/domain/Acquisition/Release";
 import type {
 	Catalogued,
@@ -8,6 +5,9 @@ import type {
 } from "@prosody/domain/Acquisition/Wanted.view";
 import type { Recording } from "@prosody/domain/Library/Metadata.external";
 import { Option } from "effect";
+import { Head } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import { makeTabs } from "effect/ui/kit";
 
 import {
 	changedCorrectAuthor,

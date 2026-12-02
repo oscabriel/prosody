@@ -6,7 +6,7 @@
 
 Linting (`oxlint.config.ts`) runs with `typeAware: true`, `denyWarnings: true` and `reportUnusedDisableDirectives: "error"`, combining three rule sets plus `prosody/no-comments`: Ultracite (`core`, `vitest`), Effect's rules (`@effect/tsgo/oxlint-presets` `recommended` plus 12 stricter rules enforcing Effect's `Config`, `Clock`, `Schema`, `HttpClient`, `Console`, `Random`, catch handlers, explicit concurrency and `Effect.provide`), and `tools/oxlint/anti-slop`. Where Effect's conventions disagree with Ultracite's, Effect's win (barrel imports, `Array<A>`, PascalCase filenames). `strict-effect-provide` is disabled only for the four entry points (`Press.ts`, `Api.ts`, `Source.ts`, `entry.ts`).
 
-`pnpm-workspace.yaml` pins coupled versions in `catalog:` (with `overrides: { effect: 4.1.4 }` for a single Effect instance) and sets `allowBuilds: false` for `esbuild`, `onnxruntime-node`, `protobufjs` and `workerd`.
+`pnpm-workspace.yaml` pins coupled versions in `catalog:` (with `overrides: { effect: 4.2.0 }` for a single Effect instance) and sets `allowBuilds: false` for `esbuild`, `onnxruntime-node`, `protobufjs` and `workerd`.
 
 ## Why
 

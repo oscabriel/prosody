@@ -1,5 +1,5 @@
-import { Route } from "@effect/ui";
 import { Schema } from "effect";
+import { Route } from "effect/ui";
 
 import { FIRST } from "./Content.ts";
 import type { Content, Page } from "./Content.ts";

@@ -1,5 +1,5 @@
-import type { Command, Component, Router } from "@effect/ui";
-import { HtmlSubscription } from "@effect/ui/html";
+import type { Command, Component, Router } from "effect/ui";
+import { HtmlSubscription } from "effect/ui/html";
 
 import type {
 	FetchMe,

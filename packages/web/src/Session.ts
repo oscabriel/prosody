@@ -1,5 +1,5 @@
-import { Command, Component, Router } from "@effect/ui";
 import { Option } from "effect";
+import { Command, Component, Router } from "effect/ui";
 
 import {
 	FetchMe,

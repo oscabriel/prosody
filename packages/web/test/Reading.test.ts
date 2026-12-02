@@ -1,11 +1,11 @@
-import type { Command } from "@effect/ui";
-import { HtmlScene } from "@effect/ui/html/testing";
-import { Locator } from "@effect/ui/testing";
 import { describe, expect, it } from "@effect/vitest";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
 import { Effect, Option, Predicate, Schema } from "effect";
+import type { Command } from "effect/ui";
+import { HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 
 import {
 	Appearance,

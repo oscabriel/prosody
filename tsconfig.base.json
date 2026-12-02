@@ -35,13 +35,10 @@
 					"effect/reactivity",
 					"effect/rpc",
 					"effect/socket",
-					"effect/sql"
+					"effect/sql",
+					"effect/ui"
 				],
-				"allowedExperimentalApis": [
-					"@effect/ui",
-					"@effect/ui-kit",
-					"@effect/ui-devtools"
-				]
+				"allowedExperimentalApis": ["@effect/ui-devtools"]
 			}
 		]
 	}

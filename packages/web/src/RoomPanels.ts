@@ -1,5 +1,5 @@
-import { Command, Component } from "@effect/ui";
 import { Effect, Option } from "effect";
+import { Command, Component } from "effect/ui";
 
 import { afterPaint, FocusOn } from "./Dom.ts";
 import { RoomPanel } from "./Model.ts";

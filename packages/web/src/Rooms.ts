@@ -1,8 +1,8 @@
-import { Command, Component } from "@effect/ui";
 import type { WorkId } from "@prosody/domain/Library/Work.id";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { editionToCopy } from "@prosody/domain/Reading/CopyEdition.command";
 import { Effect, Match, Option, Schema } from "effect";
+import { Command, Component } from "effect/ui";
 
 import { forgetLastRoom, saveLastRoom } from "./Appearance.ts";
 import { kindOf, OpenCopy } from "./Copy.ts";

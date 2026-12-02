@@ -1,5 +1,5 @@
-import { Command, Component } from "@effect/ui";
 import { Effect, Schema } from "effect";
+import { Command, Component } from "effect/ui";
 
 export const PAGE_SELECTOR = ".app-main, #room-main";
 

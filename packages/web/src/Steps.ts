@@ -1,5 +1,3 @@
-import { Command } from "@effect/ui";
-import type { Component, Router } from "@effect/ui";
 import type { WorkId } from "@prosody/domain/Library/Work.id";
 import type { Contents } from "@prosody/domain/Reading/Copy";
 import type {
@@ -8,6 +6,8 @@ import type {
 	Sentence,
 } from "@prosody/domain/Reading/Sentence";
 import { Option } from "effect";
+import { Command } from "effect/ui";
+import type { Component, Router } from "effect/ui";
 
 import { FetchSection, kindOf } from "./Copy.ts";
 import type { FetchBook, Kind, OpenCopy } from "./Copy.ts";

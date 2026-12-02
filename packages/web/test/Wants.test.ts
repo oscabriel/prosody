@@ -1,5 +1,3 @@
-import { Component } from "@effect/ui";
-import { Story } from "@effect/ui/testing";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
 	ReleasePayload as ReleasePayloadCommand,
@@ -12,6 +10,8 @@ import {
 } from "@prosody/domain/Library/CorrectTitle.command";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Effect, Option } from "effect";
+import { Component } from "effect/ui";
+import { Story } from "effect/ui/testing";
 
 import { DeskPage, DeskPageMessage } from "../src/Desk.ts";
 import { FocusOnDesk, INITIAL_DESK_PAGE, MintWork } from "../src/DeskUpdate.ts";

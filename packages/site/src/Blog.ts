@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 
 import type { Page } from "./Content.ts";
 import type { SiteMessage } from "./Model.ts";

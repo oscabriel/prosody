@@ -205,6 +205,7 @@ layer(Signed, { buildPerTest: true })("a signed-in request", (test) => {
 								rpc: Rpc.make("Probe"),
 								payload: undefined,
 								headers: Headers.fromInput(headers),
+								remoteParentSpan: undefined,
 							}
 						)
 					).pipe(Effect.exit);

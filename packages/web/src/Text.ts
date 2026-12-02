@@ -1,5 +1,5 @@
-import { Command, Component, Mount } from "@effect/ui";
 import { Duration, Effect, Option, Queue, Schema, Stream } from "effect";
+import { Command, Component, Mount } from "effect/ui";
 
 import { afterPaint } from "./Dom.ts";
 import { countOf, isShownIn, pagerIn, pageOf, viewportIn } from "./Pager.ts";

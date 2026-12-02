@@ -1,10 +1,10 @@
-import { Head, Subscription } from "@effect/ui";
-import type { View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { readingOf } from "@prosody/domain/Reading/Reading.id";
 import type { ReadingId } from "@prosody/domain/Reading/Reading.id";
 import { Duration, Effect, Match, Option, Schema, Stream } from "effect";
+import { Head, Subscription } from "effect/ui";
+import type { View } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import {
 	isPaged,

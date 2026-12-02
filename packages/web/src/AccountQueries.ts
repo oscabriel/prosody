@@ -1,6 +1,6 @@
-import { Command, Query } from "@effect/ui";
 import { Role } from "@prosody/domain/Reader.id";
 import { Effect, Layer, Schema } from "effect";
+import { Command, Query } from "effect/ui";
 
 import { AuthApi, reasonOf } from "./AuthApi.ts";
 import { AuthSession, AuthUser, Invite } from "./Model.ts";

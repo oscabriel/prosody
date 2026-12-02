@@ -1,8 +1,3 @@
-import { Router } from "@effect/ui";
-import type { MessageLog } from "@effect/ui";
-import { Html } from "@effect/ui/html";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { Locator, TestHost } from "@effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import { Shelfmark } from "@prosody/domain/Library/Shelfmark";
 import { WorkId } from "@prosody/domain/Library/Work.id";
@@ -10,6 +5,11 @@ import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
 import { Effect, Option, Predicate, Schema } from "effect";
 import { TestClock } from "effect/testing";
+import { Router } from "effect/ui";
+import type { MessageLog } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 
 import {
 	HUB_RECEIVES,
@@ -380,7 +380,7 @@ describe("finishing a book", () => {
 
 				assert.match(
 					timelineOf(play.root.log()),
-					/Update Stamped \(command Stamp\) -> ForgetRoom, @effect\/ui\/Router\/Replace, ScrollToTop sends Hub RequestedFinishBook, Hub RequestedToast/u
+					/Update Stamped \(command Stamp\) -> ForgetRoom, effect\/ui\/Router\/Replace, ScrollToTop sends Hub RequestedFinishBook, Hub RequestedToast/u
 				);
 				assert.notMatch(
 					timelineOf(play.root.log()),

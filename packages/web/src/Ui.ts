@@ -1,9 +1,9 @@
-import { Mount } from "@effect/ui";
-import type { Component, View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import { OBLIGATION } from "@prosody/domain/Acquisition/ReleasePayload.command";
 import { COVER } from "@prosody/domain/Reading/Copy";
 import { Effect, Match, Option, Queue, Stream } from "effect";
+import { Mount } from "effect/ui";
+import type { Component, View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { effectiveTheme, nextToggleTheme } from "./Appearance.ts";
 import type { Appearance } from "./Appearance.ts";

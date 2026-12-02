@@ -1,5 +1,5 @@
-import { Subscription } from "@effect/ui";
 import { Clock, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
+import { Subscription } from "effect/ui";
 
 import { isPaged } from "./Appearance.ts";
 import type { Appearance } from "./Appearance.ts";

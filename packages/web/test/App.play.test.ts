@@ -1,11 +1,11 @@
-import { Router, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { Locator, TestHost } from "@effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
 import { SignedOut } from "@prosody/domain/Session.middleware";
 import { Effect, Option, Schema } from "effect";
+import { Router, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 
 import { Hub } from "../src/Hub.ts";
 import { HubKey, HubProps, HubRequest } from "../src/HubContract.ts";

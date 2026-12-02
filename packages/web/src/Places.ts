@@ -1,9 +1,9 @@
-import { Command, Component } from "@effect/ui";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { ReaderId } from "@prosody/domain/Reader.id";
 import { readingOf } from "@prosody/domain/Reading/Reading.id";
 import type { PlaceAt } from "@prosody/domain/Reading/Sentence";
 import { Duration, Effect, Option, Schema, Stream } from "effect";
+import { Command, Component } from "effect/ui";
 
 import { doing, stay } from "./Connection.ts";
 import type { HubCommand, HubNext } from "./Connection.ts";

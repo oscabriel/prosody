@@ -2,7 +2,7 @@
 	"extends": "../../tsconfig.base.json",
 	"compilerOptions": {
 		"lib": ["ESNext", "DOM", "DOM.Iterable"],
-		"types": ["node", "vite/client", "@effect/ui/html/HtmlServerViteDocument"]
+		"types": ["node", "vite/client", "effect/ui/html/HtmlServerViteDocument"]
 	},
 	"include": ["src", "test", "vite.config.ts", "alchemy.run.ts"]
 }

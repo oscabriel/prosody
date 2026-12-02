@@ -1,7 +1,7 @@
-import { Command } from "@effect/ui";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import type { KeptPlace } from "@prosody/domain/Reading/Sentence";
 import { Match, Option } from "effect";
+import { Command } from "effect/ui";
 
 import {
 	clampTextSize,

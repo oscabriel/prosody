@@ -1,9 +1,9 @@
-import { UiSchema } from "@effect/ui";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { KeptPlace, PlaceAt, Sentence } from "@prosody/domain/Reading/Sentence";
 import type { PlaceAt as PlaceAtType } from "@prosody/domain/Reading/Sentence";
 import { Effect, Schema } from "effect";
+import { UiSchema } from "effect/ui";
 
 import { Appearance } from "./Appearance.ts";
 import {

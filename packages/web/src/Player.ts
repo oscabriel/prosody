@@ -1,5 +1,5 @@
-import { Command, Component, Mount } from "@effect/ui";
 import { Clock, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
+import { Command, Component, Mount } from "effect/ui";
 
 import { saveRate } from "./Appearance.ts";
 import { afterPaint } from "./Dom.ts";

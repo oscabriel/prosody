@@ -1,5 +1,5 @@
-import { Command, Component, UiSchema } from "@effect/ui";
 import { Effect, Option, Schema } from "effect";
+import { Command, Component, UiSchema } from "effect/ui";
 
 import { Appearance } from "./Appearance.ts";
 import { Register, SetUp, SignIn } from "./AuthCommands.ts";

@@ -1,7 +1,7 @@
-import type { Html } from "@effect/ui/html";
 import type { Contents } from "@prosody/domain/Reading/Copy";
 import type { Sentence } from "@prosody/domain/Reading/Sentence";
 import { Option } from "effect";
+import type { Html } from "effect/ui/html";
 
 import { FetchBook } from "./Copy.ts";
 import { FocusPageIfLost } from "./Dom.ts";

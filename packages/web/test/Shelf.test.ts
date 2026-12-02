@@ -1,9 +1,9 @@
-import { Component } from "@effect/ui";
-import { Story } from "@effect/ui/testing";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Shelfmark } from "@prosody/domain/Library/Shelfmark";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Effect, Option } from "effect";
+import { Component } from "effect/ui";
+import { Story } from "effect/ui/testing";
 
 import { hubShared, hubUpdate } from "../src/Hub.ts";
 import { HubKey, HubMessage, HubRequest } from "../src/HubContract.ts";

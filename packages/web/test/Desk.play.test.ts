@@ -1,11 +1,11 @@
-import { Router } from "@effect/ui";
-import type { MessageLog } from "@effect/ui";
-import { Html } from "@effect/ui/html";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { Locator, TestHost } from "@effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Effect, Option, Predicate, Schema } from "effect";
+import { Router } from "effect/ui";
+import type { MessageLog } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 
 import { DeskPage } from "../src/Desk.ts";
 import {

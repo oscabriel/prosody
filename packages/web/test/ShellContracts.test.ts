@@ -1,13 +1,13 @@
-import { Component } from "@effect/ui";
-import { Html } from "@effect/ui/html";
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Locator, Scene } from "@effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import { GrabId } from "@prosody/domain/Acquisition/Grab.id";
 import type { GrabbedRelease } from "@prosody/domain/Acquisition/Wanted.view";
 import { Shelfmark } from "@prosody/domain/Library/Shelfmark";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Effect, Option } from "effect";
+import { Component } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator, Scene } from "effect/ui/testing";
 
 import { AccountSections } from "../src/Account.ts";
 import { INITIAL_ACCOUNT_SECTIONS } from "../src/AccountUpdate.ts";

@@ -1,6 +1,6 @@
-import { Markdown } from "@effect/ui/html";
-import type { Html } from "@effect/ui/html";
 import { Predicate } from "effect";
+import { Markdown } from "effect/ui/html";
+import type { Html } from "effect/ui/html";
 
 import type { SiteMessage } from "./Model.ts";
 

@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 
 const stroked = <M>(h: Html.H<M>, size: number, strokeWidth: string) =>
 	h.svg.attrs({

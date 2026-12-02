@@ -1,6 +1,6 @@
-import { Mount } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import { Stream } from "effect";
+import { Mount } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import type { Appearance, ThemeMode } from "./Appearance.ts";
 import { closeIcon } from "./Icons.ts";

@@ -1,5 +1,5 @@
-import { Command, Component } from "@effect/ui";
 import { Effect, Option, Schema } from "effect";
+import { Command, Component } from "effect/ui";
 
 import { copyUrl } from "./Copy.ts";
 import type { HubShared } from "./HubContract.ts";

@@ -1,7 +1,7 @@
-import type { Html } from "@effect/ui/html";
 import { OBLIGATION } from "@prosody/domain/Acquisition/ReleasePayload.command";
 import type { GrabbedRelease } from "@prosody/domain/Acquisition/Wanted.view";
 import { WorkId } from "@prosody/domain/Library/Work.id";
+import type { Html } from "effect/ui/html";
 
 import { DeskPageMessage } from "./DeskUpdate.ts";
 import { ConfirmAction } from "./Model.ts";

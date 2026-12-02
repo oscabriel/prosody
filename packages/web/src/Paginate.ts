@@ -1,5 +1,5 @@
-import { Mount } from "@effect/ui";
 import { Effect, Queue, Schema, Stream } from "effect";
+import { Mount } from "effect/ui";
 
 import {
 	countOf,

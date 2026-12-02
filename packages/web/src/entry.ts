@@ -1,9 +1,9 @@
-import { Query, Router } from "@effect/ui";
-import { BrowserHost, BrowserRouter } from "@effect/ui/html";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
+import { Query, Router } from "effect/ui";
+import { BrowserHost, BrowserRouter } from "effect/ui/html";
 
 import { AccountCommands, AccountQueries } from "./AccountQueries.ts";
 import {

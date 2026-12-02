@@ -1,9 +1,9 @@
-import { Head } from "@effect/ui";
-import type { View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import type { Role } from "@prosody/domain/Reader.id";
 import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
+import { Head } from "effect/ui";
+import type { View } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import {
 	AccountSectionsDef,

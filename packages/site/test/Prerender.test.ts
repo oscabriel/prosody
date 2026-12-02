@@ -1,9 +1,9 @@
-import { Router } from "@effect/ui";
-import { HtmlServer } from "@effect/ui/html";
-import { layerHttp } from "@effect/ui/html/HtmlServerHttp";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Option } from "effect";
 import { HttpRouter } from "effect/http";
+import { Router } from "effect/ui";
+import { HtmlServer } from "effect/ui/html";
+import { layerHttp } from "effect/ui/html/HtmlServerHttp";
 
 import { AppRoute, docHref, statusOf } from "../src/Route.ts";
 import { siteOf } from "../src/Site.ts";

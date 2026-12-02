@@ -1,7 +1,7 @@
-import { Head } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Match, Option, Schema } from "effect";
+import { Head } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import type { HubShared } from "./HubContract.ts";
 import {

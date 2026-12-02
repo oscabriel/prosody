@@ -1,10 +1,10 @@
-import { Query, Router } from "@effect/ui";
-import { TestHost } from "@effect/ui/testing";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { Effect, Layer, Option, Stream } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import type { HttpClientRequest } from "effect/http";
+import { Query, Router } from "effect/ui";
+import { TestHost } from "effect/ui/testing";
 
 import { AccountCommands, AccountQueries } from "../src/AccountQueries.ts";
 import { DEFAULT_APPEARANCE, DEFAULT_SHELF_LAYOUT } from "../src/Appearance.ts";

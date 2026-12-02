@@ -1,9 +1,9 @@
-import { Component, UiSchema } from "@effect/ui";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { ReaderId } from "@prosody/domain/Reader.id";
 import { ReadingId } from "@prosody/domain/Reading/Reading.id";
 import { PlaceAt } from "@prosody/domain/Reading/Sentence";
 import { Schema } from "effect";
+import { Component, UiSchema } from "effect/ui";
 
 import { Appearance, ShelfLayout } from "./Appearance.ts";
 import {

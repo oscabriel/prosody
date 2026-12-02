@@ -1,6 +1,6 @@
-import { Html } from "@effect/ui/html";
 import type { WorkId } from "@prosody/domain/Library/Work.id";
 import { Schema } from "effect";
+import { Html } from "effect/ui/html";
 
 import { AccountPage } from "./Account.ts";
 import { AuthPage } from "./Auth.ts";

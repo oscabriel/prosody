@@ -1,10 +1,10 @@
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Locator } from "@effect/ui/testing";
 import { describe, it } from "@effect/vitest";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
 import { Effect, Option } from "effect";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 
 import { DEFAULT_APPEARANCE, lookOf } from "../src/Appearance.ts";
 import type { Appearance } from "../src/Appearance.ts";
