@@ -266,23 +266,21 @@ export class ReaderClient extends Context.Service<
 	);
 }
 
-export interface CommandArgs<Target, Input> {
-	readonly target: Target;
+export interface CommandArgs<Input> {
 	readonly input: Input;
 	readonly commandId?: string | undefined;
 }
 
-const performWith = <C extends Domain.Command.Any, Target, Input, E>(
+const performWith = <C extends Domain.Command.Any, Input, E>(
 	command: C,
 	call: (
 		client: ReaderApiClient
 	) => (
-		target: Target,
 		input: Input,
 		options: Domain.Api.CommandOptions
 	) => Effect.Effect<CommandCall, E>
 ): Effect.Effect<
-	(args: CommandArgs<Target, Input>) => Effect.Effect<Outcome<C>>,
+	(args: CommandArgs<Input>) => Effect.Effect<Outcome<C>>,
 	never,
 	ReaderClient | CommandLedger
 > =>
@@ -290,21 +288,17 @@ const performWith = <C extends Domain.Command.Any, Target, Input, E>(
 		const reader = yield* ReaderClient;
 		const ledger = yield* CommandLedger;
 
-		return (args: CommandArgs<Target, Input>): Effect.Effect<Outcome<C>> =>
+		return (args: CommandArgs<Input>): Effect.Effect<Outcome<C>> =>
 			Effect.gen(function* () {
 				const commandId = args.commandId ?? (yield* ledger.next);
 
 				return yield* reader.perform(command, commandId, (client) =>
-					call(client)(args.target, args.input, { commandId })
+					call(client)(args.input, { commandId })
 				);
 			});
 	});
 
-const argsOf = <Target extends Schema.Top, Input extends Schema.Top>(
-	target: Target,
-	input: Input
-) => ({
-	target: Schema.toType(target),
+const argsOf = <Input extends Schema.Top>(input: Input) => ({
 	input: Schema.toType(input),
 	commandId: Schema.optional(Schema.String),
 });
@@ -312,10 +306,7 @@ const argsOf = <Target extends Schema.Top, Input extends Schema.Top>(
 export const WantBookOutcome = outcomeOf(WantBookCommand);
 
 export class WantBook extends Command.Service<WantBook>()("WantBook", {
-	args: argsOf(
-		WantBookCommand.target,
-		WantBookCommand.rpc.payloadSchema.fields.input
-	),
+	args: argsOf(WantBookCommand.rpc.payloadSchema.fields.input),
 	success: WantBookOutcome,
 }) {
 	static readonly layer = this.toLayer(
@@ -328,10 +319,7 @@ export const WithdrawWantOutcome = outcomeOf(WithdrawWantCommand);
 export class WithdrawWant extends Command.Service<WithdrawWant>()(
 	"WithdrawWant",
 	{
-		args: argsOf(
-			WithdrawWantCommand.target,
-			WithdrawWantCommand.rpc.payloadSchema.fields.input
-		),
+		args: argsOf(WithdrawWantCommand.rpc.payloadSchema.fields.input),
 		success: WithdrawWantOutcome,
 	}
 ) {
@@ -343,10 +331,7 @@ export class WithdrawWant extends Command.Service<WithdrawWant>()(
 export const SearchAgainOutcome = outcomeOf(SearchAgainCommand);
 
 export class SearchAgain extends Command.Service<SearchAgain>()("SearchAgain", {
-	args: argsOf(
-		SearchAgainCommand.target,
-		SearchAgainCommand.rpc.payloadSchema.fields.input
-	),
+	args: argsOf(SearchAgainCommand.rpc.payloadSchema.fields.input),
 	success: SearchAgainOutcome,
 }) {
 	static readonly layer = this.toLayer(
@@ -359,10 +344,7 @@ export const CorrectTitleOutcome = outcomeOf(CorrectTitleCommand);
 export class CorrectTitle extends Command.Service<CorrectTitle>()(
 	"CorrectTitle",
 	{
-		args: argsOf(
-			CorrectTitleCommand.target,
-			CorrectTitleCommand.rpc.payloadSchema.fields.input
-		),
+		args: argsOf(CorrectTitleCommand.rpc.payloadSchema.fields.input),
 		success: CorrectTitleOutcome,
 	}
 ) {
@@ -374,10 +356,7 @@ export class CorrectTitle extends Command.Service<CorrectTitle>()(
 export const GrabReleaseOutcome = outcomeOf(GrabReleaseCommand);
 
 export class GrabRelease extends Command.Service<GrabRelease>()("GrabRelease", {
-	args: argsOf(
-		GrabReleaseCommand.target,
-		GrabReleaseCommand.rpc.payloadSchema.fields.input
-	),
+	args: argsOf(GrabReleaseCommand.rpc.payloadSchema.fields.input),
 	success: GrabReleaseOutcome,
 }) {
 	static readonly layer = this.toLayer(
@@ -388,10 +367,7 @@ export class GrabRelease extends Command.Service<GrabRelease>()("GrabRelease", {
 export const ResumeGrabOutcome = outcomeOf(ResumeGrabCommand);
 
 export class ResumeGrab extends Command.Service<ResumeGrab>()("ResumeGrab", {
-	args: argsOf(
-		ResumeGrabCommand.target,
-		ResumeGrabCommand.rpc.payloadSchema.fields.input
-	),
+	args: argsOf(ResumeGrabCommand.rpc.payloadSchema.fields.input),
 	success: ResumeGrabOutcome,
 }) {
 	static readonly layer = this.toLayer(
@@ -402,10 +378,7 @@ export class ResumeGrab extends Command.Service<ResumeGrab>()("ResumeGrab", {
 export const AbandonGrabOutcome = outcomeOf(AbandonGrabCommand);
 
 export class AbandonGrab extends Command.Service<AbandonGrab>()("AbandonGrab", {
-	args: argsOf(
-		AbandonGrabCommand.target,
-		AbandonGrabCommand.rpc.payloadSchema.fields.input
-	),
+	args: argsOf(AbandonGrabCommand.rpc.payloadSchema.fields.input),
 	success: AbandonGrabOutcome,
 }) {
 	static readonly layer = this.toLayer(
@@ -418,10 +391,7 @@ export const ReleasePayloadOutcome = outcomeOf(ReleasePayloadCommand);
 export class ReleasePayload extends Command.Service<ReleasePayload>()(
 	"ReleasePayload",
 	{
-		args: argsOf(
-			ReleasePayloadCommand.target,
-			ReleasePayloadCommand.rpc.payloadSchema.fields.input
-		),
+		args: argsOf(ReleasePayloadCommand.rpc.payloadSchema.fields.input),
 		success: ReleasePayloadOutcome,
 	}
 ) {
@@ -435,10 +405,7 @@ export const RealignNarrationOutcome = outcomeOf(RealignNarrationCommand);
 export class RealignNarration extends Command.Service<RealignNarration>()(
 	"RealignNarration",
 	{
-		args: argsOf(
-			RealignNarrationCommand.target,
-			RealignNarrationCommand.rpc.payloadSchema.fields.input
-		),
+		args: argsOf(RealignNarrationCommand.rpc.payloadSchema.fields.input),
 		success: RealignNarrationOutcome,
 	}
 ) {
@@ -450,10 +417,7 @@ export class RealignNarration extends Command.Service<RealignNarration>()(
 export const RemakeCopyOutcome = outcomeOf(RemakeCopyCommand);
 
 export class RemakeCopy extends Command.Service<RemakeCopy>()("RemakeCopy", {
-	args: argsOf(
-		RemakeCopyCommand.target,
-		RemakeCopyCommand.rpc.payloadSchema.fields.input
-	),
+	args: argsOf(RemakeCopyCommand.rpc.payloadSchema.fields.input),
 	success: RemakeCopyOutcome,
 }) {
 	static readonly layer = this.toLayer(
@@ -464,10 +428,7 @@ export class RemakeCopy extends Command.Service<RemakeCopy>()("RemakeCopy", {
 export const KeepPlaceOutcome = outcomeOf(KeepPlaceCommand);
 
 export class KeepPlace extends Command.Service<KeepPlace>()("KeepPlace", {
-	args: argsOf(
-		KeepPlaceCommand.target,
-		KeepPlaceCommand.rpc.payloadSchema.fields.input
-	),
+	args: argsOf(KeepPlaceCommand.rpc.payloadSchema.fields.input),
 	success: KeepPlaceOutcome,
 }) {
 	static readonly layer = this.toLayer(
@@ -478,10 +439,7 @@ export class KeepPlace extends Command.Service<KeepPlace>()("KeepPlace", {
 export const OpenBookOutcome = outcomeOf(OpenBookCommand);
 
 export class OpenBook extends Command.Service<OpenBook>()("OpenBook", {
-	args: argsOf(
-		OpenBookCommand.target,
-		OpenBookCommand.rpc.payloadSchema.fields.input
-	),
+	args: argsOf(OpenBookCommand.rpc.payloadSchema.fields.input),
 	success: OpenBookOutcome,
 }) {
 	static readonly layer = this.toLayer(
@@ -492,10 +450,7 @@ export class OpenBook extends Command.Service<OpenBook>()("OpenBook", {
 export const FinishBookOutcome = outcomeOf(FinishBookCommand);
 
 export class FinishBook extends Command.Service<FinishBook>()("FinishBook", {
-	args: argsOf(
-		FinishBookCommand.target,
-		FinishBookCommand.rpc.payloadSchema.fields.input
-	),
+	args: argsOf(FinishBookCommand.rpc.payloadSchema.fields.input),
 	success: FinishBookOutcome,
 }) {
 	static readonly layer = this.toLayer(
@@ -506,10 +461,7 @@ export class FinishBook extends Command.Service<FinishBook>()("FinishBook", {
 export const SetAsideOutcome = outcomeOf(SetAsideCommand);
 
 export class SetAside extends Command.Service<SetAside>()("SetAside", {
-	args: argsOf(
-		SetAsideCommand.target,
-		SetAsideCommand.rpc.payloadSchema.fields.input
-	),
+	args: argsOf(SetAsideCommand.rpc.payloadSchema.fields.input),
 	success: SetAsideOutcome,
 }) {
 	static readonly layer = this.toLayer(

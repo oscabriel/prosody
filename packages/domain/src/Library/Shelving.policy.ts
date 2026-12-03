@@ -54,7 +54,7 @@ export const ShelvingLive = Shelving.toLayer(
 			const shelfmark = yield* shelfmarkFor(work);
 
 			const owner = yield* claims
-				.send(shelfmark, new ClaimShelfmark({ work }))
+				.send(new ClaimShelfmark({ shelfmark, work }))
 				.pipe(
 					Effect.as(work),
 					Effect.catchTag("ShelfmarkTaken", (taken) =>

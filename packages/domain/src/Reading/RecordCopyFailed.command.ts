@@ -8,7 +8,6 @@ export class CopyFailed extends Domain.Event("CopyFailed", {
 }) {}
 
 export class RecordCopyFailed extends Domain.Command("RecordCopyFailed", {
-	target: WorkId,
-	input: { attempt: Schema.Int, reason: Schema.String },
+	input: { work: WorkId, attempt: Schema.Int, reason: Schema.String },
 	events: [CopyFailed],
 }) {}

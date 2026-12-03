@@ -26,8 +26,12 @@ export class AlreadyShelved extends Domain.Rejection(
 ) {}
 
 export class ShelveEdition extends Domain.Command("ShelveEdition", {
-	target: WorkId,
-	input: { kind: EditionKind, file: Schema.String, bytes: Schema.Int },
+	input: {
+		work: WorkId,
+		kind: EditionKind,
+		file: Schema.String,
+		bytes: Schema.Int,
+	},
 	events: [EditionShelved],
 	rejects: [NotCatalogued, AlreadyShelved],
 }) {}

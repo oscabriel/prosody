@@ -25,8 +25,13 @@ export const CataloguingLive = Cataloguing.toLayer(
 			});
 
 			yield* works.send(
-				source.id,
-				new CatalogueWork({ title, author, shelfmark: null, description })
+				new CatalogueWork({
+					work: source.id,
+					title,
+					author,
+					shelfmark: null,
+					description,
+				})
 			);
 		});
 	})

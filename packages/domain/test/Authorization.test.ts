@@ -126,10 +126,10 @@ describe("a reader who is not an admin", () => {
 	it.effect("cannot want a book, even one already wanted", () =>
 		story(
 			asReader,
-			when(want, new WantBook(book)),
+			when(new WantBook({ work: want.id, ...book })),
 			rejected(new Forbidden()),
 			offered,
-			when(want, new WantBook(book)),
+			when(new WantBook({ work: want.id, ...book })),
 			rejected(new Forbidden())
 		)
 	);
@@ -138,7 +138,7 @@ describe("a reader who is not an admin", () => {
 		story(
 			offered,
 			asReader,
-			when(want, new WithdrawWant()),
+			when(new WithdrawWant({ work: want.id })),
 			rejected(new Forbidden())
 		)
 	);
@@ -147,7 +147,7 @@ describe("a reader who is not an admin", () => {
 		story(
 			offered,
 			asReader,
-			when(want, new SearchAgain()),
+			when(new SearchAgain({ work: want.id })),
 			rejected(new Forbidden())
 		)
 	);
@@ -156,7 +156,7 @@ describe("a reader who is not an admin", () => {
 		story(
 			offered,
 			asReader,
-			when(want, new GrabRelease({ release: release.id })),
+			when(new GrabRelease({ work: want.id, release: release.id })),
 			rejected(new Forbidden())
 		)
 	);
@@ -165,7 +165,7 @@ describe("a reader who is not an admin", () => {
 		story(
 			downloading,
 			asReader,
-			when(grab, new ResumeGrab()),
+			when(new ResumeGrab({ grab: grab.id })),
 			rejected(new Forbidden())
 		)
 	);
@@ -174,7 +174,7 @@ describe("a reader who is not an admin", () => {
 		story(
 			downloading,
 			asReader,
-			when(grab, new AbandonGrab()),
+			when(new AbandonGrab({ grab: grab.id })),
 			rejected(new Forbidden())
 		)
 	);
@@ -188,7 +188,7 @@ describe("a reader who is not an admin", () => {
 				new PayloadSeeded({ hours: 72 })
 			),
 			asReader,
-			when(grab, new ReleasePayload()),
+			when(new ReleasePayload({ grab: grab.id })),
 			rejected(new Forbidden())
 		)
 	);
@@ -200,7 +200,13 @@ describe("a reader who is not an admin", () => {
 				new WorkCatalogued({ ...book, shelfmark: null, description: null })
 			),
 			asReader,
-			when(work, new CorrectTitle({ title: "Hail Mary", author: book.author })),
+			when(
+				new CorrectTitle({
+					work: work.id,
+					title: "Hail Mary",
+					author: book.author,
+				})
+			),
 			rejected(new Forbidden())
 		)
 	);
@@ -216,7 +222,7 @@ describe("a reader who is not an admin", () => {
 				})
 			),
 			asReader,
-			when(Narration.ref(hailMary), new RealignNarration()),
+			when(new RealignNarration({ work: Narration.ref(hailMary).id })),
 			rejected(new Forbidden())
 		)
 	);
@@ -234,7 +240,7 @@ describe("a reader who is not an admin", () => {
 				})
 			),
 			asReader,
-			when(Copy.ref(hailMary), new RemakeCopy()),
+			when(new RemakeCopy({ work: Copy.ref(hailMary).id })),
 			rejected(new Forbidden())
 		)
 	);

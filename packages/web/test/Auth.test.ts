@@ -74,11 +74,16 @@ const names = (commands: ReadonlyArray<Named>) =>
 const argsOf = (commands: ReadonlyArray<Issued>) =>
 	commands.map((command) => command.args);
 
-const Targeted = Schema.Struct({ target: Schema.String });
+const ReadingInput = Schema.Struct({
+	input: Schema.Struct({ reading: Schema.String }),
+});
 
-const targetsOf = (commands: ReadonlyArray<Issued>) =>
-	commands.map((command) =>
-		Option.getOrUndefined(Schema.decodeUnknownOption(Targeted)(command.args))
+const readingsOf = (commands: ReadonlyArray<Issued>) =>
+	commands.map(
+		(command) =>
+			Option.getOrUndefined(
+				Schema.decodeUnknownOption(ReadingInput)(command.args)
+			)?.input.reading
 	);
 
 const REPLACE = "effect/ui/Router/Replace";
@@ -319,9 +324,7 @@ describe("each reader's own readings", () => {
 		const commands = sendWaiting(hubModelAs(readerBea, { places: waiting }));
 
 		expect(names(commands)).toStrictEqual(["KeepPlace"]);
-		expect(targetsOf(commands)).toStrictEqual([
-			{ target: readingOf(BEA, CARL) },
-		]);
+		expect(readingsOf(commands)).toStrictEqual([readingOf(BEA, CARL)]);
 	});
 
 	it("send no place that belongs to another reader", () => {

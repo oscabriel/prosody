@@ -24,11 +24,11 @@ For local UI work, `pnpm --filter @prosody/web dev` binds `127.0.0.1:3022`. If y
 
 ### Alchemy lifecycle traps
 
-Four behaviours of Alchemy 2.0.0-beta.87 shape how services are written here:
+Four behaviours of Alchemy 2.0.0-beta.88 shape how services are written here:
 
 - **Plan runs service setup on the host.** Anything that touches container files, mounts or background loops must go inside `host.run` (`ServerHost` in [`packages/press/src/Press.ts`](../packages/press/src/Press.ts)), not in the top-level service setup ([ADR 0018](adr/0018-host-facts-are-settings.md)).
 - **Containers re-run their settings effect at startup without `.env` or source.** Inside a running container, a required host setting with no default reads as `""` ([`packages/server/src/Host.ts`](../packages/server/src/Host.ts), [issue 0013](issues/0013-host-setting-empty-in-container.md)), and `fingerprintOf` reads as `"none"` ([`packages/server/src/Source.ts`](../packages/server/src/Source.ts)).
-- **Code-only changes can be missed.** When a service's settings depend on other resources, Alchemy 2.0.0-beta.87 does not redeploy it on a code-only change. Both Api and Press pass `PROSODY_SOURCE` (from `sourceFingerprint` in [`packages/server/src/Source.ts`](../packages/server/src/Source.ts)) in their environment; any new service needs the same ([ADR 0019](adr/0019-redeploy-by-fingerprint.md), [issue 0003](issues/0003-source-fingerprint-workaround.md)).
+- **Code-only changes can be missed.** When a service's settings depend on other resources, Alchemy 2.0.0-beta.88 does not redeploy it on a code-only change. Both Api and Press pass `PROSODY_SOURCE` (from `sourceFingerprint` in [`packages/server/src/Source.ts`](../packages/server/src/Source.ts)) in their environment; any new service needs the same ([ADR 0019](adr/0019-redeploy-by-fingerprint.md), [issue 0003](issues/0003-source-fingerprint-workaround.md)). Both also set `runtime: "bun"` because `Docker.Service` defaults to Node 26.
 - **`Config` binds to whatever resource is being built.** The Api builds the model's Layer, while the runner rebuilds it at run time from its own environment. So `Runners` in [`packages/server/src/ProsodyLive.ts`](../packages/server/src/ProsodyLive.ts) reads the desk's fetching settings where the pool is declared, giving them to the runner alone and never to the Api. The press reads the settings it needs for its watch in [`packages/press/src/Press.ts`](../packages/press/src/Press.ts). Any new setting a runner policy needs must be read in `Runners` the same way, or the runner fails on startup (check with `docker service inspect`).
 
 ### Stop-first replacement and Bun connections
@@ -72,7 +72,7 @@ Policies react to events emitted after they are deployed; they never replay hist
 
 ### Views and the `keyOf` backfill bug
 
-On Alchemy 2.0.0-beta.87's Effect Cluster host:
+On Alchemy 2.0.0-beta.88's Effect Cluster host:
 
 - **Single-aggregate views** keyed directly by their aggregate (like `Place`, keyed by `Reading`) rebuild in place when their `version` is bumped.
 - **Multi-instance views routed through `keyOf`** (`Shelf`, `Nightstand`, `Wanted`) cannot be backfilled. Their directory listing sends `after` as `null` instead of `undefined`, which matches no rows, so a new or version-bumped `keyOf` view starts empty ([issue 0004](issues/0004-views-cannot-be-rebuilt.md)). `Nightstand` started empty when added and fills as books are opened.

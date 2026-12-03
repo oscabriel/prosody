@@ -292,15 +292,16 @@ describe("the domain commands", () => {
 		Effect.gen(function* () {
 			sent.length = 0;
 
-			const first = yield* KeepPlace.make({ target: reading, input: place })
-				.effect;
+			const first = yield* KeepPlace.make({
+				input: { reading, ...place },
+			}).effect;
 
-			const second = yield* KeepPlace.make({ target: reading, input: place })
-				.effect;
+			const second = yield* KeepPlace.make({
+				input: { reading, ...place },
+			}).effect;
 
 			const given = yield* KeepPlace.make({
-				target: reading,
-				input: place,
+				input: { reading, ...place },
 				commandId: "kept:9",
 			}).effect;
 

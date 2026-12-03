@@ -8,7 +8,6 @@ export class PayloadSeeded extends Domain.Event("PayloadSeeded", {
 }) {}
 
 export class RecordSeeding extends Domain.Command("RecordSeeding", {
-	target: GrabId,
-	input: { hours: Schema.Int },
+	input: { grab: GrabId, hours: Schema.Int },
 	events: [PayloadSeeded],
 }) {}

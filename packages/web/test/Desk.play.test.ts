@@ -250,7 +250,7 @@ it.layer(
 				assert.include(timeline, "WithdrawWant");
 				assert.deepStrictEqual(issuedIn(play.root.log()), [
 					["FocusOnDesk", { id: "tab-wants" }],
-					["WithdrawWant", { target: PIRANESI, input: {} }],
+					["WithdrawWant", { input: { work: PIRANESI } }],
 				]);
 				assert.lengthOf(withdrawal.sent.sent, 1);
 			})

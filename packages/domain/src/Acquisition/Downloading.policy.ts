@@ -29,7 +29,7 @@ export const DownloadingLive = Downloading.toLayer(
 				.download({ grab: source.id, release })
 				.pipe(
 					Effect.catchTag("DownloadsFailed", ({ reason }) =>
-						grabs.send(source, new RecordStall({ reason }))
+						grabs.send(new RecordStall({ grab: source.id, reason }))
 					)
 				);
 		});

@@ -52,6 +52,7 @@ export class Narration extends Domain.Aggregate("Narration", {
 		ExpireAlignment,
 		RealignNarration,
 	],
+	keyOf: (cmd) => cmd.work,
 	decide: {
 		PairEditions: (narration, cmd) =>
 			narration.pair === null

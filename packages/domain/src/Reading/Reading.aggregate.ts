@@ -22,6 +22,7 @@ export class Reading extends Domain.Aggregate("Reading", {
 	state: State,
 	initial: { place: null, stage: "unopened" },
 	commands: [KeepPlace, OpenBook, FinishBook, SetAside],
+	keyOf: (cmd) => cmd.reading,
 	decide: {
 		KeepPlace: Effect.fn(function* (reading, cmd, { id }) {
 			const { device } = yield* asReader(readerOf(id));

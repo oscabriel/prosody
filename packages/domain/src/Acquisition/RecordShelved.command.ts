@@ -10,7 +10,6 @@ export class PayloadShelved extends Domain.Event("PayloadShelved", {
 }) {}
 
 export class RecordShelved extends Domain.Command("RecordShelved", {
-	target: GrabId,
-	input: { work: WorkId, shelfmark: Shelfmark },
+	input: { grab: GrabId, work: WorkId, shelfmark: Shelfmark },
 	events: [PayloadShelved],
 }) {}

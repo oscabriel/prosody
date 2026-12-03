@@ -74,6 +74,7 @@ export default class Api extends Docker.Service<Api>()(
 
 		return {
 			main: import.meta.url,
+			runtime: "bun" as const,
 			image: page.imageRef,
 			port: 3000,
 			environment: {

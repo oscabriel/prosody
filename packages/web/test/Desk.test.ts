@@ -260,7 +260,7 @@ describe("what the desk asks before it acts", () => {
 			s.send(DeskPageMessage.ConfirmedAction())
 				.expectExact(
 					FocusOnDesk.make({ id: "tab-wants" }),
-					WithdrawWant.make({ target: PIRANESI, input: {} })
+					WithdrawWant.make({ input: { work: PIRANESI } })
 				)
 				.sent(HubKey, toast("Withdrew want"));
 
@@ -333,7 +333,7 @@ describe("what the desk asks before it acts", () => {
 			s.send(DeskPageMessage.ConfirmedAction())
 				.expectExact(
 					FocusOnDesk.make({ id: "tab-wants" }),
-					AbandonGrab.make({ target: grabOf(1), input: {} })
+					AbandonGrab.make({ input: { grab: grabOf(1) } })
 				)
 				.sent(HubKey, toast("Abandoned grab"))
 				.resolve(FocusOnDesk, Component.noop)
@@ -351,7 +351,7 @@ describe("what the desk asks before it acts", () => {
 			s.send(DeskPageMessage.ConfirmedAction())
 				.expectExact(
 					FocusOnDesk.make({ id: "tab-grabs" }),
-					ReleasePayload.make({ target: grabOf(5), input: {} })
+					ReleasePayload.make({ input: { grab: grabOf(5) } })
 				)
 				.sent(HubKey, toast("Released payload"))
 				.resolve(FocusOnDesk, Component.noop)

@@ -58,6 +58,7 @@ export class Want extends Domain.Aggregate("Want", {
 		RecordSearchFailed,
 		GrabRelease,
 	],
+	keyOf: (cmd) => cmd.work,
 	decide: {
 		WantBook: Effect.fn(function* (want, cmd) {
 			yield* asAdmin;

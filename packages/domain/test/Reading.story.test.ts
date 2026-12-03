@@ -98,7 +98,7 @@ describe("your place in a work", () => {
 		() =>
 			story(
 				fromPhone,
-				when(carl, new KeepPlace(place("ps-12", 1000))),
+				when(new KeepPlace({ reading: carl.id, ...place("ps-12", 1000) })),
 				then(carl, new PlaceKept(kept("ps-12", 1000, "iphone"))),
 				view(Place, carl, { place: kept("ps-12", 1000, "iphone") })
 			)
@@ -108,7 +108,7 @@ describe("your place in a work", () => {
 		story(
 			given(carl, new PlaceKept(kept("ps-12", 1000, "iphone"))),
 			fromLaptop,
-			when(carl, new KeepPlace(place("ps-40", 2000))),
+			when(new KeepPlace({ reading: carl.id, ...place("ps-40", 2000) })),
 			then(carl, new PlaceKept(kept("ps-40", 2000, "laptop"))),
 			view(Place, carl, { place: kept("ps-40", 2000, "laptop") })
 		)
@@ -118,7 +118,7 @@ describe("your place in a work", () => {
 		story(
 			given(carl, new PlaceKept(kept("ps-40", 2000, "laptop"))),
 			fromPhone,
-			when(carl, new KeepPlace(place("ps-12", 1000))),
+			when(new KeepPlace({ reading: carl.id, ...place("ps-12", 1000) })),
 			rejected(new StalePlace({ keptAt: 2000 }))
 		)
 	);
@@ -127,7 +127,7 @@ describe("your place in a work", () => {
 		story(
 			given(carl, new PlaceKept(kept("ps-12", 1000, "iphone"))),
 			fromPhone,
-			when(carl, new KeepPlace(place("ps-12", 1000))),
+			when(new KeepPlace({ reading: carl.id, ...place("ps-12", 1000) })),
 			then(carl)
 		)
 	);
@@ -135,7 +135,7 @@ describe("your place in a work", () => {
 	it.effect("in a work with audio alone, is a time in the audio", () =>
 		story(
 			fromPhone,
-			when(wonderland, new KeepPlace(heard(1376.4, 1000))),
+			when(new KeepPlace({ reading: wonderland.id, ...heard(1376.4, 1000) })),
 			then(
 				wonderland,
 				new PlaceKept({ ...heard(1376.4, 1000), device: "iphone" })
@@ -153,7 +153,7 @@ describe("your place in a work", () => {
 				new PlaceKept({ ...heard(1376.4, 1000), device: "iphone" })
 			),
 			fromPhone,
-			when(wonderland, new KeepPlace(heard(1376.4, 1000))),
+			when(new KeepPlace({ reading: wonderland.id, ...heard(1376.4, 1000) })),
 			then(wonderland)
 		)
 	);
@@ -162,12 +162,12 @@ describe("your place in a work", () => {
 		story(
 			given(evans, new PlaceKept({ ...turned(41, 1000), device: "iphone" })),
 			fromLaptop,
-			when(evans, new KeepPlace(turned(42, 2000))),
+			when(new KeepPlace({ reading: evans.id, ...turned(42, 2000) })),
 			then(evans, new PlaceKept({ ...turned(42, 2000), device: "laptop" })),
 			view(Place, evans, {
 				place: { ...turned(42, 2000), device: "laptop" },
 			}),
-			when(evans, new KeepPlace(turned(42, 2000))),
+			when(new KeepPlace({ reading: evans.id, ...turned(42, 2000) })),
 			then(evans)
 		)
 	);
@@ -179,7 +179,7 @@ describe("the nightstand", () => {
 	it.effect("takes a work when it is first opened", () =>
 		story(
 			fromPhone,
-			when(carl, new OpenBook({ at: 1000 })),
+			when(new OpenBook({ reading: carl.id, at: 1000 })),
 			then(carl, new BookOpened({ at: 1000, device: "iphone" })),
 			view(Nightstand, alice, {
 				works: {
@@ -198,7 +198,7 @@ describe("the nightstand", () => {
 		story(
 			given(carl, new BookOpened({ at: 1000, device: "iphone" })),
 			fromLaptop,
-			when(carl, new OpenBook({ at: 2000 })),
+			when(new OpenBook({ reading: carl.id, at: 2000 })),
 			then(carl)
 		)
 	);
@@ -208,7 +208,7 @@ describe("the nightstand", () => {
 			given(carl, new BookOpened({ at: 1000, device: "iphone" })),
 			given(odyssey, new BookOpened({ at: 1500, device: "iphone" })),
 			fromLaptop,
-			when(carl, new KeepPlace(place("ps-12", 2000))),
+			when(new KeepPlace({ reading: carl.id, ...place("ps-12", 2000) })),
 			then(carl, new PlaceKept(kept("ps-12", 2000, "laptop"))),
 			view(Nightstand, alice, {
 				works: {
@@ -233,7 +233,13 @@ describe("the nightstand", () => {
 		story(
 			given(carl, new BookOpened({ at: 1000, device: "iphone" })),
 			fromLaptop,
-			when(carl, new KeepPlace({ ...place("ps-12", 2000), progress: 0.25 })),
+			when(
+				new KeepPlace({
+					reading: carl.id,
+					...place("ps-12", 2000),
+					progress: 0.25,
+				})
+			),
 			then(
 				carl,
 				new PlaceKept({ ...kept("ps-12", 2000, "laptop"), progress: 0.25 })
@@ -259,9 +265,9 @@ describe("the nightstand", () => {
 				new PlaceKept({ ...kept("ps-12", 2000, "laptop"), progress: 0.25 })
 			),
 			fromPhone,
-			when(carl, new KeepPlace(place("ps-14", 3000))),
+			when(new KeepPlace({ reading: carl.id, ...place("ps-14", 3000) })),
 			then(carl, new PlaceKept(kept("ps-14", 3000, "iphone"))),
-			when(carl, new FinishBook({ at: 4000 })),
+			when(new FinishBook({ reading: carl.id, at: 4000 })),
 			then(carl, new BookFinished({ at: 4000, device: "iphone" })),
 			view(Nightstand, alice, {
 				works: {
@@ -280,7 +286,13 @@ describe("the nightstand", () => {
 		story(
 			given(carl, new BookOpened({ at: 1000, device: "iphone" })),
 			fromPhone,
-			when(carl, new KeepPlace({ ...place("ps-90", 2000), progress: 1.4 })),
+			when(
+				new KeepPlace({
+					reading: carl.id,
+					...place("ps-90", 2000),
+					progress: 1.4,
+				})
+			),
 			then(
 				carl,
 				new PlaceKept({ ...kept("ps-90", 2000, "iphone"), progress: 1.4 })
@@ -302,7 +314,7 @@ describe("the nightstand", () => {
 		story(
 			given(carl, new PlaceKept(kept("ps-12", 1000, "iphone"))),
 			fromPhone,
-			when(carl, new OpenBook({ at: 2000 })),
+			when(new OpenBook({ reading: carl.id, at: 2000 })),
 			then(carl, new BookOpened({ at: 2000, device: "iphone" })),
 			view(Nightstand, alice, {
 				works: {
@@ -321,7 +333,7 @@ describe("the nightstand", () => {
 		story(
 			given(carl, new BookOpened({ at: 1000, device: "iphone" })),
 			fromLaptop,
-			when(carl, new FinishBook({ at: 2000 })),
+			when(new FinishBook({ reading: carl.id, at: 2000 })),
 			then(carl, new BookFinished({ at: 2000, device: "laptop" })),
 			view(Nightstand, alice, {
 				works: {
@@ -340,7 +352,7 @@ describe("the nightstand", () => {
 		story(
 			given(carl, new BookFinished({ at: 2000, device: "laptop" })),
 			fromPhone,
-			when(carl, new KeepPlace(place("ps-40", 3000))),
+			when(new KeepPlace({ reading: carl.id, ...place("ps-40", 3000) })),
 			then(carl, new PlaceKept(kept("ps-40", 3000, "iphone"))),
 			view(Nightstand, alice, {
 				works: {
@@ -359,9 +371,9 @@ describe("the nightstand", () => {
 		story(
 			given(carl, new BookOpened({ at: 1000, device: "iphone" })),
 			fromPhone,
-			when(carl, new SetAside({ at: 2000 })),
+			when(new SetAside({ reading: carl.id, at: 2000 })),
 			then(carl, new BookSetAside({ at: 2000, device: "iphone" })),
-			when(carl, new OpenBook({ at: 3000 })),
+			when(new OpenBook({ reading: carl.id, at: 3000 })),
 			then(carl, new BookOpened({ at: 3000, device: "iphone" })),
 			view(Nightstand, alice, {
 				works: {
@@ -380,7 +392,7 @@ describe("the nightstand", () => {
 		story(
 			given(carl, new BookFinished({ at: 2000, device: "laptop" })),
 			fromPhone,
-			when(carl, new SetAside({ at: 3000 })),
+			when(new SetAside({ reading: carl.id, at: 3000 })),
 			rejected(new NotReading({ stage: "finished" }))
 		)
 	);
@@ -474,14 +486,14 @@ describe("two readers of one work", () => {
 	it.effect("each keep their own place and their own nightstand", () =>
 		story(
 			fromPhone,
-			when(carl, new OpenBook({ at: 1000 })),
+			when(new OpenBook({ reading: carl.id, at: 1000 })),
 			then(carl, new BookOpened({ at: 1000, device: "iphone" })),
-			when(carl, new KeepPlace(place("ps-12", 1500))),
+			when(new KeepPlace({ reading: carl.id, ...place("ps-12", 1500) })),
 			then(carl, new PlaceKept(kept("ps-12", 1500, "iphone"))),
 			bobsPhone,
-			when(bobsCarl, new OpenBook({ at: 2000 })),
+			when(new OpenBook({ reading: bobsCarl.id, at: 2000 })),
 			then(bobsCarl, new BookOpened({ at: 2000, device: "pixel" })),
-			when(bobsCarl, new KeepPlace(place("ps-3", 2500))),
+			when(new KeepPlace({ reading: bobsCarl.id, ...place("ps-3", 2500) })),
 			then(bobsCarl, new PlaceKept(kept("ps-3", 2500, "pixel"))),
 			view(Place, carl, { place: kept("ps-12", 1500, "iphone") }),
 			view(Place, bobsCarl, { place: kept("ps-3", 2500, "pixel") }),
@@ -512,7 +524,7 @@ describe("two readers of one work", () => {
 		story(
 			given(carl, new PlaceKept(kept("ps-40", 3000, "iphone"))),
 			bobsPhone,
-			when(bobsCarl, new KeepPlace(place("ps-12", 1000))),
+			when(new KeepPlace({ reading: bobsCarl.id, ...place("ps-12", 1000) })),
 			then(bobsCarl, new PlaceKept(kept("ps-12", 1000, "pixel"))),
 			view(Place, carl, { place: kept("ps-40", 3000, "iphone") })
 		)
@@ -523,7 +535,7 @@ describe("two readers of one work", () => {
 			given(carl, new BookOpened({ at: 1000, device: "iphone" })),
 			given(bobsCarl, new BookOpened({ at: 1100, device: "pixel" })),
 			fromPhone,
-			when(carl, new FinishBook({ at: 2000 })),
+			when(new FinishBook({ reading: carl.id, at: 2000 })),
 			then(carl, new BookFinished({ at: 2000, device: "iphone" })),
 			view(Nightstand, bob, {
 				works: {
@@ -536,7 +548,7 @@ describe("two readers of one work", () => {
 				},
 			}),
 			bobsPhone,
-			when(bobsCarl, new SetAside({ at: 3000 })),
+			when(new SetAside({ reading: bobsCarl.id, at: 3000 })),
 			then(bobsCarl, new BookSetAside({ at: 3000, device: "pixel" })),
 			view(Nightstand, alice, {
 				works: {
@@ -567,9 +579,9 @@ describe("another reader's reading", () => {
 		story(
 			given(carl, new PlaceKept(kept("ps-12", 1000, "iphone"))),
 			bobsPhone,
-			when(carl, new KeepPlace(place("ps-12", 1000))),
+			when(new KeepPlace({ reading: carl.id, ...place("ps-12", 1000) })),
 			rejected(new Forbidden()),
-			when(carl, new KeepPlace(place("ps-40", 2000))),
+			when(new KeepPlace({ reading: carl.id, ...place("ps-40", 2000) })),
 			rejected(new Forbidden()),
 			view(Place, carl, { place: kept("ps-12", 1000, "iphone") })
 		)
@@ -578,10 +590,10 @@ describe("another reader's reading", () => {
 	it.effect("cannot be opened, even when it is already open", () =>
 		story(
 			bobsPhone,
-			when(carl, new OpenBook({ at: 1000 })),
+			when(new OpenBook({ reading: carl.id, at: 1000 })),
 			rejected(new Forbidden()),
 			given(carl, new BookOpened({ at: 1000, device: "iphone" })),
-			when(carl, new OpenBook({ at: 2000 })),
+			when(new OpenBook({ reading: carl.id, at: 2000 })),
 			rejected(new Forbidden())
 		)
 	);
@@ -590,7 +602,7 @@ describe("another reader's reading", () => {
 		story(
 			given(carl, new BookOpened({ at: 1000, device: "iphone" })),
 			bobsPhone,
-			when(carl, new FinishBook({ at: 2000 })),
+			when(new FinishBook({ reading: carl.id, at: 2000 })),
 			rejected(new Forbidden()),
 			view(Nightstand, alice, {
 				works: {
@@ -608,10 +620,10 @@ describe("another reader's reading", () => {
 	it.effect("cannot be set aside, whatever its stage", () =>
 		story(
 			bobsPhone,
-			when(carl, new SetAside({ at: 1000 })),
+			when(new SetAside({ reading: carl.id, at: 1000 })),
 			rejected(new Forbidden()),
 			given(carl, new BookOpened({ at: 1000, device: "iphone" })),
-			when(carl, new SetAside({ at: 2000 })),
+			when(new SetAside({ reading: carl.id, at: 2000 })),
 			rejected(new Forbidden())
 		)
 	);
@@ -619,9 +631,9 @@ describe("another reader's reading", () => {
 	it.effect("is not open to an admin either", () =>
 		story(
 			as(bob, "laptop", "admin"),
-			when(carl, new OpenBook({ at: 1000 })),
+			when(new OpenBook({ reading: carl.id, at: 1000 })),
 			rejected(new Forbidden()),
-			when(carl, new KeepPlace(place("ps-12", 1000))),
+			when(new KeepPlace({ reading: carl.id, ...place("ps-12", 1000) })),
 			rejected(new Forbidden())
 		)
 	);

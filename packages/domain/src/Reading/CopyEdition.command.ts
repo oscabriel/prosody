@@ -21,8 +21,8 @@ export const editionToCopy = (
 		: (["text", "pages", "audio"] as const).find(has);
 
 export class CopyEdition extends Domain.Command("CopyEdition", {
-	target: WorkId,
 	input: {
+		work: WorkId,
 		shelfmark: Shelfmark,
 		kind: EditionKind,
 		file: Schema.String,

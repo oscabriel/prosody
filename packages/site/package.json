@@ -14,13 +14,13 @@
 		"effect": "catalog:"
 	},
 	"devDependencies": {
-		"@alchemy.run/cloudflare": "https://pkg.alchemy.run/@alchemy.run/cloudflare/-/ade1fe4c7bd6375f7032dd8cb3a4d56032bc4a43c7908fb3e1f2cbf9ff990811.tgz",
-		"@alchemy.run/frontend-frameworks": "https://pkg.alchemy.run/@alchemy.run/frontend-frameworks/-/a17ad264edfafde8e5a5022e1a209cde1da2f481720a4552fdfed7c194dffc17.tgz",
+		"@alchemy.run/cloudflare": "catalog:",
+		"@alchemy.run/frontend-frameworks": "catalog:",
 		"@effect/platform-bun": "catalog:",
 		"@effect/platform-node": "catalog:",
 		"@effect/ui-devtools": "catalog:",
 		"@effect/vitest": "catalog:",
-		"alchemy": "https://pkg.alchemy.run/alchemy/-/33bcca1d3025de4d85c0d4a9b6ba9e9132b73e159baa14ed51a4f9a704fe5b54.tgz",
+		"alchemy": "catalog:",
 		"vite": "catalog:"
 	}
 }

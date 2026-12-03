@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Indexer } from "@prosody/domain/Acquisition/Indexer.external";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import { ConfigProvider, Effect, Layer, ManagedRuntime } from "effect";
 
 import type { Found } from "../src/ProwlarrIndexer.ts";
@@ -75,8 +76,11 @@ describe("Prowlarr's results", () => {
 	});
 });
 
-const Unset = ProwlarrIndexer.pipe(
-	Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({})))
+const Unset = Layer.merge(
+	ProwlarrIndexer.pipe(
+		Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({})))
+	),
+	RuntimeContext.phantom
 );
 
 const refusal = Effect.gen(function* () {

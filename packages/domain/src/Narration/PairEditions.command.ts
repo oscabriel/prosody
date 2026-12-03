@@ -15,8 +15,8 @@ export class AlignmentStarted extends Domain.Event("AlignmentStarted", {
 }) {}
 
 export class PairEditions extends Domain.Command("PairEditions", {
-	target: WorkId,
 	input: {
+		work: WorkId,
 		shelfmark: Shelfmark,
 		text: Schema.String,
 		audio: Schema.String,

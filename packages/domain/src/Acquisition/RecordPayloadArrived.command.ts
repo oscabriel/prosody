@@ -10,8 +10,7 @@ export class PayloadArrived extends Domain.Event("PayloadArrived", {
 export class RecordPayloadArrived extends Domain.Command(
 	"RecordPayloadArrived",
 	{
-		target: GrabId,
-		input: { payload: Schema.String },
+		input: { grab: GrabId, payload: Schema.String },
 		events: [PayloadArrived],
 	}
 ) {}

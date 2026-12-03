@@ -25,8 +25,7 @@ export const AlignmentLive = Alignment.toLayer(
 			}
 
 			yield* narrations.schedule(
-				source,
-				new ExpireAlignment({ attempt: event.attempt }),
+				new ExpireAlignment({ work: source.id, attempt: event.attempt }),
 				{
 					after: ALIGNMENT_WINDOW,
 					commandId: `expire:${source.id}:${event.attempt}`,

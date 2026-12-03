@@ -17,8 +17,11 @@ export class OnTheShelf extends Domain.Rejection(
 ) {}
 
 export class CorrectTitle extends Domain.Command("CorrectTitle", {
-	target: WorkId,
-	input: { title: Schema.NonEmptyString, author: Schema.NonEmptyString },
+	input: {
+		work: WorkId,
+		title: Schema.NonEmptyString,
+		author: Schema.NonEmptyString,
+	},
 	middleware: [Session],
 	events: [TitleCorrected],
 	rejects: [NotCatalogued, OnTheShelf, Forbidden],

@@ -99,7 +99,7 @@ describe("the copy of a work with one edition", () => {
 	it.effect("starts its first try, and the press is asked", () =>
 		story(
 			shelved("text"),
-			when(odyssey, new CopyEdition(epub)),
+			when(new CopyEdition({ work: odyssey.id, ...epub })),
 			then(odyssey, new CopyStarted({ ...epub, attempt: 1 })),
 			call(Copier.copy, asked(1)),
 			succeed(Copier.copy, undefined),
@@ -112,7 +112,7 @@ describe("the copy of a work with one edition", () => {
 	it.effect("records nothing when the same edition is sent again", () =>
 		story(
 			given(odyssey, new CopyStarted({ ...epub, attempt: 1 })),
-			when(odyssey, new CopyEdition(epub)),
+			when(new CopyEdition({ work: odyssey.id, ...epub })),
 			then(odyssey)
 		)
 	);
@@ -125,7 +125,7 @@ describe("the copy of a work with one edition", () => {
 				new CopyStarted({ ...epub, attempt: 1 }),
 				new CopyFailed({ reason: "its text could not be read" })
 			),
-			when(odyssey, new CopyEdition({ ...epub, bytes: 2000 })),
+			when(new CopyEdition({ work: odyssey.id, ...epub, bytes: 2000 })),
 			then(odyssey, new CopyStarted({ ...epub, bytes: 2000, attempt: 2 })),
 			call(Copier.copy, asked(2)),
 			succeed(Copier.copy, undefined)
@@ -135,7 +135,7 @@ describe("the copy of a work with one edition", () => {
 	it.effect("is recorded when made, and the shelf says how long it is", () =>
 		story(
 			given(odyssey, new CopyStarted({ ...epub, attempt: 1 })),
-			when(odyssey, new RecordCopy({ attempt: 1, chapters: 24 })),
+			when(new RecordCopy({ work: odyssey.id, attempt: 1, chapters: 24 })),
 			then(odyssey, new CopyMade({ chapters: 24 })),
 			view(Shelf, SHELF, {
 				copies: { "w-odyssey": { state: "made", note: "24 chapters" } },
@@ -147,8 +147,11 @@ describe("the copy of a work with one edition", () => {
 		story(
 			given(odyssey, new CopyStarted({ ...epub, attempt: 1 })),
 			when(
-				odyssey,
-				new RecordCopyFailed({ attempt: 1, reason: "the share dropped out" })
+				new RecordCopyFailed({
+					work: odyssey.id,
+					attempt: 1,
+					reason: "the share dropped out",
+				})
 			),
 			then(odyssey, new CopyFailed({ reason: "the share dropped out" })),
 			view(Shelf, SHELF, {
@@ -166,9 +169,11 @@ describe("the copy of a work with one edition", () => {
 				new CopyStarted({ ...epub, attempt: 1 }),
 				new CopyStarted({ ...epub, attempt: 2 })
 			),
-			when(odyssey, new RecordCopy({ attempt: 1, chapters: 24 })),
+			when(new RecordCopy({ work: odyssey.id, attempt: 1, chapters: 24 })),
 			then(odyssey),
-			when(odyssey, new RecordCopyFailed({ attempt: 1, reason: "late" })),
+			when(
+				new RecordCopyFailed({ work: odyssey.id, attempt: 1, reason: "late" })
+			),
 			then(odyssey)
 		)
 	);
@@ -182,7 +187,7 @@ describe("the copy of a work with one edition", () => {
 				new CopyFailed({ reason: "the share dropped out" })
 			),
 			fromLaptop,
-			when(odyssey, new RemakeCopy()),
+			when(new RemakeCopy({ work: odyssey.id })),
 			then(odyssey, new CopyStarted({ ...epub, attempt: 2 })),
 			call(Copier.copy, asked(2)),
 			succeed(Copier.copy, undefined),
@@ -195,7 +200,7 @@ describe("the copy of a work with one edition", () => {
 	it.effect("can't be made for a work with no edition alone", () =>
 		story(
 			fromLaptop,
-			when(odyssey, new RemakeCopy()),
+			when(new RemakeCopy({ work: odyssey.id })),
 			rejected(new NothingToCopy())
 		)
 	);
@@ -203,7 +208,7 @@ describe("the copy of a work with one edition", () => {
 	it.effect("is not asked of the press once the work has both editions", () =>
 		story(
 			shelved("text", "audio"),
-			when(odyssey, new CopyEdition(epub)),
+			when(new CopyEdition({ work: odyssey.id, ...epub })),
 			then(odyssey, new CopyStarted({ ...epub, attempt: 1 }))
 		)
 	);
@@ -211,7 +216,7 @@ describe("the copy of a work with one edition", () => {
 	it.effect("is made of the pages when the work has no text", () =>
 		story(
 			shelved("pages", "audio"),
-			when(odyssey, new CopyEdition(pdf)),
+			when(new CopyEdition({ work: odyssey.id, ...pdf })),
 			then(odyssey, new CopyStarted({ ...pdf, attempt: 1 })),
 			call(Copier.copy, asked(1, pdf)),
 			succeed(Copier.copy, undefined)
@@ -223,7 +228,7 @@ describe("the copy of a work with one edition", () => {
 		() =>
 			story(
 				shelved("text", "pages"),
-				when(odyssey, new CopyEdition(pdf)),
+				when(new CopyEdition({ work: odyssey.id, ...pdf })),
 				then(odyssey, new CopyStarted({ ...pdf, attempt: 1 }))
 			)
 	);

@@ -7,7 +7,7 @@ import { GrabId } from "./Grab.id.ts";
 export class GrabResumed extends Domain.Event("GrabResumed", {}) {}
 
 export class ResumeGrab extends Domain.Command("ResumeGrab", {
-	target: GrabId,
+	input: { grab: GrabId },
 	middleware: [Session],
 	events: [GrabResumed],
 	rejects: [NotDownloading, Forbidden],

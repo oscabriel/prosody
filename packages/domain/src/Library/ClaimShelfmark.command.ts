@@ -14,8 +14,7 @@ export class ShelfmarkTaken extends Domain.Rejection(
 ) {}
 
 export class ClaimShelfmark extends Domain.Command("ClaimShelfmark", {
-	target: Shelfmark,
-	input: { work: WorkId },
+	input: { shelfmark: Shelfmark, work: WorkId },
 	events: [ShelfmarkClaimed],
 	rejects: [ShelfmarkTaken],
 }) {}

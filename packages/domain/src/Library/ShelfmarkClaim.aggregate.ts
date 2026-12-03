@@ -14,6 +14,7 @@ export class ShelfmarkClaim extends Domain.Aggregate("ShelfmarkClaim", {
 	state: Schema.Struct({ work: Schema.NullOr(WorkId) }),
 	initial: { work: null },
 	commands: [ClaimShelfmark],
+	keyOf: (cmd) => cmd.shelfmark,
 	decide: {
 		ClaimShelfmark: (claim, cmd) => {
 			if (claim.work === null) {

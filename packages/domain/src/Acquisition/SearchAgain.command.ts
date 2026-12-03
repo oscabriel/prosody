@@ -6,7 +6,7 @@ import { SearchStarted } from "./WantBook.command.ts";
 import { NotWanted } from "./WithdrawWant.command.ts";
 
 export class SearchAgain extends Domain.Command("SearchAgain", {
-	target: WorkId,
+	input: { work: WorkId },
 	middleware: [Session],
 	events: [SearchStarted],
 	rejects: [NotWanted, Forbidden],

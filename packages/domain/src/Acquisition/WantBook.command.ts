@@ -14,8 +14,11 @@ export class SearchStarted extends Domain.Event("SearchStarted", {
 }) {}
 
 export class WantBook extends Domain.Command("WantBook", {
-	target: WorkId,
-	input: { title: Schema.NonEmptyString, author: Schema.NonEmptyString },
+	input: {
+		work: WorkId,
+		title: Schema.NonEmptyString,
+		author: Schema.NonEmptyString,
+	},
 	middleware: [Session],
 	events: [BookWanted, SearchStarted],
 	rejects: [Forbidden],

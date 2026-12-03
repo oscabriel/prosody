@@ -8,9 +8,8 @@ import { Moment } from "./Stage.ts";
 export class BookOpened extends Domain.Event("BookOpened", Moment.fields) {}
 
 export class OpenBook extends Domain.Command("OpenBook", {
-	target: ReadingId,
 	middleware: [Session],
-	input: { at: Schema.Int },
+	input: { reading: ReadingId, at: Schema.Int },
 	events: [BookOpened],
 	rejects: [Forbidden],
 }) {}

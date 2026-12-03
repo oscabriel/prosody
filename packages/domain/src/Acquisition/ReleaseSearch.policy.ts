@@ -28,16 +28,24 @@ export const ReleaseSearchLive = ReleaseSearch.toLayer(
 			const answer = yield* indexer.search({ title, author }).pipe(
 				Effect.map(
 					({ releases }) =>
-						new OfferReleases({ search: event.search, releases })
+						new OfferReleases({
+							work: source.id,
+							search: event.search,
+							releases,
+						})
 				),
 				Effect.catchTag("IndexerFailed", ({ reason }) =>
 					Effect.succeed(
-						new RecordSearchFailed({ search: event.search, reason })
+						new RecordSearchFailed({
+							work: source.id,
+							search: event.search,
+							reason,
+						})
 					)
 				)
 			);
 
-			yield* wants.send(source, answer);
+			yield* wants.send(answer);
 		});
 	})
 );

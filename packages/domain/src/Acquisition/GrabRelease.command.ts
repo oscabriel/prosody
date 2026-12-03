@@ -19,8 +19,7 @@ export class ReleaseNotOffered extends Domain.Rejection(
 ) {}
 
 export class GrabRelease extends Domain.Command("GrabRelease", {
-	target: WorkId,
-	input: { release: Schema.String },
+	input: { work: WorkId, release: Schema.String },
 	middleware: [Session],
 	events: [ReleaseGrabbed],
 	rejects: [NotWanted, ReleaseNotOffered, Forbidden],

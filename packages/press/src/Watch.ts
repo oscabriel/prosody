@@ -26,13 +26,16 @@ export const watchDownloads = Effect.fn("Press.watch")(function* (
 		const { percent, stall, payload, hours } = progressOf(torrent, now);
 
 		if (Option.isSome(grab) && Option.isSome(payload)) {
-			yield* press.RecordPayloadArrived(grab.value, { payload: payload.value });
-			yield* press.RecordSeeding(grab.value, { hours });
+			yield* press.RecordPayloadArrived({
+				grab: grab.value,
+				payload: payload.value,
+			});
+			yield* press.RecordSeeding({ grab: grab.value, hours });
 		} else if (Option.isSome(grab)) {
-			yield* press.RecordProgress(grab.value, { percent });
+			yield* press.RecordProgress({ grab: grab.value, percent });
 
 			if (Option.isSome(stall)) {
-				yield* press.RecordStall(grab.value, { reason: stall.value });
+				yield* press.RecordStall({ grab: grab.value, reason: stall.value });
 			}
 		}
 	}

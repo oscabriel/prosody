@@ -94,7 +94,7 @@ describe("a book you want", () => {
 	it.effect("is searched for, and what the Indexer finds is offered", () =>
 		story(
 			fromLaptop,
-			when(hailMary, new WantBook(book)),
+			when(new WantBook({ work: hailMary.id, ...book })),
 			then(hailMary, wanted, new SearchStarted({ search: 1 })),
 			...described,
 			call(Indexer.search, book),
@@ -119,7 +119,7 @@ describe("a book you want", () => {
 	it.effect("records why a search failed", () =>
 		story(
 			fromLaptop,
-			when(hailMary, new WantBook(book)),
+			when(new WantBook({ work: hailMary.id, ...book })),
 			then(hailMary, wanted, new SearchStarted({ search: 1 })),
 			...described,
 			call(Indexer.search, book),
@@ -152,8 +152,11 @@ describe("a book you want", () => {
 			story(
 				fromLaptop,
 				when(
-					hailMary,
-					new WantBook({ title: "project hail mary", author: "weir" })
+					new WantBook({
+						work: hailMary.id,
+						title: "project hail mary",
+						author: "weir",
+					})
 				),
 				then(
 					hailMary,
@@ -177,7 +180,7 @@ describe("a book you want", () => {
 		story(
 			fromLaptop,
 			given(hailMary, wanted, new SearchStarted({ search: 1 })),
-			when(hailMary, new WantBook(book)),
+			when(new WantBook({ work: hailMary.id, ...book })),
 			then(hailMary)
 		)
 	);
@@ -191,7 +194,7 @@ describe("a book you want", () => {
 				new SearchStarted({ search: 1 }),
 				new SearchFailed({ reason: "Prowlarr did not answer" })
 			),
-			when(hailMary, new SearchAgain()),
+			when(new SearchAgain({ work: hailMary.id })),
 			then(hailMary, new SearchStarted({ search: 2 })),
 			call(Indexer.search, book),
 			succeed(Indexer.search, { releases: [] }),
@@ -207,7 +210,13 @@ describe("a book you want", () => {
 				new SearchStarted({ search: 1 }),
 				new SearchStarted({ search: 2 })
 			),
-			when(hailMary, new OfferReleases({ search: 1, releases: [audiobook] })),
+			when(
+				new OfferReleases({
+					work: hailMary.id,
+					search: 1,
+					releases: [audiobook],
+				})
+			),
 			then(hailMary)
 		)
 	);
@@ -221,8 +230,11 @@ describe("a book you want", () => {
 				new WantWithdrawn()
 			),
 			when(
-				hailMary,
-				new RecordSearchFailed({ search: 1, reason: "Prowlarr did not answer" })
+				new RecordSearchFailed({
+					work: hailMary.id,
+					search: 1,
+					reason: "Prowlarr did not answer",
+				})
 			),
 			then(hailMary)
 		)
@@ -232,7 +244,7 @@ describe("a book you want", () => {
 		story(
 			fromLaptop,
 			given(hailMary, wanted, new SearchStarted({ search: 1 })),
-			when(hailMary, new WithdrawWant()),
+			when(new WithdrawWant({ work: hailMary.id })),
 			then(hailMary, new WantWithdrawn()),
 			view(Wanted, SHELF, ({ wants }) => {
 				assert.deepStrictEqual(wants, {});
@@ -243,9 +255,9 @@ describe("a book you want", () => {
 	it.effect("is not withdrawn, or searched for, when it is not wanted", () =>
 		story(
 			fromLaptop,
-			when(hailMary, new WithdrawWant()),
+			when(new WithdrawWant({ work: hailMary.id })),
 			rejected(new NotWanted()),
-			when(hailMary, new SearchAgain()),
+			when(new SearchAgain({ work: hailMary.id })),
 			rejected(new NotWanted())
 		)
 	);

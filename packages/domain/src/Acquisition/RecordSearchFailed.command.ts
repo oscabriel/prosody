@@ -8,7 +8,6 @@ export class SearchFailed extends Domain.Event("SearchFailed", {
 }) {}
 
 export class RecordSearchFailed extends Domain.Command("RecordSearchFailed", {
-	target: WorkId,
-	input: { search: Schema.Int, reason: Schema.String },
+	input: { work: WorkId, search: Schema.Int, reason: Schema.String },
 	events: [SearchFailed],
 }) {}

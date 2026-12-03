@@ -14,9 +14,8 @@ export class StalePlace extends Domain.Rejection(
 ) {}
 
 export class KeepPlace extends Domain.Command("KeepPlace", {
-	target: ReadingId,
 	middleware: [Session],
-	input: PlaceAt.fields,
+	input: { reading: ReadingId, ...PlaceAt.fields },
 	events: [PlaceKept],
 	rejects: [StalePlace, Forbidden],
 }) {}

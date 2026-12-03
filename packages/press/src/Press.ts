@@ -17,7 +17,7 @@ import {
 import { Database } from "@prosody/server/ProsodyLive";
 import { QBittorrentSettings } from "@prosody/server/QBittorrent";
 import { sourceFingerprint } from "@prosody/server/Source";
-import { ServerHost } from "alchemy/Runtime/Process";
+import { ServerHost } from "alchemy/Runtime/ServerHost";
 import {
 	Array,
 	DateTime,
@@ -94,6 +94,7 @@ export default class Press extends Docker.Service<Press>()(
 
 		return {
 			main: import.meta.url,
+			runtime: "bun" as const,
 			image: image.imageRef,
 			port: 3000,
 			build: { input: { external: ["@huggingface/transformers"] } },
@@ -125,12 +126,13 @@ export default class Press extends Docker.Service<Press>()(
 			const named = WorkId.make(yield* stacks.workIdOf(book.shelfmark));
 			const shelfmark = Shelfmark.make(book.shelfmark);
 
-			const id = yield* press.ClaimShelfmark(shelfmark, { work: named }).pipe(
+			const id = yield* press.ClaimShelfmark({ shelfmark, work: named }).pipe(
 				Effect.as(named),
 				Effect.catchTag("ShelfmarkTaken", ({ work }) => Effect.succeed(work))
 			);
 
-			yield* press.CatalogueWork(id, {
+			yield* press.CatalogueWork({
+				work: id,
 				title: book.title,
 				author: book.author,
 				shelfmark,
@@ -141,12 +143,13 @@ export default class Press extends Docker.Service<Press>()(
 				const found = book[kind];
 
 				if (Option.isSome(found)) {
-					yield* press.ShelveEdition(id, { kind, ...found.value });
+					yield* press.ShelveEdition({ work: id, kind, ...found.value });
 				}
 			}
 
 			if (Option.isSome(book.text) && Option.isSome(book.audio)) {
-				yield* press.PairEditions(id, {
+				yield* press.PairEditions({
+					work: id,
 					shelfmark,
 					text: book.text.value.file,
 					audio: book.audio.value.file,
@@ -161,7 +164,12 @@ export default class Press extends Docker.Service<Press>()(
 				const found = book[kind];
 
 				if (Option.isSome(found)) {
-					yield* press.CopyEdition(id, { shelfmark, kind, ...found.value });
+					yield* press.CopyEdition({
+						work: id,
+						shelfmark,
+						kind,
+						...found.value,
+					});
 				}
 			}
 		}, Effect.scoped);
@@ -201,7 +209,7 @@ export default class Press extends Docker.Service<Press>()(
 					onSuccess: (aligned) =>
 						Effect.tap(
 							persistently(
-								press.RecordAlignment(work, { attempt, ...aligned })
+								press.RecordAlignment({ work, attempt, ...aligned })
 							),
 							() =>
 								Effect.log("aligned", {
@@ -212,7 +220,7 @@ export default class Press extends Docker.Service<Press>()(
 					onFailure: ({ reason }) =>
 						Effect.tap(
 							persistently(
-								press.RecordAlignmentFailed(work, { attempt, reason })
+								press.RecordAlignmentFailed({ work, attempt, reason })
 							),
 							() =>
 								Effect.logWarning("not aligned", {
@@ -237,12 +245,12 @@ export default class Press extends Docker.Service<Press>()(
 				Effect.matchEffect({
 					onSuccess: (copied) =>
 						Effect.tap(
-							persistently(press.RecordCopy(work, { attempt, ...copied })),
+							persistently(press.RecordCopy({ work, attempt, ...copied })),
 							() => Effect.log("copied", { ...about, ...copied })
 						),
 					onFailure: ({ reason }) =>
 						Effect.tap(
-							persistently(press.RecordCopyFailed(work, { attempt, reason })),
+							persistently(press.RecordCopyFailed({ work, attempt, reason })),
 							() => Effect.logWarning("not copied", { ...about, reason })
 						),
 				})
@@ -264,14 +272,14 @@ export default class Press extends Docker.Service<Press>()(
 				Effect.tapErrorTag("StacksUnavailable", ({ reason }) =>
 					Effect.andThen(
 						Effect.logWarning("waiting for the library", reason),
-						persistently(press.RecordNotShelved(grab, { reason })).pipe(
+						persistently(press.RecordNotShelved({ grab, reason })).pipe(
 							Effect.ignore
 						)
 					)
 				),
 				Effect.flatMap((shelved) =>
 					Effect.andThen(
-						persistently(press.RecordShelved(grab, { work, shelfmark })),
+						persistently(press.RecordShelved({ grab, work, shelfmark })),
 						Effect.andThen(
 							Effect.log("shelved", { ...about, ...shelved }),
 							walk()
@@ -280,7 +288,7 @@ export default class Press extends Docker.Service<Press>()(
 				),
 				Effect.catchTag("Unshelvable", ({ reason }) =>
 					Effect.andThen(
-						persistently(press.RecordNotShelved(grab, { reason })),
+						persistently(press.RecordNotShelved({ grab, reason })),
 						Effect.logWarning("not shelved", { ...about, reason })
 					)
 				)

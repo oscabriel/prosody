@@ -403,35 +403,35 @@ export const hubUpdate = (
 		RequestedOpenBook: ({ target, at }) =>
 			doing(
 				model,
-				OpenBook.make({ target, input: { at } }).pipe(
+				OpenBook.make({ input: { reading: target, at } }).pipe(
 					Command.map(answerOf(workOf(target), OPENED, Option.none()))
 				)
 			),
 		RequestedFinishBook: ({ target, at }) =>
 			doing(
 				model,
-				FinishBook.make({ target, input: { at } }).pipe(
+				FinishBook.make({ input: { reading: target, at } }).pipe(
 					Command.map(answerOf(workOf(target), CLOSED, Option.none()))
 				)
 			),
 		RequestedSetAside: ({ target, at }) =>
 			doing(
 				model,
-				SetAside.make({ target, input: { at } }).pipe(
+				SetAside.make({ input: { reading: target, at } }).pipe(
 					Command.map(answerOf(workOf(target), CLOSED, Option.none()))
 				)
 			),
 		RequestedRealignNarration: ({ target }) =>
 			doing(
 				model,
-				RealignNarration.make({ target, input: {} }).pipe(
+				RealignNarration.make({ input: { work: target } }).pipe(
 					Command.map(answerOf(target, REMADE, Option.some(PRESS_REFUSED)))
 				)
 			),
 		RequestedRemakeCopy: ({ target }) =>
 			doing(
 				model,
-				RemakeCopy.make({ target, input: {} }).pipe(
+				RemakeCopy.make({ input: { work: target } }).pipe(
 					Command.map(answerOf(target, REMADE, Option.some(PRESS_REFUSED)))
 				)
 			),

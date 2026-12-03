@@ -9,7 +9,6 @@ export class ReleasesOffered extends Domain.Event("ReleasesOffered", {
 }) {}
 
 export class OfferReleases extends Domain.Command("OfferReleases", {
-	target: WorkId,
-	input: { search: Schema.Int, releases: Schema.Array(Release) },
+	input: { work: WorkId, search: Schema.Int, releases: Schema.Array(Release) },
 	events: [ReleasesOffered],
 }) {}

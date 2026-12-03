@@ -14,9 +14,8 @@ export class NotReading extends Domain.Rejection(
 ) {}
 
 export class SetAside extends Domain.Command("SetAside", {
-	target: ReadingId,
 	middleware: [Session],
-	input: { at: Schema.Int },
+	input: { reading: ReadingId, at: Schema.Int },
 	events: [BookSetAside],
 	rejects: [NotReading, Forbidden],
 }) {}

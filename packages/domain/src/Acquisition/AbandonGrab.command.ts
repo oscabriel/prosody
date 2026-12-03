@@ -12,7 +12,7 @@ export class NotDownloading extends Domain.Rejection(
 ) {}
 
 export class AbandonGrab extends Domain.Command("AbandonGrab", {
-	target: GrabId,
+	input: { grab: GrabId },
 	middleware: [Session],
 	events: [GrabAbandoned],
 	rejects: [NotDownloading, Forbidden],

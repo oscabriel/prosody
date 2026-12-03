@@ -174,8 +174,11 @@ export const submittedCorrection = DeskPageDef.update(
 				)
 					.run(
 						CorrectTitle.make({
-							target: WorkId.make(work),
-							input: { title: title.trim(), author: author.trim() },
+							input: {
+								work: WorkId.make(work),
+								title: title.trim(),
+								author: author.trim(),
+							},
 						}).pipe(Command.map(toOutcome)),
 						FocusOnDesk.make({ id: correctButtonOf(work) })
 					)

@@ -10,7 +10,6 @@ export class DownloadStarted extends Domain.Event("DownloadStarted", {
 }) {}
 
 export class StartDownload extends Domain.Command("StartDownload", {
-	target: GrabId,
-	input: { work: WorkId, release: Release },
+	input: { grab: GrabId, work: WorkId, release: Release },
 	events: [DownloadStarted],
 }) {}

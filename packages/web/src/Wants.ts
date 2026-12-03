@@ -67,8 +67,7 @@ export const mintedWork = DeskPageDef.update(
 	($, { work, title, author }) =>
 		$.run(
 			WantBook.make({
-				target: WorkId.make(work),
-				input: { title, author },
+				input: { work: WorkId.make(work), title, author },
 			}).pipe(Command.map(toOutcome))
 		)
 );
@@ -90,8 +89,7 @@ export const clickedSearchAgain = DeskPageDef.update(
 			? $.set(clearProblem($.model))
 					.run(
 						SearchAgain.make({
-							target: WorkId.make(work),
-							input: {},
+							input: { work: WorkId.make(work) },
 						}).pipe(Command.map(toOutcome))
 					)
 					.send(
@@ -109,8 +107,7 @@ export const withdrawing = (work: string) =>
 			? $.set(clearProblem($.model))
 					.run(
 						WithdrawWant.make({
-							target: WorkId.make(work),
-							input: {},
+							input: { work: WorkId.make(work) },
 						}).pipe(Command.map(toOutcome))
 					)
 					.send(HubKey, toastOf("Withdrew want"))

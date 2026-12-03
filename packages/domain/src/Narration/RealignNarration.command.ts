@@ -17,7 +17,7 @@ export class AlreadyAligning extends Domain.Rejection(
 ) {}
 
 export class RealignNarration extends Domain.Command("RealignNarration", {
-	target: WorkId,
+	input: { work: WorkId },
 	middleware: [Session],
 	events: [AlignmentStarted],
 	rejects: [NotPaired, AlreadyAligning, Forbidden],

@@ -153,7 +153,7 @@ describe("a release you grab", () => {
 		story(
 			fromLaptop,
 			offered,
-			when(hailMary, new GrabRelease({ release: audiobook.id })),
+			when(new GrabRelease({ work: hailMary.id, release: audiobook.id })),
 			then(hailMary, new ReleaseGrabbed({ grab, release: audiobook })),
 			then(grabbed, new DownloadStarted({ work, release: audiobook })),
 			call(Downloads.download, { grab, release: audiobook }),
@@ -179,7 +179,7 @@ describe("a release you grab", () => {
 		story(
 			fromLaptop,
 			offered,
-			when(hailMary, new GrabRelease({ release: "1_somewhere-else" })),
+			when(new GrabRelease({ work: hailMary.id, release: "1_somewhere-else" })),
 			rejected(new ReleaseNotOffered())
 		)
 	);
@@ -188,10 +188,10 @@ describe("a release you grab", () => {
 		story(
 			fromLaptop,
 			...downloading,
-			when(hailMary, new GrabRelease({ release: audiobook.id })),
+			when(new GrabRelease({ work: hailMary.id, release: audiobook.id })),
 			then(hailMary),
 			given(hailMary, new WantWithdrawn()),
-			when(hailMary, new GrabRelease({ release: audiobook.id })),
+			when(new GrabRelease({ work: hailMary.id, release: audiobook.id })),
 			rejected(new NotWanted())
 		)
 	);
@@ -200,7 +200,7 @@ describe("a release you grab", () => {
 		story(
 			fromLaptop,
 			offered,
-			when(hailMary, new GrabRelease({ release: audiobook.id })),
+			when(new GrabRelease({ work: hailMary.id, release: audiobook.id })),
 			then(hailMary, new ReleaseGrabbed({ grab, release: audiobook })),
 			then(grabbed, new DownloadStarted({ work, release: audiobook })),
 			call(Downloads.download, { grab, release: audiobook }),
@@ -209,7 +209,7 @@ describe("a release you grab", () => {
 				new DownloadsFailed({ reason: "qBittorrent did not answer" })
 			),
 			then(grabbed, new GrabStalled({ reason: "qBittorrent did not answer" })),
-			when(grabbed, new ResumeGrab()),
+			when(new ResumeGrab({ grab: grabbed.id })),
 			then(grabbed, new GrabResumed()),
 			call(Downloads.download, { grab, release: audiobook }),
 			succeed(Downloads.download, undefined)
@@ -219,24 +219,28 @@ describe("a release you grab", () => {
 	it.effect("records only more progress, and moving again ends a stall", () =>
 		story(
 			...downloading,
-			when(grabbed, new RecordProgress({ percent: 40 })),
+			when(new RecordProgress({ grab: grabbed.id, percent: 40 })),
 			then(grabbed, new DownloadProgressed({ percent: 40 })),
-			when(grabbed, new RecordProgress({ percent: 40 })),
+			when(new RecordProgress({ grab: grabbed.id, percent: 40 })),
 			then(grabbed),
 			when(
-				grabbed,
-				new RecordStall({ reason: "nothing came for half an hour" })
+				new RecordStall({
+					grab: grabbed.id,
+					reason: "nothing came for half an hour",
+				})
 			),
 			then(
 				grabbed,
 				new GrabStalled({ reason: "nothing came for half an hour" })
 			),
 			when(
-				grabbed,
-				new RecordStall({ reason: "nothing came for half an hour" })
+				new RecordStall({
+					grab: grabbed.id,
+					reason: "nothing came for half an hour",
+				})
 			),
 			then(grabbed),
-			when(grabbed, new RecordProgress({ percent: 41 })),
+			when(new RecordProgress({ grab: grabbed.id, percent: 41 })),
 			then(grabbed, new DownloadProgressed({ percent: 41 })),
 			view(Wanted, SHELF, ({ grabs }) => {
 				assert.strictEqual(grabs[grab]?.state, "downloading");
@@ -249,22 +253,27 @@ describe("a release you grab", () => {
 		story(
 			fromLaptop,
 			...downloading,
-			when(grabbed, new ResumeGrab()),
+			when(new ResumeGrab({ grab: grabbed.id })),
 			then(grabbed, new GrabResumed()),
 			call(Downloads.download, { grab, release: audiobook }),
 			succeed(Downloads.download, undefined),
-			when(grabbed, new AbandonGrab()),
+			when(new AbandonGrab({ grab: grabbed.id })),
 			then(grabbed, new GrabAbandoned()),
 			view(Wanted, SHELF, ({ grabs }) => {
 				assert.deepStrictEqual(grabs, {});
 			}),
-			when(grabbed, new RecordPayloadArrived({ payload: "Project Hail Mary" })),
+			when(
+				new RecordPayloadArrived({
+					grab: grabbed.id,
+					payload: "Project Hail Mary",
+				})
+			),
 			then(grabbed),
-			when(grabbed, new ResumeGrab()),
+			when(new ResumeGrab({ grab: grabbed.id })),
 			rejected(new NotDownloading({ status: "abandoned" })),
-			when(grabbed, new AbandonGrab()),
+			when(new AbandonGrab({ grab: grabbed.id })),
 			rejected(new NotDownloading({ status: "abandoned" })),
-			when(grabbed, new ReleasePayload()),
+			when(new ReleasePayload({ grab: grabbed.id })),
 			rejected(new NotDownloading({ status: "abandoned" }))
 		)
 	);
@@ -273,9 +282,9 @@ describe("a release you grab", () => {
 		story(
 			fromLaptop,
 			...seeded(10),
-			when(grabbed, new ResumeGrab()),
+			when(new ResumeGrab({ grab: grabbed.id })),
 			rejected(new NotDownloading({ status: "arrived" })),
-			when(grabbed, new AbandonGrab()),
+			when(new AbandonGrab({ grab: grabbed.id })),
 			rejected(new NotDownloading({ status: "arrived" }))
 		)
 	);
@@ -285,8 +294,10 @@ describe("a release you grab", () => {
 			...downloading,
 			given(Work.ref(work), catalogued),
 			when(
-				grabbed,
-				new RecordPayloadArrived({ payload: "Project Hail Mary [M4B]" })
+				new RecordPayloadArrived({
+					grab: grabbed.id,
+					payload: "Project Hail Mary [M4B]",
+				})
 			),
 			then(grabbed, new PayloadArrived({ payload: "Project Hail Mary [M4B]" })),
 			then(folder, new ShelfmarkClaimed({ work })),
@@ -299,25 +310,23 @@ describe("a release you grab", () => {
 			}),
 			succeed(Stacks.shelve, undefined),
 			when(
-				grabbed,
-				new RecordNotShelved({ reason: "The library did not answer." })
+				new RecordNotShelved({
+					grab: grabbed.id,
+					reason: "The library did not answer.",
+				})
 			),
 			then(
 				grabbed,
 				new PayloadNotShelved({ reason: "The library did not answer." })
 			),
 			when(
-				grabbed,
-				new RecordNotShelved({ reason: "The library did not answer." })
-			),
-			then(grabbed),
-			when(
-				grabbed,
-				new RecordShelved({
-					work,
-					shelfmark,
+				new RecordNotShelved({
+					grab: grabbed.id,
+					reason: "The library did not answer.",
 				})
 			),
+			then(grabbed),
+			when(new RecordShelved({ grab: grabbed.id, work, shelfmark })),
 			then(
 				grabbed,
 				new PayloadShelved({
@@ -350,7 +359,9 @@ describe("a release you grab", () => {
 					})
 				),
 				given(folder, new ShelfmarkClaimed({ work: WorkId.make("w-found") })),
-				when(grabbed, new RecordPayloadArrived({ payload: "phm.m4b" })),
+				when(
+					new RecordPayloadArrived({ grab: grabbed.id, payload: "phm.m4b" })
+				),
 				then(grabbed, new PayloadArrived({ payload: "phm.m4b" })),
 				call(Stacks.shelve, {
 					grab,
@@ -368,7 +379,9 @@ describe("a release you grab", () => {
 		() =>
 			story(
 				...downloading,
-				when(grabbed, new RecordPayloadArrived({ payload: "phm.m4b" })),
+				when(
+					new RecordPayloadArrived({ grab: grabbed.id, payload: "phm.m4b" })
+				),
 				then(grabbed, new PayloadArrived({ payload: "phm.m4b" })),
 				call(Metadata.describe, {
 					title: "Project Hail Mary",
@@ -394,9 +407,9 @@ describe("a release you grab", () => {
 	it.effect("records only more hours seeded", () =>
 		story(
 			...seeded(10),
-			when(grabbed, new RecordSeeding({ hours: 9 })),
+			when(new RecordSeeding({ grab: grabbed.id, hours: 9 })),
 			then(grabbed),
-			when(grabbed, new RecordSeeding({ hours: 11 })),
+			when(new RecordSeeding({ grab: grabbed.id, hours: 11 })),
 			then(grabbed, new PayloadSeeded({ hours: 11 }))
 		)
 	);
@@ -405,7 +418,7 @@ describe("a release you grab", () => {
 		story(
 			fromLaptop,
 			...seeded(30),
-			when(grabbed, new ReleasePayload()),
+			when(new ReleasePayload({ grab: grabbed.id })),
 			rejected(new StillObligated({ hours: 42 }))
 		)
 	);
@@ -414,7 +427,7 @@ describe("a release you grab", () => {
 		story(
 			fromLaptop,
 			...downloading,
-			when(grabbed, new ReleasePayload()),
+			when(new ReleasePayload({ grab: grabbed.id })),
 			rejected(new NotArrived({ status: "downloading" }))
 		)
 	);
@@ -422,7 +435,7 @@ describe("a release you grab", () => {
 	it.effect("is not released when it was never grabbed", () =>
 		story(
 			fromLaptop,
-			when(Grab.ref(GrabId.make("w-hailmary.9")), new ReleasePayload()),
+			when(new ReleasePayload({ grab: GrabId.make("w-hailmary.9") })),
 			rejected(new NotDownloading({ status: "none" }))
 		)
 	);
@@ -431,14 +444,14 @@ describe("a release you grab", () => {
 		story(
 			fromLaptop,
 			...seeded(72),
-			when(grabbed, new ReleasePayload()),
+			when(new ReleasePayload({ grab: grabbed.id })),
 			then(grabbed, new PayloadReleased()),
 			call(Downloads.remove, { grab }),
 			succeed(Downloads.remove, undefined),
 			view(Wanted, SHELF, ({ grabs }) => {
 				assert.deepStrictEqual(grabs, {});
 			}),
-			when(grabbed, new ReleasePayload()),
+			when(new ReleasePayload({ grab: grabbed.id })),
 			then(grabbed)
 		)
 	);

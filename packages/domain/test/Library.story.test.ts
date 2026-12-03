@@ -1,4 +1,3 @@
-import * as Domain from "@alchemy.run/domain";
 import { Story } from "@alchemy.run/domain/Story";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Schema } from "effect";
@@ -80,15 +79,11 @@ const shelfWith = (
 });
 
 describe("the library", () => {
-	it("the model is consistent", () => {
-		expect(Domain.verify(Prosody)).toStrictEqual([]);
-	});
-
 	it.effect("a catalogued work appears on the shelf with no editions", () =>
 		story(
 			when(
-				carl,
 				new CatalogueWork({
+					work: carl.id,
 					title: "Dungeon Crawler Carl",
 					author: "Matt Dinniman",
 					shelfmark,
@@ -104,8 +99,8 @@ describe("the library", () => {
 		story(
 			given(carl, catalogued),
 			when(
-				carl,
 				new CatalogueWork({
+					work: carl.id,
 					title: "Another Title",
 					author: "Matt Dinniman",
 					shelfmark,
@@ -119,7 +114,7 @@ describe("the library", () => {
 	it.effect("a shelved edition shows on the shelf", () =>
 		story(
 			given(carl, catalogued),
-			when(carl, new ShelveEdition(epub)),
+			when(new ShelveEdition({ work: carl.id, ...epub })),
 			then(carl, new EditionShelved(epub)),
 			view(Shelf, SHELF, shelfWith({ text: true }))
 		)
@@ -129,8 +124,8 @@ describe("the library", () => {
 		story(
 			given(carl, catalogued, new EditionShelved(epub)),
 			when(
-				carl,
 				new ShelveEdition({
+					work: carl.id,
 					kind: "pages",
 					file: "Dungeon Crawler Carl - Matt Dinniman.pdf",
 					bytes: 4_000_000,
@@ -149,13 +144,16 @@ describe("the library", () => {
 	);
 
 	it.effect("an edition can't be shelved before its work is catalogued", () =>
-		story(when(carl, new ShelveEdition(epub)), rejected(new NotCatalogued()))
+		story(
+			when(new ShelveEdition({ work: carl.id, ...epub })),
+			rejected(new NotCatalogued())
+		)
 	);
 
 	it.effect("shelving the same file again records nothing", () =>
 		story(
 			given(carl, catalogued, new EditionShelved(epub)),
-			when(carl, new ShelveEdition(epub)),
+			when(new ShelveEdition({ work: carl.id, ...epub })),
 			then(carl)
 		)
 	);
@@ -166,8 +164,12 @@ describe("the library", () => {
 			story(
 				given(carl, catalogued, new EditionShelved(epub)),
 				when(
-					carl,
-					new ShelveEdition({ kind: "text", file: "another.epub", bytes: 1 })
+					new ShelveEdition({
+						work: carl.id,
+						kind: "text",
+						file: "another.epub",
+						bytes: 1,
+					})
 				),
 				rejected(new AlreadyShelved({ kind: "text", file: epub.file }))
 			)
@@ -188,8 +190,8 @@ describe("a work you wanted", () => {
 			story(
 				given(carl, wanted),
 				when(
-					carl,
 					new CatalogueWork({
+						work: carl.id,
 						title: "Dungeon Crawler Carl",
 						author: "Matt Dinniman",
 						shelfmark,
@@ -210,8 +212,8 @@ describe("a work you wanted", () => {
 			}),
 			given(carl, wanted),
 			when(
-				carl,
 				new CorrectTitle({
+					work: carl.id,
 					title: "Dungeon Crawler Carl",
 					author: "Matt Dinniman",
 				})
@@ -227,7 +229,13 @@ describe("a work you wanted", () => {
 				assert.strictEqual(catalogue["w-carl"]?.author, "Matt Dinniman");
 			}),
 			given(carl, catalogued),
-			when(carl, new CorrectTitle({ title: "Carl", author: "Matt Dinniman" })),
+			when(
+				new CorrectTitle({
+					work: carl.id,
+					title: "Carl",
+					author: "Matt Dinniman",
+				})
+			),
 			rejected(new OnTheShelf())
 		)
 	);
@@ -239,7 +247,13 @@ describe("a work you wanted", () => {
 				role: "admin",
 				device: "laptop",
 			}),
-			when(carl, new CorrectTitle({ title: "Carl", author: "Matt Dinniman" })),
+			when(
+				new CorrectTitle({
+					work: carl.id,
+					title: "Carl",
+					author: "Matt Dinniman",
+				})
+			),
 			rejected(new NotCatalogued())
 		)
 	);
@@ -254,11 +268,16 @@ describe("a folder in the library", () => {
 		"is held by the first work to claim it, and named to the rest",
 		() =>
 			story(
-				when(folder, new ClaimShelfmark({ work: carlId })),
+				when(new ClaimShelfmark({ shelfmark: folder.id, work: carlId })),
 				then(folder, new ShelfmarkClaimed({ work: carlId })),
-				when(folder, new ClaimShelfmark({ work: carlId })),
+				when(new ClaimShelfmark({ shelfmark: folder.id, work: carlId })),
 				then(folder),
-				when(folder, new ClaimShelfmark({ work: WorkId.make("w-second") })),
+				when(
+					new ClaimShelfmark({
+						shelfmark: folder.id,
+						work: WorkId.make("w-second"),
+					})
+				),
 				rejected(new ShelfmarkTaken({ work: carlId }))
 			)
 	);

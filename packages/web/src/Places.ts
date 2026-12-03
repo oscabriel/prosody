@@ -88,8 +88,7 @@ const send = (
 	place: PlaceAt
 ): HubCommand =>
 	KeepPlace.make({
-		target: readingOf(reader, work),
-		input: place,
+		input: { reading: readingOf(reader, work), ...place },
 		commandId,
 	}).pipe(Command.map((outcome) => HubMessage.ReceivedKeepPlace({ outcome })));
 

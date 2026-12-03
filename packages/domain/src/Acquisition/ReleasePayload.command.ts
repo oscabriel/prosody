@@ -22,7 +22,7 @@ export class NotArrived extends Domain.Rejection(
 ) {}
 
 export class ReleasePayload extends Domain.Command("ReleasePayload", {
-	target: GrabId,
+	input: { grab: GrabId },
 	middleware: [Session],
 	events: [PayloadReleased],
 	rejects: [StillObligated, NotDownloading, NotArrived, Forbidden],

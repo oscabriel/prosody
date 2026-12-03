@@ -10,8 +10,7 @@ export class AlignmentFailed extends Domain.Event("AlignmentFailed", {
 export class RecordAlignmentFailed extends Domain.Command(
 	"RecordAlignmentFailed",
 	{
-		target: WorkId,
-		input: { attempt: Schema.Int, reason: Schema.String },
+		input: { work: WorkId, attempt: Schema.Int, reason: Schema.String },
 		events: [AlignmentFailed],
 	}
 ) {}

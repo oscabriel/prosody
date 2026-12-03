@@ -8,7 +8,6 @@ export class DownloadProgressed extends Domain.Event("DownloadProgressed", {
 }) {}
 
 export class RecordProgress extends Domain.Command("RecordProgress", {
-	target: GrabId,
-	input: { percent: Schema.Int },
+	input: { grab: GrabId, percent: Schema.Int },
 	events: [DownloadProgressed],
 }) {}

@@ -8,7 +8,6 @@ export class CopyMade extends Domain.Event("CopyMade", {
 }) {}
 
 export class RecordCopy extends Domain.Command("RecordCopy", {
-	target: WorkId,
-	input: { attempt: Schema.Int, chapters: Schema.Int },
+	input: { work: WorkId, attempt: Schema.Int, chapters: Schema.Int },
 	events: [CopyMade],
 }) {}

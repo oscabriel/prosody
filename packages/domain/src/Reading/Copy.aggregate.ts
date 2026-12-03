@@ -31,6 +31,7 @@ export class Copy extends Domain.Aggregate("Copy", {
 	state: State,
 	initial: { edition: null, status: "none", attempt: 0 },
 	commands: [CopyEdition, RecordCopy, RecordCopyFailed, RemakeCopy],
+	keyOf: (cmd) => cmd.work,
 	decide: {
 		CopyEdition: (copy, cmd) =>
 			copy.edition?.kind === cmd.kind &&

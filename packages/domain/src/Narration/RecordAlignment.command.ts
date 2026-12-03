@@ -11,8 +11,8 @@ export class NarrationAligned extends Domain.Event("NarrationAligned", {
 }) {}
 
 export class RecordAlignment extends Domain.Command("RecordAlignment", {
-	target: WorkId,
 	input: {
+		work: WorkId,
 		attempt: Schema.Int,
 		sentences: Schema.Int,
 		matched: Schema.Int,

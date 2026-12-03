@@ -18,8 +18,11 @@ export const GrabbingLive = Grabbing.toLayer(
 
 		return Effect.fn("Grabbing")(function* ({ source, event }) {
 			yield* grabs.send(
-				event.grab,
-				new StartDownload({ work: source.id, release: event.release })
+				new StartDownload({
+					grab: event.grab,
+					work: source.id,
+					release: event.release,
+				})
 			);
 		});
 	})

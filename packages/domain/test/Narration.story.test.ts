@@ -75,7 +75,7 @@ const aligned = {
 describe("the narration", () => {
 	it.effect("a pair starts its first try, and the press is asked", () =>
 		story(
-			when(carl, new PairEditions(pair)),
+			when(new PairEditions({ work: carl.id, ...pair })),
 			then(
 				carl,
 				new EditionsPaired(pair),
@@ -96,7 +96,7 @@ describe("the narration", () => {
 				new EditionsPaired(pair),
 				new AlignmentStarted({ attempt: 1 })
 			),
-			when(carl, new PairEditions(pair)),
+			when(new PairEditions({ work: carl.id, ...pair })),
 			then(carl)
 		)
 	);
@@ -108,7 +108,7 @@ describe("the narration", () => {
 				new EditionsPaired(pair),
 				new AlignmentStarted({ attempt: 1 })
 			),
-			when(carl, new RecordAlignment({ attempt: 1, ...aligned })),
+			when(new RecordAlignment({ work: carl.id, attempt: 1, ...aligned })),
 			then(carl, new NarrationAligned(aligned)),
 			view(Shelf, SHELF, {
 				syncs: {
@@ -129,8 +129,8 @@ describe("the narration", () => {
 				new AlignmentStarted({ attempt: 1 })
 			),
 			when(
-				carl,
 				new RecordAlignmentFailed({
+					work: carl.id,
 					attempt: 1,
 					reason: "its audio is xHE-AAC, which ffmpeg can't decode whole",
 				})
@@ -153,9 +153,9 @@ describe("the narration", () => {
 				new AlignmentFailed({ reason: "the share dropped out" }),
 				new AlignmentStarted({ attempt: 2 })
 			),
-			when(carl, new RecordAlignment({ attempt: 1, ...aligned })),
+			when(new RecordAlignment({ work: carl.id, attempt: 1, ...aligned })),
 			then(carl),
-			when(carl, new ExpireAlignment({ attempt: 1 })),
+			when(new ExpireAlignment({ work: carl.id, attempt: 1 })),
 			then(carl)
 		)
 	);
@@ -169,7 +169,7 @@ describe("the narration", () => {
 				new AlignmentFailed({ reason: "the share dropped out" })
 			),
 			fromLaptop,
-			when(carl, new RealignNarration()),
+			when(new RealignNarration({ work: carl.id })),
 			then(carl, new AlignmentStarted({ attempt: 2 })),
 			call(Aligner.align, asked(2)),
 			succeed(Aligner.align, undefined),
@@ -187,7 +187,7 @@ describe("the narration", () => {
 				new AlignmentStarted({ attempt: 1 })
 			),
 			fromLaptop,
-			when(carl, new RealignNarration()),
+			when(new RealignNarration({ work: carl.id })),
 			rejected(new AlreadyAligning())
 		)
 	);
@@ -195,14 +195,14 @@ describe("the narration", () => {
 	it.effect("a work with no pair can't be aligned", () =>
 		story(
 			fromLaptop,
-			when(carl, new RealignNarration()),
+			when(new RealignNarration({ work: carl.id })),
 			rejected(new NotPaired())
 		)
 	);
 
 	it.effect("a press that never answers runs out of time", () =>
 		story(
-			when(carl, new PairEditions(pair)),
+			when(new PairEditions({ work: carl.id, ...pair })),
 			then(
 				carl,
 				new EditionsPaired(pair),
@@ -217,7 +217,7 @@ describe("the narration", () => {
 					reason: `the press did not answer within ${ALIGNMENT_WINDOW}`,
 				})
 			),
-			when(carl, new RecordAlignment({ attempt: 1, ...aligned })),
+			when(new RecordAlignment({ work: carl.id, attempt: 1, ...aligned })),
 			then(carl)
 		)
 	);

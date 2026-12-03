@@ -110,6 +110,10 @@ export default defineConfig({
 			rules: { "effecttsgo/strict-effect-provide": "off" },
 		},
 		{
+			files: ["packages/domain/src/**/*.external.ts"],
+			rules: { "effecttsgo/leaking-requirements": "off" },
+		},
+		{
 			files: ["packages/domain/src/**"],
 			rules: {
 				"no-restricted-imports": [

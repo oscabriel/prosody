@@ -11,7 +11,7 @@ export class NothingToCopy extends Domain.Rejection(
 ) {}
 
 export class RemakeCopy extends Domain.Command("RemakeCopy", {
-	target: WorkId,
+	input: { work: WorkId },
 	middleware: [Session],
 	events: [CopyStarted],
 	rejects: [NothingToCopy, Forbidden],

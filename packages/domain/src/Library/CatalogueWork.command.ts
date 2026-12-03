@@ -15,8 +15,8 @@ export class WorkCatalogued extends Domain.Event("WorkCatalogued", {
 }) {}
 
 export class CatalogueWork extends Domain.Command("CatalogueWork", {
-	target: WorkId,
 	input: {
+		work: WorkId,
 		title: Schema.String,
 		author: Schema.String,
 		shelfmark: Schema.NullOr(Shelfmark),

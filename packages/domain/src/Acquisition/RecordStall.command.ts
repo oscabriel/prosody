@@ -8,7 +8,6 @@ export class GrabStalled extends Domain.Event("GrabStalled", {
 }) {}
 
 export class RecordStall extends Domain.Command("RecordStall", {
-	target: GrabId,
-	input: { reason: Schema.String },
+	input: { grab: GrabId, reason: Schema.String },
 	events: [GrabStalled],
 }) {}

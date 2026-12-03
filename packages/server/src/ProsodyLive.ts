@@ -1,4 +1,5 @@
 import * as DomainCluster from "@alchemy.run/domain/EffectCluster";
+import * as Cluster from "@alchemy.run/effect-cluster";
 import * as ClusterDocker from "@alchemy.run/effect-cluster/Docker";
 import { Prosody, ProsodyHandlers } from "@prosody/domain/Prosody.model";
 import { Effect, Layer } from "effect";
@@ -35,9 +36,9 @@ export default Prosody.layer(ProsodyHandlers).pipe(
 			PressCopier
 		)
 	),
+	Layer.provide(DomainCluster.layerEntities()),
 	Layer.provide(
-		DomainCluster.layerEntities({
-			name: "Prosody",
+		Cluster.layerObjectHost("Prosody", {
 			main: import.meta.url,
 			pool: Runners,
 		})

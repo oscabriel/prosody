@@ -12,7 +12,7 @@ export class NotWanted extends Domain.Rejection(
 ) {}
 
 export class WithdrawWant extends Domain.Command("WithdrawWant", {
-	target: WorkId,
+	input: { work: WorkId },
 	middleware: [Session],
 	events: [WantWithdrawn],
 	rejects: [NotWanted, Forbidden],

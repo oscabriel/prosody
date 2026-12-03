@@ -34,8 +34,7 @@ export const clickedGrab = DeskPageDef.update(
 			? $.set(clearProblem($.model))
 					.run(
 						GrabRelease.make({
-							target: WorkId.make(work),
-							input: { release },
+							input: { work: WorkId.make(work), release },
 						}).pipe(Command.map(toOutcome))
 					)
 					.send(
@@ -46,7 +45,7 @@ export const clickedGrab = DeskPageDef.update(
 );
 
 const commandOf = (grab: string, move: GrabMove) => {
-	const args = { target: GrabId.make(grab), input: {} };
+	const args = { input: { grab: GrabId.make(grab) } };
 
 	return Match.value(move).pipe(
 		Match.when("resume", () =>

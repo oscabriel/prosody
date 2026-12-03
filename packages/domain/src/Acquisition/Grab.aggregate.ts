@@ -81,6 +81,7 @@ export class Grab extends Domain.Aggregate("Grab", {
 		RecordNotShelved,
 		ReleasePayload,
 	],
+	keyOf: (cmd) => cmd.grab,
 	decide: {
 		StartDownload: (grab, cmd) =>
 			grab.status === "none"

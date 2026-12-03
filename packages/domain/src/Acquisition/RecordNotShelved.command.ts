@@ -8,7 +8,6 @@ export class PayloadNotShelved extends Domain.Event("PayloadNotShelved", {
 }) {}
 
 export class RecordNotShelved extends Domain.Command("RecordNotShelved", {
-	target: GrabId,
-	input: { reason: Schema.String },
+	input: { grab: GrabId, reason: Schema.String },
 	events: [PayloadNotShelved],
 }) {}

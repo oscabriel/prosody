@@ -56,6 +56,7 @@ export class Work extends Domain.Aggregate("Work", {
 		pages: null,
 	},
 	commands: [CatalogueWork, ShelveEdition, CorrectTitle],
+	keyOf: (cmd) => cmd.work,
 	decide: {
 		CatalogueWork: (work, cmd) => {
 			const isFirst = !work.catalogued;

@@ -151,8 +151,11 @@ describe("wanting a book at the desk", () => {
 				})
 			).expectExact(
 				WantBook.make({
-					target: HAIL_MARY,
-					input: { title: "Project Hail Mary", author: "Andy Weir" },
+					input: {
+						work: HAIL_MARY,
+						title: "Project Hail Mary",
+						author: "Andy Weir",
+					},
 				})
 			);
 
@@ -207,7 +210,7 @@ describe("wanting a book at the desk", () => {
 			s.send(DeskPageMessage.ConfirmedAction())
 				.expectExact(
 					FocusOnDesk.make({ id: "tab-wants" }),
-					WithdrawWant.make({ target: HAIL_MARY, input: {} })
+					WithdrawWant.make({ input: { work: HAIL_MARY } })
 				)
 				.sent(HubKey, toast("Withdrew want"));
 
@@ -262,8 +265,11 @@ describe("correcting a title at the desk", () => {
 					.send(DeskPageMessage.SubmittedCorrection())
 					.expectExact(
 						CorrectTitle.make({
-							target: HAIL_MARY,
-							input: { title: "Project Hail Mary", author: "Andy Weir" },
+							input: {
+								work: HAIL_MARY,
+								title: "Project Hail Mary",
+								author: "Andy Weir",
+							},
 						}),
 						FocusOnDesk.make({ id: `correct-${HAIL_MARY}` })
 					)
@@ -330,7 +336,7 @@ describe("a grab at the desk", () => {
 				DeskPageMessage.ClickedGrab({ work: HAIL_MARY, release: "1_guid" })
 			)
 				.expectExact(
-					GrabRelease.make({ target: HAIL_MARY, input: { release: "1_guid" } })
+					GrabRelease.make({ input: { work: HAIL_MARY, release: "1_guid" } })
 				)
 				.sent(HubKey, toast("Grabbed Project Hail Mary"))
 				.resolve(GrabRelease, GrabReleaseOutcome.Succeeded(succeeded));
