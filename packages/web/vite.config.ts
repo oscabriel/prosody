@@ -96,7 +96,7 @@ export default defineConfig(({ mode }) => {
 
 	if (host !== "") {
 		server.allowedHosts = ["localhost", "127.0.0.1", host];
-		server.hmr = { clientPort: 443, host, protocol: "wss" };
+		server.ws = { clientPort: 443, host, protocol: "wss" };
 	}
 
 	return {
