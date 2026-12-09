@@ -1,10 +1,11 @@
 ---
-title: Adding books
+title: Add books
 summary: How to organise your library folders so Prosody discovers, pairs and shelves your books.
-order: 5
+section: Set up
+order: 6
 ---
 
-Prosody discovers books by walking your library directory. There is no upload form and no import button: place a file in the right folder and it appears on the shelf.
+Prosody discovers books by scanning (walking) your library directory. There is no upload form and no import button. Place a file in the right folder and it appears on the shelf.
 
 ## Folder layout
 
@@ -31,32 +32,32 @@ The filenames inside each title folder do not matter. If a folder holds more tha
 | Edition | File type | Folder |
 |---|---|---|
 | Text | `.epub` | `ebooks/<Author>/<Title>/` |
-| Audio | `.m4b` (AAC-LC) | `audiobooks/<Author>/<Title>/` |
+| Audio | `.m4b` (AAC-LC or MP3) | `audiobooks/<Author>/<Title>/` |
 | Pages | `.pdf` | `ebooks/<Author>/<Title>/` |
 
 - **Single editions work on their own.** An EPUB opens to read, an M4B plays by its chapters, and a PDF opens one page at a time.
 - **EPUB beats PDF.** If a title folder under `ebooks/` contains both an `.epub` and a `.pdf` (with no audiobook), Prosody uses the EPUB.
-- **Unsupported formats.** MOBI files, comic archives (CBZ/CBR) and loose folders of MP3s are ignored.
+- **Unsupported formats.** MOBI files, comic archives (CBZ and CBR) and loose folders of MP3s are ignored.
 
 ## Discovery and syncing
 
-The press walks the entire library when it starts and every five minutes after that. Any new folder appears on the shelf on the next walk:
+The press scans the entire library when it starts and every five minutes after that. Any new folder appears on the shelf on the next pass:
 
-- A **pair** (EPUB + M4B) starts syncing automatically. On the shelf it shows `Syncing…` until the press finishes. See [Syncing a book](/docs/syncing-a-book).
-- An **edition alone** is copied into a reading copy automatically. On the shelf it shows `Copying…` until the copy is ready, then opens to read (EPUB or PDF) or listen (M4B).
+- A **pair** (EPUB and M4B) starts syncing automatically. On the shelf it shows `Syncing…` until the press finishes. See [Syncing a book](/docs/syncing-a-book).
+- A **single-edition book** (called an edition alone in the [Glossary](/docs/words)) is built into a reading copy automatically. On the shelf it shows `Copying…` until the copy is ready, then opens to read (EPUB or PDF) or listen (M4B).
 
 ## Your files stay untouched
 
 For books already in your library, Prosody never moves, renames or modifies them. Everything it generates (marked text, rendered PDF pages, covers, timelines and audio copies) is written to `PROSODY_COPIES`, separate from your library.
 
-A library on a network share (such as NFS or SMB) is supported. If the share is temporarily unavailable during a walk, the press logs the unreadable folders and the shelf keeps what it already knows until the next successful walk.
+A library on a network share (such as NFS or SMB) is supported. If the share is temporarily unavailable during a scan, the press logs the unreadable folders and the shelf keeps what it already knows until the next successful pass.
 
 ## Mismatched folder names
 
-If the author or title folder is spelled differently under `ebooks/` and `audiobooks/`, Prosody treats them as two separate single-edition books. Rename one folder so both shelfmarks match exactly, and the next walk pairs them.
+If the author or title folder is spelled differently under `ebooks/` and `audiobooks/`, Prosody treats them as two separate single-edition books. Rename one folder so both shelfmarks match exactly, and the next scan pairs them.
 
-## The desk
+## The desk (admins only)
 
-**The desk** (next to **The shelf** in the top bar, or the **Desk** tab at the bottom on a phone) lets you keep a list of books you want. Enter a title and author and click **Want it**; Prosody looks up the book's details in public catalogues (Open Library, Audible and Audnexus) and lists it under **Wants** until you click **Withdraw** and confirm.
+**The desk** (visible to admins next to **The shelf** in the top bar, or on the **Desk** tab at the bottom on a phone) lets you keep a list of books you want. Enter a title and author and click **Want it**. Prosody looks up the book's details in public catalogues (Open Library, Audible and Audnexus) and lists it under **Wants**. You can use **Correct the title** before a book is shelved, or click **Withdraw** and confirm to remove it.
 
-The desk can also be configured to fetch books through external services you run yourself. That integration is optional and disabled by default; see `docs/acquiring/README.md` in the repository if you want to enable it.
+The desk can also be configured to fetch books through external services you run yourself. That integration is optional and disabled by default. See [`docs/acquiring/README.md`](https://github.com/oscabriel/prosody/blob/main/docs/acquiring/README.md) if you want to enable it.

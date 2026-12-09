@@ -1,7 +1,8 @@
 ---
 title: Syncing a book
 summary: What happens when Prosody aligns an EPUB with its audiobook, what the spot check verifies, and what each refusal message means.
-order: 6
+section: Read and listen
+order: 9
 ---
 
 When a work has both an `.epub` and an `.m4b` under the same `<Author>/<Title>`, the press aligns them automatically.
@@ -10,11 +11,11 @@ When a work has both an `.epub` and an `.m4b` under the same `<Author>/<Title>`,
 
 1. **Decode and check the audio.** The press probes the `.m4b` with `ffprobe` and decodes it with `ffmpeg`.
 2. **Listen once.** A speech model listens to the entire audiobook on the CPU. For a 21-hour book this takes roughly an hour on an 8-core CPU.
-3. **Align sentences.** Every sentence in the book's narrated sections is matched to its timestamps in the audio, leaving unread sentences unplaced.
+3. **Align sentences.** The aligner matches every sentence in the book's narrated sections to its timestamps in the audio, leaving unread sentences unplaced.
 4. **Spot check.** A second speech model (Whisper) listens to up to 40 placed sentences between 3 and 15 seconds long, spread across the book, and compares what it hears against the text. Each clip passes if the words match with at least 80% likeness, and at least three in four checked sentences must pass.
 5. **Publish the reading copy.** Once the spot check passes, the press writes the reading copy and the shelf marks the book `Synced`.
 
-Books are queued and processed one at a time in the order they arrive. Everything else on the shelf stays open while a book is syncing. Each alignment attempt has a six-hour deadline.
+Books are queued and processed one at a time in the order they arrive. Everything else on the shelf stays open while a book is syncing. Each alignment attempt has a six-hour deadline starting from when it is queued.
 
 For the technical details of each stage, see [How the aligner works](/docs/how-the-aligner-works).
 
@@ -22,13 +23,13 @@ For the technical details of each stage, see [How the aligner works](/docs/how-t
 
 Prosody skips front and back matter that narrators do not read: covers, title pages, copyright pages, tables of contents, indexes, glossaries, bibliographies, colophons and notes sections. They are not marked as missing sentences.
 
-Inside chapters, sentences that the narrator skipped (such as tables, code listings or figure captions) are left unaligned. They still display normally on the page; they simply do not highlight while audio plays.
+Inside chapters, sentences that the narrator skipped (such as tables, code listings or figure captions) are left unaligned. They still display normally on the page, and they do not highlight while audio plays.
 
 Expect a novel to place almost all of its sentences (97% to 99% in testing). A technical book places fewer because more of its text is never read aloud.
 
 ## When a sync is refused
 
-Prosody refuses an alignment rather than showing a highlight that drifts from the voice. When a sync fails, the shelf marks the book `Not synced`; opening it shows an **Align it again** button in the reading room with the refusal reason under **Technical details**.
+Prosody refuses an alignment rather than showing a highlight that drifts from the voice. When a sync fails, the shelf marks the book `Not synced`. For admins, opening the book shows an **Align it again** button in the reading room with the refusal reason under **Technical details**.
 
 | Reason shown in the room | What it means |
 |---|---|
@@ -39,32 +40,33 @@ Prosody refuses an alignment rather than showing a highlight that drifts from th
 | `no sentence was found in the audio` | None of the EPUB's sentences matched the recording (for example, mismatched books or an image-only EPUB). |
 | `no sentence was long enough to check` | No aligned sentence fell within the 3 to 15 second range required for the spot check. |
 | `the spot check heard the right words in only <n> of <m> sentences` | Fewer than three in four checked sentences matched. Common causes are an abridged audiobook or a different translation. |
-| `the press did not answer within 6 hours` | The alignment timed out before finishing. |
+| `the reading copy could not be written: the audio is <X> GB, and the archive holds 4` | The combined reading copy exceeds the 4 GB standard ZIP archive limit. |
+| `the press did not answer within 6 hours` | The alignment timed out before finishing (queue wait time counts toward the 6-hour limit). |
 
 ## Re-aligning a book
 
-What the speech model heard is saved in `PROSODY_COPIES` beside each reading copy (`heard-<bytes>.emissions`), so re-aligning an unchanged audio file skips listening and finishes in under a minute.
+Prosody saves the speech model's output in `PROSODY_COPIES` beside each reading copy (`heard-<bytes>.emissions`), so re-aligning an unchanged audio file skips listening and finishes in under a minute.
 
-As an admin, you can re-align a pair from its reading room while you are online:
+As an admin, you can re-align a pair from its reading room while online:
 
-- **A synced book:** open the book menu (**···**), expand **Synced**, click **Align it again…** and confirm. The book closes in that room until the press finishes, then reopens automatically.
-- **A `Not synced` book, or one whose reading copy predates the reading room format:** the room displays an **Align it again** button in place of the text.
+- **A synced book.** Open the book menu (**···**), expand **Synced**, click **Align it again…** and confirm. The book closes while the press rebuilds it, then reopens automatically.
+- **A `Not synced` book, or one whose reading copy predates the reading room format.** The room displays an **Align it again** button in place of the text.
 
-If a re-alignment fails, the previous reading copy is gone and the book is `Not synced` until a later try succeeds.
+If a re-alignment fails, the previous reading copy is gone and the book stays `Not synced` until a later try succeeds.
 
 ## Making a reading copy again
 
-Single-edition books (text alone, audio alone or printed pages) also have a reading copy built by the press. You may want to make one again after a Prosody update, for example so an older text-only book gets per-section sentence counts and starts showing reading progress on the shelf, or so a copy built before cover support gains its cover.
+Single-edition books (text alone, audio alone or printed pages) also have a reading copy built by the press. You may want to make one again after a Prosody update, for example so an older text-only book gains per-section sentence counts and starts showing reading progress on the shelf, or so a copy built before cover support gains its cover.
 
-As an admin while online, you can make an edition alone's reading copy again from its reading room:
+As an admin while online, you can rebuild the reading copy for a single-edition book from its reading room:
 
-- **An open book:** open the book menu (**···**), expand **Reading copy**, click **Make it again…** and confirm. The current reading copy is removed while the press builds a new one; the book closes in that room and reopens automatically when the press finishes.
-- **A `Not copied` book, or one not made yet:** the room displays a **Make it now** button (with the failure reason under **Technical details** if a previous try failed).
+- **An open book.** Open the book menu (**···**), expand **Reading copy**, click **Make it again…** and confirm. The current reading copy is removed while the press builds a new one. The book closes and reopens automatically once the press finishes.
+- **A `Not copied` book, or one not made yet.** The room displays a **Make it now** button (with the failure reason under **Technical details** if a previous try failed).
 
 If the try fails, the previous reading copy is gone and the book is marked `Not copied` until a later try succeeds.
 
 ## Audio format requirements
 
-- **One `.m4b` per book in AAC-LC.** Most DRM-free audiobook stores provide this format.
+- **One `.m4b` per book in AAC-LC (or MP3).** Most DRM-free audiobook stores provide AAC-LC.
 - **No xHE-AAC.** Files encoded in xHE-AAC are refused rather than partially decoded.
 - **Multi-file MP3s must be combined.** Join chapter MP3s into a single AAC-LC `.m4b` before placing the book in `audiobooks/`.

@@ -12,6 +12,7 @@ export interface Page {
 	readonly slug: string;
 	readonly title: string;
 	readonly summary: string;
+	readonly section: string;
 	readonly order: number;
 	readonly date: string;
 	readonly document: Markdown.Document;
@@ -30,12 +31,13 @@ const about = Schema.decodeUnknownSync(Frontmatter);
 
 const pagesOf = (written: Readonly<Record<string, Written>>): Array<Page> =>
 	Object.entries(written).map(([path, file]) => {
-		const { title, summary, order, date } = about(file.frontmatter);
+		const { title, summary, section, order, date } = about(file.frontmatter);
 
 		return {
 			slug: path.slice(path.lastIndexOf("/") + 1, -".md".length),
 			title,
 			summary,
+			section: section ?? "",
 			order: order ?? 0,
 			date: date ?? "",
 			document: Markdown.decodeDocument(file.default),

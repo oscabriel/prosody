@@ -3,7 +3,7 @@ import type { Html } from "effect/ui/html";
 import { SiteMessage } from "./Model.ts";
 import type { Listening } from "./Model.ts";
 import { AUDIO, LENGTH, PASSAGE } from "./Passage.ts";
-import { Listen, PLAYER } from "./Player.ts";
+import { Listen, PLAYER, PROGRESS_FILL, RoomKeys, Scrub } from "./Player.ts";
 
 const clockOf = (seconds: number): string => {
 	const whole = Math.max(0, Math.floor(seconds));
@@ -16,8 +16,8 @@ const stateOf = (index: number, sentence: number | null): string =>
 
 const iconOf = (h: Html.H<SiteMessage>) =>
 	h.svg.attrs({
-		width: "18",
-		height: "18",
+		width: "16",
+		height: "16",
 		viewBox: "0 0 24 24",
 		fill: "currentColor",
 		"aria-hidden": "true",
@@ -43,72 +43,174 @@ const pauseIcon = (h: Html.H<SiteMessage>) =>
 		})
 	);
 
+const spinnerIcon = (h: Html.H<SiteMessage>) =>
+	h.svg
+		.class("play-spinner")
+		.attrs({
+			width: "16",
+			height: "16",
+			viewBox: "0 0 24 24",
+			fill: "none",
+			stroke: "currentColor",
+			"stroke-width": "2.4",
+			"stroke-linecap": "round",
+			"aria-hidden": "true",
+		})
+		.children(h.path.attr("d", "M12 3a9 9 0 0 1 9 9"));
+
+const BUTTON_LABELS: Record<Listening["status"], string> = {
+	playing: "Pause",
+	loading: "Loading",
+	ended: "Replay",
+	error: "Try again",
+	idle: "Listen",
+	paused: "Listen",
+};
+
+const buttonLabelOf = (listening: Listening): string =>
+	BUTTON_LABELS[listening.status];
+
+const statusLineOf = (listening: Listening): string => {
+	const current = (listening.sentence ?? 0) + 1;
+	const count = PASSAGE.length;
+
+	const lines: Record<Listening["status"], string> = {
+		playing: `Playing · Sentence ${current} of ${count}`,
+		loading: "Loading audio…",
+		ended: "Passage finished",
+		error: "Audio could not load. Check your connection and try again.",
+		paused: `Paused · Sentence ${current} of ${count}`,
+		idle: `Sentence ${current} of ${count} · Ready to listen`,
+	};
+
+	return lines[listening.status];
+};
+
+const controlIconOf = (h: Html.H<SiteMessage>, listening: Listening) => {
+	if (listening.status === "playing") {
+		return pauseIcon(h);
+	}
+
+	if (listening.status === "loading") {
+		return spinnerIcon(h);
+	}
+
+	return playIcon(h);
+};
+
 export const roomView = (h: Html.H<SiteMessage>, listening: Listening) => {
+	const isPlaying = listening.status === "playing";
+	const isLoading = listening.status === "loading";
 	const progress = Math.min(1, Math.max(0, listening.time / LENGTH));
 	const remaining = Math.max(0, LENGTH - listening.time);
+	const buttonLabel = buttonLabelOf(listening);
 
-	return h.figure.class("room").children(
-		h.div
-			.class("room-head")
-			.children(
-				h.p.class("room-book").children("Moby-Dick"),
-				h.p.class("room-chapter").children("Chapter 1: Loomings")
-			),
-		h.p
-			.class(
-				"passage",
-				listening.isPlaying && "is-playing",
-				listening.sentence !== null && "has-active"
-			)
-			.children(
-				PASSAGE.flatMap((spoken, index) => [
-					h.span
-						.class("sentence")
-						.attr("data-state", stateOf(index, listening.sentence))
-						.on("click", SiteMessage.ClickedSentence({ index }))
-						.children(spoken.text),
-					" ",
-				])
-			),
-		h.div.class("room-dock").children(
+	return h.figure
+		.class("room")
+		.onMount(RoomKeys())
+		.children(
 			h.div
-				.class("room-progress")
-				.attr("aria-hidden", "true")
+				.class("room-head")
 				.children(
-					h.div
-						.class("room-progress-fill")
-						.style({ "--progress": String(progress) })
+					h.p.class("room-book").children("Moby-Dick"),
+					h.p.class("room-chapter").children("Chapter 1: Loomings")
 				),
-			h.div.class("room-dock-row").children(
-				h.button
-					.attr("type", "button")
-					.class("play")
-					.attr("aria-label", listening.isPlaying ? "Pause" : "Listen")
-					.on("click", SiteMessage.ClickedPlay())
-					.children(listening.isPlaying ? pauseIcon(h) : playIcon(h)),
-				h.div
-					.class("room-dock-meta")
-					.children(
-						h.p.class("room-dock-title").children("Chapter 1: Loomings"),
+			h.p
+				.class(
+					"passage",
+					isPlaying && "is-playing",
+					listening.sentence !== null && "has-active"
+				)
+				.children(
+					PASSAGE.flatMap((spoken, index) => {
+						const state = stateOf(index, listening.sentence);
+
+						return [
+							h.span
+								.class("sentence")
+								.attrs(
+									state === "spoken"
+										? {
+												role: "button",
+												tabindex: "0",
+												"data-state": state,
+												"data-index": String(index),
+												"aria-current": "true",
+											}
+										: {
+												role: "button",
+												tabindex: "0",
+												"data-state": state,
+												"data-index": String(index),
+											}
+								)
+								.on("click", SiteMessage.ClickedSentence({ index }))
+								.children(spoken.text),
+							" ",
+						];
+					})
+				),
+			h.div.class("room-dock").children(
+				h.div.class("room-scrubber-wrap").children(
+					h.div
+						.class("room-progress")
+						.attr("aria-hidden", "true")
+						.children(
+							h.div
+								.id(PROGRESS_FILL)
+								.class("room-progress-fill")
+								.style({ transform: `scaleX(${String(progress)})` })
+						),
+					h.input
+						.class("room-scrubber")
+						.attrs({
+							type: "range",
+							min: "0",
+							max: String(LENGTH),
+							step: "0.1",
+							"aria-label": "Seek Moby-Dick audio",
+							"aria-valuetext": `${clockOf(listening.time)} of ${clockOf(LENGTH)}`,
+						})
+						.value(String(listening.time))
+						.onMount(Scrub())
+				),
+				h.div.class("room-dock-row").children(
+					h.button
+						.attrs(
+							isLoading
+								? { type: "button", "aria-busy": "true" }
+								: { type: "button" }
+						)
+						.class("play")
+						.on("click", SiteMessage.ClickedPlay())
+						.children(controlIconOf(h, listening), h.span(buttonLabel)),
+					h.div.class("room-dock-meta").children(
+						h.p
+							.class(
+								"room-dock-title",
+								listening.status === "error" && "is-error"
+							)
+							.attr("aria-live", "polite")
+							.children(statusLineOf(listening)),
 						h.p
 							.class("room-dock-clock")
 							.children(
 								`${clockOf(listening.time)} · ${clockOf(remaining)} left`
 							)
 					),
-				h.p
-					.class("hint")
-					.children(
-						"Tap any sentence to jump straight to that point in the audio."
-					)
+					h.p
+						.class("hint")
+						.children(
+							"Select any sentence to jump there, or use left and right arrow keys."
+						)
+				)
+			),
+			h.audio
+				.id(PLAYER)
+				.attrs({ src: AUDIO, preload: "none", controls: "controls" })
+				.onMount(Listen()),
+			h.figcaption(
+				"Live output from Prosody's aligner on public-domain sources: Project Gutenberg's text of Moby-Dick and Stewart Wills's LibriVox recording."
 			)
-		),
-		h.audio
-			.id(PLAYER)
-			.attrs({ src: AUDIO, preload: "metadata" })
-			.onMount(Listen()),
-		h.figcaption(
-			"Live output from Prosody’s aligner on public-domain sources: Project Gutenberg’s text of Moby-Dick and Stewart Wills’s LibriVox recording."
-		)
-	);
+		);
 };

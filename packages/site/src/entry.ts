@@ -28,8 +28,8 @@ const Hydrated = Layer.unwrap(
 		BrowserRouter.layer({
 			routes: AppRoute,
 			scroll: true,
-			focus: false,
-			announce: false,
+			focus: true,
+			announce: true,
 		}),
 	])
 );

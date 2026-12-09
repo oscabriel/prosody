@@ -6,7 +6,15 @@ import { Locator } from "effect/ui/testing";
 
 import { SiteMessage } from "../src/Model.ts";
 import { PASSAGE } from "../src/Passage.ts";
-import { Listen, Pause, Play, PlayFrom } from "../src/Player.ts";
+import {
+	Listen,
+	Pause,
+	Play,
+	PlayFrom,
+	RoomKeys,
+	Scrub,
+	Seek,
+} from "../src/Player.ts";
 import { AppRoute } from "../src/Route.ts";
 import { siteOf } from "../src/Site.ts";
 import { ON_DISK } from "./OnDisk.ts";
@@ -18,6 +26,8 @@ const sentence = (index: number) =>
 
 const clock = Locator.className("room-dock-clock");
 
+const status = Locator.className("room-dock-title");
+
 const ROUTER = "effect/ui/Router";
 
 describe("the reading room on the front page", () => {
@@ -25,7 +35,11 @@ describe("the reading room on the front page", () => {
 		Effect.gen(function* () {
 			const s = yield* HtmlScene.make(Site, { route: AppRoute.Home() });
 
-			s.expectMount(Listen())
+			s.expectMount(RoomKeys())
+				.expectMount(Scrub())
+				.expectMount(Listen())
+				.expect(sentence(0))
+				.toHaveAttribute("data-state", "spoken")
 				.click(sentence(1))
 				.expectExact(PlayFrom.make({ time: 2.23 }))
 				.resolve(PlayFrom, Component.noop)
@@ -36,26 +50,49 @@ describe("the reading room on the front page", () => {
 		})
 	);
 
-	it.effect("follows the audio as it plays", () =>
+	it.effect("follows the audio as it plays and scrubs on seek", () =>
 		Effect.gen(function* () {
 			const s = yield* HtmlScene.make(Site, { route: AppRoute.Home() });
 
-			s.expectMount(Listen())
+			s.expectMount(RoomKeys())
+				.expectMount(Scrub())
+				.expectMount(Listen())
 				.mounted(Listen, SiteMessage.Played())
 				.expect(Locator.className("passage"))
-				.toHaveAttribute("class", "passage is-playing")
+				.toHaveAttribute("class", "passage is-playing has-active")
 				.mounted(Listen, SiteMessage.Ticked({ time: 2.3 }))
 				.expect(sentence(1))
 				.toHaveAttribute("data-state", "spoken")
-				.expect(Locator.className("passage"))
-				.toHaveAttribute("class", "passage is-playing has-active")
 				.expect(clock)
 				.toHaveText("0:02 · 1:15 left")
-				.click(Locator.attr("aria-label", "Pause"))
+				.mounted(Scrub, SiteMessage.Scrubbed({ time: 56 }))
+				.expectExact(Seek.make({ time: 56 }))
+				.resolve(Seek, Component.noop)
+				.expect(sentence(4))
+				.toHaveAttribute("data-state", "spoken")
+				.click(Locator.className("play"))
 				.expectExact(Pause)
 				.resolve(Pause, Component.noop)
 				.mounted(Listen, SiteMessage.Paused())
-				.click(Locator.attr("aria-label", "Listen"))
+				.click(Locator.className("play"))
+				.expectExact(Play)
+				.resolve(Play, Component.noop);
+		})
+	);
+
+	it.effect("surfaces an audio failure and lets the reader retry", () =>
+		Effect.gen(function* () {
+			const s = yield* HtmlScene.make(Site, { route: AppRoute.Home() });
+
+			s.expectMount(RoomKeys())
+				.expectMount(Scrub())
+				.expectMount(Listen())
+				.mounted(Listen, SiteMessage.Failed())
+				.expect(status)
+				.toHaveText(
+					"Audio could not load. Check your connection and try again."
+				)
+				.click(Locator.className("play"))
 				.expectExact(Play)
 				.resolve(Play, Component.noop);
 		})
@@ -65,7 +102,9 @@ describe("the reading room on the front page", () => {
 		Effect.gen(function* () {
 			const s = yield* HtmlScene.make(Site, { route: AppRoute.Home() });
 
-			s.expectMount(Listen())
+			s.expectMount(RoomKeys())
+				.expectMount(Scrub())
+				.expectMount(Listen())
 				.mounted(Listen, SiteMessage.Ticked({ time: 60 }))
 				.expect(sentence(5))
 				.toHaveAttribute("data-state", "spoken")
@@ -79,9 +118,13 @@ describe("the reading room on the front page", () => {
 					ROUTER,
 					SiteMessage.ChangedRoute({ route: AppRoute.Home() })
 				)
+				.expectMount(RoomKeys())
+				.expectMount(Scrub())
 				.expectMount(Listen())
 				.expect(sentence(5))
 				.toHaveAttribute("data-state", "quiet")
+				.expect(sentence(0))
+				.toHaveAttribute("data-state", "spoken")
 				.expect(clock)
 				.toHaveText("0:00 · 1:17 left");
 		})

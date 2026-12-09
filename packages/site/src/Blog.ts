@@ -33,9 +33,7 @@ export const blogView = (h: Html.H<SiteMessage>, posts: ReadonlyArray<Page>) =>
 			h.h1("Blog"),
 			h.p
 				.class("lede")
-				.children(
-					"Notes on building Prosody, and what changes in each release."
-				),
+				.children("Notes on building Prosody and measuring how it works."),
 			h.ol
 				.class("posts")
 				.children(

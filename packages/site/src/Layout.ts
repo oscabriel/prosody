@@ -18,18 +18,28 @@ const linkView = (
 	text: string,
 	isHere: boolean
 ) =>
-	h.a.attrs({ href, "aria-current": isHere ? "page" : "false" }).children(text);
+	h.a
+		.attrs(isHere ? { href, "aria-current": "page" } : { href })
+		.children(text);
+
+const sourceLinkView = (h: Html.H<SiteMessage>) =>
+	h.a
+		.attrs({ href: SOURCE, rel: "noopener noreferrer" })
+		.children(
+			"Source",
+			h.span.class("ext").attr("aria-hidden", "true").children(" ↗")
+		);
 
 const headView = (h: Html.H<SiteMessage>, route: AppRoute) =>
 	h.header.class("head").children(
 		h.a.attr("href", homeHref).class("wordmark").children("Prosody"),
 		h.nav
-			.class("label")
+			.class("nav")
 			.attr("aria-label", "Site")
 			.children(
 				linkView(h, docsHref, "Docs", isDocs(route)),
 				linkView(h, blogHref, "Blog", isBlog(route)),
-				h.a.attr("href", SOURCE).children("Source")
+				sourceLinkView(h)
 			)
 	);
 
@@ -41,12 +51,12 @@ const footView = (h: Html.H<SiteMessage>) =>
 				"Prosody is open-source software under the MIT licence. Self-hosted on your own machine."
 			),
 			h.nav
-				.class("label")
+				.class("nav")
 				.attr("aria-label", "More")
 				.children(
 					h.a.attr("href", docsHref).children("Docs"),
 					h.a.attr("href", blogHref).children("Blog"),
-					h.a.attr("href", SOURCE).children("Source")
+					sourceLinkView(h)
 				)
 		);
 
@@ -57,4 +67,9 @@ export const pageView = (
 ) =>
 	h.div
 		.class("site")
-		.children(headView(h, route), h.main.children(content), footView(h));
+		.children(
+			h.a.attr("href", "#main").class("skip").children("Skip to content"),
+			headView(h, route),
+			h.main.id("main").attr("tabindex", "-1").children(content),
+			footView(h)
+		);
