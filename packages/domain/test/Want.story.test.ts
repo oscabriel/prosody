@@ -2,7 +2,12 @@ import { Story } from "@alchemy.run/domain/Story";
 import { assert, describe, it } from "@effect/vitest";
 
 import { Downloads } from "../src/Acquisition/Downloads.external.ts";
+import {
+	GrabRelease,
+	ReleaseNotOffered,
+} from "../src/Acquisition/GrabRelease.command.ts";
 import { Indexer, IndexerFailed } from "../src/Acquisition/Indexer.external.ts";
+import { WantNamed } from "../src/Acquisition/NameWant.command.ts";
 import {
 	OfferReleases,
 	ReleasesOffered,
@@ -16,6 +21,7 @@ import { SearchAgain } from "../src/Acquisition/SearchAgain.command.ts";
 import { Want } from "../src/Acquisition/Want.aggregate.ts";
 import {
 	BookWanted,
+	EmptySearch,
 	SearchStarted,
 	WantBook,
 } from "../src/Acquisition/WantBook.command.ts";
@@ -27,6 +33,10 @@ import {
 } from "../src/Acquisition/WithdrawWant.command.ts";
 import { Actor } from "../src/Actor.context.ts";
 import { WorkCatalogued } from "../src/Library/CatalogueWork.command.ts";
+import {
+	CorrectTitle,
+	TitleCorrected,
+} from "../src/Library/CorrectTitle.command.ts";
 import { Metadata } from "../src/Library/Metadata.external.ts";
 import { SHELF, Shelf } from "../src/Library/Shelf.view.ts";
 import { Stacks } from "../src/Library/Stacks.external.ts";
@@ -259,6 +269,418 @@ describe("a book you want", () => {
 			rejected(new NotWanted()),
 			when(new SearchAgain({ work: hailMary.id })),
 			rejected(new NotWanted())
+		)
+	);
+});
+
+const piranesi = Want.ref("w-piranesi");
+
+const piranesiWork = Work.ref("w-piranesi");
+
+const translation: Release = {
+	...audiobook,
+	id: "https://tracker.example/t/2",
+	title: "Piranesi - Susanna Clarke [EPUB]",
+	kind: "text",
+	bytes: 1_204_331,
+};
+
+const deskEntry = {
+	at: NEW_YEAR,
+	note: "",
+	offers: [],
+	grabbed: [],
+};
+
+describe("a book you want by its title or its author alone", () => {
+	for (const asked of [
+		{ title: "Piranesi", author: "" },
+		{ title: "", author: "Susanna Clarke" },
+	]) {
+		it.effect(
+			`is searched for and catalogued as ${asked.title || asked.author} alone, with nothing guessed`,
+			() =>
+				story(
+					fromLaptop,
+					when(
+						new WantBook({
+							work: piranesi.id,
+							title: `  ${asked.title} `,
+							author: ` ${asked.author}  `,
+						})
+					),
+					then(
+						piranesi,
+						new BookWanted(asked),
+						new SearchStarted({ search: 1 })
+					),
+					then(
+						piranesiWork,
+						new WorkCatalogued({ ...asked, shelfmark: null, description: null })
+					),
+					call(Indexer.search, asked),
+					succeed(Indexer.search, { releases: [translation] }),
+					then(piranesi, new ReleasesOffered({ releases: [translation] })),
+					view(Wanted, SHELF, {
+						wants: {
+							"w-piranesi": {
+								...asked,
+								...deskEntry,
+								state: "offered",
+								offers: [translation],
+							},
+						},
+						catalogue: {},
+					}),
+					when(new SearchAgain({ work: piranesi.id })),
+					then(piranesi, new SearchStarted({ search: 2 })),
+					call(Indexer.search, asked),
+					succeed(Indexer.search, { releases: [] }),
+					then(piranesi, new ReleasesOffered({ releases: [] }))
+				)
+		);
+	}
+
+	it.effect("is not wanted with neither a title nor an author", () =>
+		story(
+			fromLaptop,
+			when(new WantBook({ work: piranesi.id, title: "  ", author: "\t" })),
+			rejected(new EmptySearch()),
+			then(piranesi),
+			view(Wanted, SHELF, Story.none)
+		)
+	);
+
+	it.effect(
+		"is named as corrected, and searched for again by its corrected name",
+		() =>
+			story(
+				fromLaptop,
+				given(
+					piranesi,
+					new BookWanted({ title: "Piranesi", author: "" }),
+					new SearchStarted({ search: 1 }),
+					new ReleasesOffered({ releases: [translation] })
+				),
+				given(
+					piranesiWork,
+					new WorkCatalogued({
+						title: "Piranesi",
+						author: "",
+						shelfmark: null,
+						description: null,
+					})
+				),
+				when(
+					new CorrectTitle({
+						work: piranesi.id,
+						title: "Piranesi",
+						author: "Susanna Clarke",
+					})
+				),
+				then(
+					piranesiWork,
+					new TitleCorrected({ title: "Piranesi", author: "Susanna Clarke" })
+				),
+				then(
+					piranesi,
+					new WantNamed({ title: "Piranesi", author: "Susanna Clarke" })
+				),
+				view(Wanted, SHELF, {
+					wants: {
+						"w-piranesi": {
+							...deskEntry,
+							title: "Piranesi",
+							author: "Susanna Clarke",
+							state: "offered",
+							offers: [translation],
+						},
+					},
+					catalogue: {},
+				}),
+				when(
+					new CorrectTitle({
+						work: piranesi.id,
+						title: "Piranesi",
+						author: "Susanna Clarke",
+					})
+				),
+				then(
+					piranesiWork,
+					new TitleCorrected({ title: "Piranesi", author: "Susanna Clarke" })
+				),
+				then(piranesi),
+				when(new SearchAgain({ work: piranesi.id })),
+				then(piranesi, new SearchStarted({ search: 2 })),
+				call(Indexer.search, { title: "Piranesi", author: "Susanna Clarke" }),
+				succeed(Indexer.search, { releases: [translation] }),
+				then(piranesi, new ReleasesOffered({ releases: [translation] }))
+			)
+	);
+
+	it.effect("is not named once it is withdrawn", () =>
+		story(
+			fromLaptop,
+			given(
+				piranesi,
+				new BookWanted({ title: "Piranesi", author: "" }),
+				new SearchStarted({ search: 1 }),
+				new WantWithdrawn()
+			),
+			given(
+				piranesiWork,
+				new WorkCatalogued({
+					title: "Piranesi",
+					author: "",
+					shelfmark: null,
+					description: null,
+				})
+			),
+			when(
+				new CorrectTitle({
+					work: piranesi.id,
+					title: "Piranesi",
+					author: "Susanna Clarke",
+				})
+			),
+			then(
+				piranesiWork,
+				new TitleCorrected({ title: "Piranesi", author: "Susanna Clarke" })
+			),
+			then(piranesi)
+		)
+	);
+});
+
+describe("a book's first search", () => {
+	it.effect(
+		"is for the book as you asked for it, however it is catalogued",
+		() =>
+			story(
+				fromLaptop,
+				given(
+					Work.ref("w-hailmary"),
+					new WorkCatalogued({ ...book, shelfmark: null, description })
+				),
+				when(
+					new WantBook({
+						work: hailMary.id,
+						title: "hail mary",
+						author: "weir",
+					})
+				),
+				then(
+					hailMary,
+					new BookWanted({ title: "hail mary", author: "weir" }),
+					new SearchStarted({ search: 1 })
+				),
+				call(Metadata.describe, { title: "hail mary", author: "weir" }),
+				succeed(Metadata.describe, { ...book, description }),
+				then(Work.ref("w-hailmary")),
+				call(Indexer.search, { title: "hail mary", author: "weir" }),
+				succeed(Indexer.search, { releases: [] }),
+				then(hailMary, new ReleasesOffered({ releases: [] }))
+			)
+	);
+});
+
+describe("repeating a search", () => {
+	it.effect(
+		"does not reuse a previous correction when a withdrawn id is wanted again",
+		() =>
+			story(
+				fromLaptop,
+				given(
+					hailMary,
+					wanted,
+					new SearchStarted({ search: 1 }),
+					new WantWithdrawn()
+				),
+				given(
+					Work.ref("w-hailmary"),
+					new WorkCatalogued({ ...book, shelfmark: null, description }),
+					new TitleCorrected(book)
+				),
+				when(new WantBook({ work: hailMary.id, title: "", author: "Weir" })),
+				then(
+					hailMary,
+					new BookWanted({ title: "", author: "Weir" }),
+					new SearchStarted({ search: 2 })
+				),
+				then(Work.ref("w-hailmary")),
+				call(Indexer.search, { title: "", author: "Weir" }),
+				succeed(Indexer.search, { releases: [] }),
+				then(hailMary, new ReleasesOffered({ releases: [] })),
+				when(new SearchAgain({ work: hailMary.id })),
+				then(hailMary, new SearchStarted({ search: 3 })),
+				call(Indexer.search, { title: "", author: "Weir" }),
+				succeed(Indexer.search, { releases: [] }),
+				then(hailMary, new ReleasesOffered({ releases: [] }))
+			)
+	);
+
+	it.effect(
+		"keeps the typed words when only the catalogue completed them",
+		() =>
+			story(
+				fromLaptop,
+				given(
+					hailMary,
+					new BookWanted({ title: "hail mary", author: "weir" }),
+					new SearchStarted({ search: 1 })
+				),
+				given(
+					Work.ref("w-hailmary"),
+					new WorkCatalogued({ ...book, shelfmark: null, description })
+				),
+				when(new SearchAgain({ work: hailMary.id })),
+				then(hailMary, new SearchStarted({ search: 2 })),
+				call(Indexer.search, { title: "hail mary", author: "weir" }),
+				succeed(Indexer.search, { releases: [] }),
+				then(hailMary, new ReleasesOffered({ releases: [] }))
+			)
+	);
+});
+
+describe("a book you wanted before wants took corrections", () => {
+	it.effect(
+		"keeps the original words when an older work has no stored names",
+		() =>
+			story(
+				fromLaptop,
+				given(hailMary, wanted, new SearchStarted({ search: 1 })),
+				given(
+					Work.ref("w-hailmary"),
+					new WorkCatalogued({
+						title: "",
+						author: "",
+						shelfmark: null,
+						description: null,
+					})
+				),
+				when(new SearchAgain({ work: hailMary.id })),
+				then(hailMary, new SearchStarted({ search: 2 })),
+				call(Indexer.search, book),
+				succeed(Indexer.search, { releases: [] }),
+				then(hailMary, new ReleasesOffered({ releases: [] }))
+			)
+	);
+
+	it.effect("is searched for again by the title it was corrected to", () =>
+		story(
+			fromLaptop,
+			given(
+				hailMary,
+				new BookWanted({ title: "hail mary", author: "weir" }),
+				new SearchStarted({ search: 1 }),
+				new ReleasesOffered({ releases: [] })
+			),
+			given(
+				Work.ref("w-hailmary"),
+				new WorkCatalogued({
+					title: "Hail Mary",
+					author: "weir",
+					shelfmark: null,
+					description: null,
+				}),
+				new TitleCorrected(book)
+			),
+			when(new SearchAgain({ work: hailMary.id })),
+			then(hailMary, new SearchStarted({ search: 2 })),
+			call(Indexer.search, book),
+			succeed(Indexer.search, { releases: [audiobook] }),
+			then(hailMary, new ReleasesOffered({ releases: [audiobook] }))
+		)
+	);
+});
+
+describe("an answer from the Indexer", () => {
+	const partly = "Bookish did not answer. Showing what the rest found.";
+
+	it.effect("retires the previous offers even if a retry fails", () =>
+		story(
+			fromLaptop,
+			given(
+				hailMary,
+				wanted,
+				new SearchStarted({ search: 1 }),
+				new ReleasesOffered({ releases: [audiobook] })
+			),
+			when(new SearchAgain({ work: hailMary.id })),
+			then(hailMary, new SearchStarted({ search: 2 })),
+			view(Wanted, SHELF, ({ wants }) => {
+				assert.deepStrictEqual(wants["w-hailmary"]?.offers, []);
+			}),
+			call(Indexer.search, book),
+			fail(Indexer.search, new IndexerFailed({ reason: "No answer" })),
+			then(hailMary, new SearchFailed({ reason: "No answer" })),
+			when(new GrabRelease({ work: hailMary.id, release: audiobook.id })),
+			rejected(new ReleaseNotOffered())
+		)
+	);
+
+	it.effect("keeps the note it came with, beside what it found", () =>
+		story(
+			fromLaptop,
+			when(new WantBook({ work: hailMary.id, ...book })),
+			then(hailMary, wanted, new SearchStarted({ search: 1 })),
+			...described,
+			call(Indexer.search, book),
+			succeed(Indexer.search, { releases: [audiobook], note: partly }),
+			then(
+				hailMary,
+				new ReleasesOffered({ releases: [audiobook], note: partly })
+			),
+			view(Wanted, SHELF, ({ wants }) => {
+				assert.deepStrictEqual(wants["w-hailmary"], {
+					...book,
+					...deskEntry,
+					state: "offered",
+					note: partly,
+					offers: [audiobook],
+				});
+			}),
+			when(new SearchAgain({ work: hailMary.id })),
+			then(hailMary, new SearchStarted({ search: 2 })),
+			view(Wanted, SHELF, ({ wants }) => {
+				assert.strictEqual(wants["w-hailmary"]?.state, "searching");
+				assert.strictEqual(wants["w-hailmary"]?.note, "");
+			}),
+			call(Indexer.search, book),
+			succeed(Indexer.search, { releases: [audiobook], note: "" }),
+			then(hailMary, new ReleasesOffered({ releases: [audiobook] })),
+			view(Wanted, SHELF, ({ wants }) => {
+				assert.strictEqual(wants["w-hailmary"]?.note, "");
+			})
+		)
+	);
+
+	it.effect("to an earlier search is not taken, nor its note", () =>
+		story(
+			fromLaptop,
+			given(
+				hailMary,
+				wanted,
+				new SearchStarted({ search: 1 }),
+				new ReleasesOffered({ releases: [] })
+			),
+			when(new SearchAgain({ work: hailMary.id })),
+			then(hailMary, new SearchStarted({ search: 2 })),
+			call(Indexer.search, book),
+			when(new SearchAgain({ work: hailMary.id })),
+			then(hailMary, new SearchStarted({ search: 3 })),
+			succeed(Indexer.search, { releases: [audiobook], note: partly }),
+			then(hailMary),
+			call(Indexer.search, book),
+			succeed(Indexer.search, { releases: [] }),
+			then(hailMary, new ReleasesOffered({ releases: [] })),
+			view(Wanted, SHELF, ({ wants }) => {
+				assert.deepStrictEqual(wants["w-hailmary"], {
+					...book,
+					...deskEntry,
+					state: "offered",
+				});
+			})
 		)
 	);
 });

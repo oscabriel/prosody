@@ -7,8 +7,14 @@ The terms Prosody uses for fetching a wanted book, from searching to shelving an
 ### Wanting and grabbing
 
 **Search**:
-One numbered request to the Indexer for a want. Only the answer matching the want's latest search number is accepted; earlier answers and answers for withdrawn wants are ignored.
+One numbered request to the Indexer for a want, using its title, author, or both. Only the answer matching the want's latest search number is accepted; earlier answers and answers for withdrawn wants are ignored.
 _Avoid_: Query, lookup
+
+**Search note**:
+A warning on a search that returned an answer. The desk shows it alongside any offers. The next search clears it.
+
+**Incomplete book**:
+A want that still needs a title or author. You can browse its offers, but the desk refuses a grab (`IncompleteBook`) until you supply both.
 
 **Release**:
 One upload of a book listed on a tracker, as the Indexer returns it (id, indexer, title, kind, size, seeders, publish date, info page and download link).

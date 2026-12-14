@@ -45,11 +45,19 @@ import {
 } from "./Ui.ts";
 import {
 	clickedSearchAgain,
+	EMPTY_SEARCH,
+	givenOf,
 	mintedWork,
+	missingNoteOf,
+	missingOf,
+	nameOf,
 	receivedDeskOutcome,
 	submittedWant,
+	WANT_AUTHOR_ID,
+	WANT_TITLE_ID,
 	withdrawing,
 } from "./Wants.ts";
+import type { Missing } from "./Wants.ts";
 
 export {
 	DESK_TAB_ID,
@@ -102,6 +110,13 @@ const bylineView = (
 	catalogued: Option.Option<Catalogued>
 ) => {
 	const wanted = `Wanted ${dayOf(book.at)}`;
+	const missing = missingOf(book);
+
+	if (Option.isSome(missing)) {
+		return h.p
+			.class("desk-meta")
+			.children(`Searched by ${givenOf(missing.value)} alone · ${wanted}`);
+	}
 
 	return Option.match(catalogued, {
 		onNone: () =>
@@ -120,9 +135,26 @@ const bylineView = (
 	});
 };
 
-const failureView = (h: H, book: WantedBook) =>
-	book.state === "failed" &&
-	h.p.class("desk-meta is-danger").children(book.note);
+const noteView = (h: H, book: WantedBook) =>
+	book.note !== "" &&
+	h.p
+		.class(
+			book.state === "failed" ? "desk-meta is-danger" : "desk-meta is-warn"
+		)
+		.attr("dir", "auto")
+		.children(book.note);
+
+const missingIdOf = (work: string): string => `missing-${work}`;
+
+const missingView = (h: H, work: string, missing: Option.Option<Missing>) =>
+	Option.getOrUndefined(
+		Option.map(missing, (field) =>
+			h.p
+				.id(missingIdOf(work))
+				.class("desk-meta is-warn")
+				.children(missingNoteOf(field))
+		)
+	);
 
 const recordingOf = ({ narrators, minutes, chapters }: Recording): string => {
 	const parts = [
@@ -153,12 +185,17 @@ const recordingView = (h: H, catalogued: Option.Option<Catalogued>) =>
 		)
 	);
 
+interface Grabbing {
+	readonly work: string;
+	readonly book: WantedBook;
+	readonly isOnline: boolean;
+	readonly isNamed: boolean;
+}
+
 const grabView = (
 	h: H,
-	work: string,
-	release: Release,
-	book: WantedBook,
-	isOnline: boolean
+	{ work, book, isOnline, isNamed }: Grabbing,
+	release: Release
 ) => {
 	if (book.grabbed.includes(release.id)) {
 		return badgeView(h, "Grabbed", "ok", false);
@@ -169,7 +206,8 @@ const grabView = (
 		: h.button
 				.attr("type", "button")
 				.class("btn btn-secondary btn-sm")
-				.disabled(!isOnline)
+				.attr("aria-describedby", isNamed ? undefined : missingIdOf(work))
+				.disabled(!(isOnline && isNamed))
 				.on("click", DeskPageMessage.ClickedGrab({ work, release: release.id }))
 				.children("Grab");
 };
@@ -186,13 +224,7 @@ const offerTitleView = (h: H, release: Release) =>
 						.children(h.span.children(release.title), externalIcon(h))
 		);
 
-const offerView = (
-	h: H,
-	work: string,
-	release: Release,
-	book: WantedBook,
-	isOnline: boolean
-) =>
+const offerView = (h: H, grabbing: Grabbing, release: Release) =>
 	h.li
 		.key(release.id)
 		.class("offer-row")
@@ -212,9 +244,7 @@ const offerView = (
 							h.span.children(`· ${dateOf(release.published)}`)
 						)
 				),
-			h.div
-				.class("offer-end")
-				.children(grabView(h, work, release, book, isOnline))
+			h.div.class("offer-end").children(grabView(h, grabbing, release))
 		);
 
 const stateView = (h: H, book: WantedBook) => {
@@ -239,8 +269,8 @@ const titleOf = (
 	catalogued: Option.Option<Catalogued>
 ): string =>
 	Option.match(catalogued, {
-		onNone: () => book.title,
-		onSome: ({ title }) => title,
+		onNone: () => nameOf(book),
+		onSome: ({ title }) => (title.trim() === "" ? nameOf(book) : title),
 	});
 
 const headingView = (
@@ -266,12 +296,12 @@ const headingView = (
 		],
 	});
 
-const offersView = (h: H, work: string, book: WantedBook, isOnline: boolean) =>
-	book.offers.length > 0 &&
+const offersView = (h: H, grabbing: Grabbing) =>
+	grabbing.book.offers.length > 0 &&
 	h.ol
 		.class("offers-list")
 		.children(
-			book.offers.map((release) => offerView(h, work, release, book, isOnline))
+			grabbing.book.offers.map((release) => offerView(h, grabbing, release))
 		);
 
 const isShelved = (hub: HubShared, work: string): boolean =>
@@ -294,13 +324,16 @@ const wantView = (
 		(correction) => correction.work === work
 	);
 
+	const missing = missingOf(book);
+
 	return h.li
 		.key(work)
 		.class("desk-item")
 		.children(
 			headingView(h, book, catalogued, correcting, hub.isOnline),
 			recordingView(h, catalogued),
-			failureView(h, book),
+			noteView(h, book),
+			missingView(h, work, missing),
 			h.div.class("desk-actions").children(
 				h.button
 					.attr("type", "button")
@@ -329,12 +362,26 @@ const wantView = (
 					)
 					.children("Withdraw")
 			),
-			offersView(h, work, book, hub.isOnline)
+			offersView(h, {
+				work,
+				book,
+				isOnline: hub.isOnline,
+				isNamed: Option.isNone(missing),
+			})
 		);
 };
 
-const formView = (h: H, hub: HubShared, model: DeskPageModel) =>
-	h.form
+const WANT_HINT_ID = "want-hint";
+
+const invalidOf = (isInvalid: boolean) => (isInvalid ? "true" : undefined);
+
+const formView = (h: H, hub: HubShared, model: DeskPageModel) => {
+	const isBlank = Option.exists(
+		model.desk.problem,
+		(problem) => problem === EMPTY_SEARCH
+	);
+
+	return h.form
 		.class("desk-form")
 		.attrs({ novalidate: "", "aria-label": "Ask for a book" })
 		.on("submit", DeskPageMessage.SubmittedWant())
@@ -342,16 +389,17 @@ const formView = (h: H, hub: HubShared, model: DeskPageModel) =>
 			h.div.class("field-group").children(
 				h.label
 					.class("field-label")
-					.attr("for", "want-title")
+					.attr("for", WANT_TITLE_ID)
 					.children("Title"),
 				h.input
-					.id("want-title")
+					.id(WANT_TITLE_ID)
 					.class("input")
 					.attrs({
 						name: "title",
 						placeholder: "e.g. Piranesi",
-						required: "",
 						autocomplete: "off",
+						"aria-describedby": WANT_HINT_ID,
+						"aria-invalid": invalidOf(isBlank),
 					})
 					.value(model.desk.title)
 					.disabled(!hub.isOnline)
@@ -362,16 +410,17 @@ const formView = (h: H, hub: HubShared, model: DeskPageModel) =>
 			h.div.class("field-group").children(
 				h.label
 					.class("field-label")
-					.attr("for", "want-author")
+					.attr("for", WANT_AUTHOR_ID)
 					.children("Author"),
 				h.input
-					.id("want-author")
+					.id(WANT_AUTHOR_ID)
 					.class("input")
 					.attrs({
 						name: "author",
 						placeholder: "e.g. Susanna Clarke",
-						required: "",
 						autocomplete: "off",
+						"aria-describedby": WANT_HINT_ID,
+						"aria-invalid": invalidOf(isBlank),
 					})
 					.value(model.desk.author)
 					.disabled(!hub.isOnline)
@@ -383,8 +432,15 @@ const formView = (h: H, hub: HubShared, model: DeskPageModel) =>
 				.attr("type", "submit")
 				.class("btn btn-primary")
 				.disabled(!hub.isOnline)
-				.children("Want it")
+				.children("Want it"),
+			h.p
+				.id(WANT_HINT_ID)
+				.class("field-hint desk-form-hint")
+				.children(
+					"Search by title, author, or both. Fill in both before grabbing an offer."
+				)
 		);
+};
 
 const problemView = (h: H, model: DeskPageModel) =>
 	Option.getOrUndefined(
@@ -462,7 +518,7 @@ const wantsView = (h: H, hub: HubShared, model: DeskPageModel) =>
 				? emptyStateView(h, {
 						level: 2,
 						title: "Nothing wanted yet",
-						body: "Enter a title and author above to search for offers and follow them to the shelf.",
+						body: "Enter a title, an author, or both above to search for offers and follow them to the shelf.",
 						action: [],
 					})
 				: h.ol
@@ -632,13 +688,30 @@ const confirmedAction = DeskPageDef.update("ConfirmedAction", ($) =>
 	})
 );
 
+const searchProblem = (problem: Option.Option<string>, value: string) =>
+	value.trim() === ""
+		? problem
+		: Option.filter(problem, (message) => message !== EMPTY_SEARCH);
+
 export const DeskPage = DeskPageDef.make({
 	init: () => INITIAL_DESK_PAGE,
 	update: {
 		ChangedWantTitle: ($, { value }) =>
-			$.evolve({ desk: (desk) => ({ ...desk, title: value }) }),
+			$.evolve({
+				desk: (desk) => ({
+					...desk,
+					title: value,
+					problem: searchProblem(desk.problem, value),
+				}),
+			}),
 		ChangedWantAuthor: ($, { value }) =>
-			$.evolve({ desk: (desk) => ({ ...desk, author: value }) }),
+			$.evolve({
+				desk: (desk) => ({
+					...desk,
+					author: value,
+					problem: searchProblem(desk.problem, value),
+				}),
+			}),
 		SubmittedWant: submittedWant,
 		MintedWork: mintedWork,
 		ClickedSearchAgain: clickedSearchAgain,

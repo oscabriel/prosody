@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import type { Release } from "@prosody/domain/Acquisition/Release";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Effect, Option, Predicate, Schema } from "effect";
 import { Router } from "effect/ui";
@@ -178,34 +179,37 @@ const SeededHub = Html.component({
 	},
 });
 
-const seeded: HubModel = hubModelAs(adminAda, {
-	route: AppRoute.Desk(),
-	wanted: Option.some(wanted),
-});
+const seededDeskOf = (seededWanted: typeof WantedState.Type) =>
+	Html.component({
+		name: "SeededDesk",
+		props: Schema.Struct({}),
+		model: Schema.Null,
+		message: Schema.Never,
+		restore: false,
+	}).make({
+		init: () => null,
+		update: ($) => $.model,
+		view: (h) =>
+			SeededHub(h, {
+				key: "hub",
+				props: {
+					model: hubModelAs(adminAda, {
+						route: AppRoute.Desk(),
+						wanted: Option.some(seededWanted),
+					}),
+				},
+				view: (hub) =>
+					appView(h, hub, {
+						auth: () => [],
+						shelf: () => [],
+						desk: () => [DeskPage(h, { key: "desk", props: {} })],
+						account: () => [],
+						room: () => [],
+					}),
+			}),
+	});
 
-const SeededDesk = Html.component({
-	name: "SeededDesk",
-	props: Schema.Struct({}),
-	model: Schema.Null,
-	message: Schema.Never,
-	restore: false,
-}).make({
-	init: () => null,
-	update: ($) => $.model,
-	view: (h) =>
-		SeededHub(h, {
-			key: "hub",
-			props: { model: seeded },
-			view: (hub) =>
-				appView(h, hub, {
-					auth: () => [],
-					shelf: () => [],
-					desk: () => [DeskPage(h, { key: "desk", props: {} })],
-					account: () => [],
-					room: () => [],
-				}),
-		}),
-});
+const SeededDesk = seededDeskOf(wanted);
 
 const withdrawal = { sent: readerLog(), navigation: navigationLog() };
 
@@ -253,6 +257,203 @@ it.layer(
 					["WithdrawWant", { input: { work: PIRANESI } }],
 				]);
 				assert.lengthOf(withdrawal.sent.sent, 1);
+			})
+	);
+});
+
+const EMMA = WorkId.make("w-00000000e44a");
+
+const EMMA_OFFER: Release = {
+	id: "1_guid",
+	indexer: "An indexer",
+	title: "Emma [ENG / EPUB]",
+	kind: "text",
+	bytes: 2_000_000,
+	seeders: 8,
+	published: "2020-02-02T00:00:00Z",
+	page: null,
+	link: "https://example.com/emma.torrent",
+};
+
+const PARTIAL =
+	"One indexer did not answer, so these offers may be incomplete.";
+
+const emmaWanted = (
+	title: string,
+	author: string
+): typeof WantedState.Type => ({
+	wants: {
+		[EMMA]: {
+			title,
+			author,
+			at: 0,
+			state: "offered",
+			note: PARTIAL,
+			offers: [EMMA_OFFER],
+			grabbed: [],
+		},
+	},
+	catalogue: {
+		[EMMA]: {
+			title,
+			author,
+			description: { year: null, openLibrary: null, recording: null },
+		},
+	},
+	grabs: {},
+});
+
+const grab = HtmlLocator.role("button", { name: "Grab" });
+
+const broad = { sent: readerLog(), navigation: navigationLog() };
+
+it.layer(
+	appTestLayers({
+		url: "/desk",
+		auth: { me: Effect.succeed(adminMe) },
+		navigation: broad.navigation,
+		readerLog: broad.sent,
+	}),
+	{ buildPerTest: true }
+)("a want searched for by one name alone", (test) => {
+	test.effect(
+		"shows its offers and the note that came with them, but holds back the grab",
+		() =>
+			Effect.gen(function* () {
+				const play = yield* HtmlPlay.make(
+					seededDeskOf(emmaWanted("Emma", "")),
+					{}
+				);
+
+				yield* play
+					.expect(HtmlLocator.role("heading", { level: 3, name: "Emma" }))
+					.toExist();
+				yield* play
+					.expect(Locator.text("Searched by title alone · Wanted "))
+					.toExist();
+				yield* play
+					.expect(Locator.text(PARTIAL))
+					.toHaveAttribute("class", "desk-meta is-warn");
+				yield* play
+					.expect(Locator.attr("id", `missing-${EMMA}`))
+					.toHaveText(
+						"To grab an offer, add the author with “Correct the title”."
+					);
+				yield* play.expect(Locator.text("Emma [ENG / EPUB]")).toExist();
+				yield* play.expect(grab).toBeDisabled();
+				yield* play
+					.expect(grab)
+					.toHaveAttribute("aria-describedby", `missing-${EMMA}`);
+				yield* play
+					.expect(HtmlLocator.role("button", { name: "Search again" }))
+					.toBeDisabled(false);
+			})
+	);
+
+	test.effect("opens the correction at the author it lacks", () =>
+		Effect.gen(function* () {
+			const play = yield* HtmlPlay.make(
+				seededDeskOf(emmaWanted("Emma", "")),
+				{}
+			);
+
+			yield* play.click(
+				HtmlLocator.role("button", { name: "Correct the title" })
+			);
+			yield* play
+				.expect(HtmlLocator.role("form", { name: "Correct the title" }))
+				.toExist();
+			yield* play
+				.expect(Locator.attr("id", `correct-author-${EMMA}`))
+				.toHaveValue("");
+
+			assert.deepStrictEqual(issuedIn(play.root.log()), [
+				["FocusOnDesk", { id: `correct-author-${EMMA}` }],
+			]);
+		})
+	);
+
+	test.effect("grabs once a correction has named it in full", () =>
+		Effect.gen(function* () {
+			const play = yield* HtmlPlay.make(
+				seededDeskOf(emmaWanted("Emma", "Jane Austen")),
+				{}
+			);
+
+			yield* play.expect(Locator.attr("id", `missing-${EMMA}`)).toBeAbsent();
+			yield* play.expect(Locator.text("Jane Austen · Wanted ")).toExist();
+			yield* play.expect(grab).toBeDisabled(false);
+			yield* play.expect(grab).toHaveAttribute("aria-describedby", false);
+			yield* play.click(grab);
+			yield* TestHost.settle;
+			yield* play.expect(Locator.className("toast")).toHaveText("Grabbed Emma");
+
+			assert.deepStrictEqual(issuedIn(play.root.log()), [
+				["GrabRelease", { input: { work: EMMA, release: "1_guid" } }],
+			]);
+			assert.lengthOf(broad.sent.sent, 1);
+		})
+	);
+});
+
+const asking = { sent: readerLog(), navigation: navigationLog() };
+
+it.layer(
+	appTestLayers({
+		url: "/desk",
+		auth: { me: Effect.succeed(adminMe) },
+		navigation: asking.navigation,
+		readerLog: asking.sent,
+	}),
+	{ buildPerTest: true }
+)("asking for a book by one name alone", (test) => {
+	test.effect(
+		"refuses a blank search, then searches by the author alone and says so",
+		() =>
+			Effect.gen(function* () {
+				const play = yield* HtmlPlay.make(SeededDesk, {});
+				const title = HtmlLocator.label("Title");
+				const author = HtmlLocator.label("Author");
+				const wantIt = HtmlLocator.role("button", { name: "Want it" });
+
+				yield* play
+					.expect(Locator.attr("id", "want-hint"))
+					.toHaveText(
+						"Search by title, author, or both. Fill in both before grabbing an offer."
+					);
+				yield* play.expect(title).toHaveAttributes({
+					"aria-describedby": "want-hint",
+					"aria-invalid": false,
+					required: false,
+				});
+
+				yield* play.type(title, "   ");
+				yield* play.click(wantIt);
+				yield* play
+					.expect(problem)
+					.toHaveText("Enter a title, an author, or both.");
+				yield* play.expect(title).toHaveAttribute("aria-invalid", "true");
+				yield* play.expect(author).toHaveAttribute("aria-invalid", "true");
+				assert.lengthOf(asking.sent.sent, 0);
+
+				yield* play.type(author, "  Jane Austen ");
+				yield* play.expect(problem).toBeAbsent();
+				yield* play.expect(author).toHaveAttribute("aria-invalid", false);
+				yield* play.click(wantIt);
+				yield* TestHost.settle;
+				yield* play.expect(problem).toBeAbsent();
+				yield* play.expect(title).toHaveAttribute("aria-invalid", false);
+				yield* play.expect(author).toHaveValue("");
+				yield* play
+					.expect(Locator.className("toast"))
+					.toHaveText("Added “Jane Austen” — searching by author alone");
+
+				assert.containSubset(issuedIn(play.root.log()), [
+					["FocusOnDesk", { id: "want-title" }],
+					["MintWork", { title: "", author: "Jane Austen" }],
+					["WantBook", { input: { title: "", author: "Jane Austen" } }],
+				]);
+				assert.lengthOf(asking.sent.sent, 1);
 			})
 	);
 });

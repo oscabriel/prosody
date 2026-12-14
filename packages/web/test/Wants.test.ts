@@ -1,9 +1,16 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
+	GrabRelease as GrabReleaseCommand,
+	IncompleteBook,
+} from "@prosody/domain/Acquisition/GrabRelease.command";
+import {
 	ReleasePayload as ReleasePayloadCommand,
 	StillObligated,
 } from "@prosody/domain/Acquisition/ReleasePayload.command";
-import { WantBook as WantBookCommand } from "@prosody/domain/Acquisition/WantBook.command";
+import {
+	EmptySearch,
+	WantBook as WantBookCommand,
+} from "@prosody/domain/Acquisition/WantBook.command";
 import {
 	CorrectTitle as CorrectTitleCommand,
 	OnTheShelf,
@@ -35,7 +42,7 @@ import {
 	WithdrawWantOutcome,
 } from "../src/Prosody.ts";
 import { AppRoute } from "../src/Route.ts";
-import { refusalOf } from "../src/Wants.ts";
+import { EMPTY_SEARCH, refusalOf, wantTitleOf } from "../src/Wants.ts";
 import { hubModelAs, hubSharedAs, RECEIPT } from "./Fixtures.ts";
 import { adminAda } from "./Readers.ts";
 
@@ -62,6 +69,28 @@ const wanted: typeof WantedState.Type = {
 	},
 	grabs: {},
 };
+
+const EMMA = WorkId.make("w-00000000e44a");
+
+const emmaWanted = (
+	title: string,
+	author: string
+): typeof WantedState.Type => ({
+	wants: {
+		...wanted.wants,
+		[EMMA]: {
+			title,
+			author,
+			at: 0,
+			state: "offered",
+			note: "",
+			offers: [],
+			grabbed: [],
+		},
+	},
+	catalogue: wanted.catalogue,
+	grabs: {},
+});
 
 const atDesk: HubShared = hubSharedAs(adminAda, {
 	route: AppRoute.Desk(),
@@ -112,16 +141,71 @@ describe("wanting a book at the desk", () => {
 		})
 	);
 
-	it.effect("asks for both a title and an author", () =>
+	it.effect.each([
+		{
+			given: "title",
+			form: filled("  Emma ", "   "),
+			query: { title: "Emma", author: "" },
+			added: "Added “Emma” — searching by title alone",
+		},
+		{
+			given: "author",
+			form: filled("", " Jane Austen  "),
+			query: { title: "", author: "Jane Austen" },
+			added: "Added “Jane Austen” — searching by author alone",
+		},
+	])(
+		"searches by the $given alone, trimmed, and says so",
+		({ form, query, added }) =>
+			Effect.gen(function* () {
+				const s = yield* deskStory(form);
+
+				s.send(DeskPageMessage.SubmittedWant())
+					.expectExact(MintWork.make(query))
+					.sent(HubKey, toast(added));
+
+				assert.deepStrictEqual(s.model.desk, INITIAL_DESK_PAGE.desk);
+
+				s.resolve(
+					MintWork,
+					DeskPageMessage.MintedWork({ work: EMMA, ...query })
+				)
+					.expectExact(WantBook.make({ input: { work: EMMA, ...query } }))
+					.resolve(WantBook, WantBookOutcome.Succeeded(succeeded));
+			})
+	);
+
+	it.effect("sends nothing for a blank search, and points at the title", () =>
 		Effect.gen(function* () {
-			const s = yield* deskStory(filled("Project Hail Mary", "  "));
+			const s = yield* deskStory(filled("  ", "\t"));
 
-			s.send(DeskPageMessage.SubmittedWant()).expectNone();
-
-			assert.deepStrictEqual(
-				s.model.desk.problem,
-				Option.some("Give both a title and an author.")
+			s.send(DeskPageMessage.SubmittedWant()).expectExact(
+				FocusOnDesk.make({ id: "want-title" })
 			);
+
+			assert.deepStrictEqual(s.model.desk.problem, Option.some(EMPTY_SEARCH));
+			assert.deepStrictEqual(s.current.sent, []);
+
+			s.resolve(FocusOnDesk, Component.noop);
+		})
+	);
+
+	it.effect("says so when the desk refuses a blank search", () =>
+		Effect.gen(function* () {
+			const s = yield* deskStory();
+
+			s.send(
+				DeskPageMessage.ReceivedDeskOutcome({
+					outcome: WantBookOutcome.Failed({
+						commandId: "s:1",
+						failure: failureOf(WantBookCommand).Rejected({
+							rejection: new EmptySearch({}),
+						}),
+					}),
+				})
+			);
+
+			assert.deepStrictEqual(s.model.desk.problem, Option.some(EMPTY_SEARCH));
 		})
 	);
 
@@ -238,6 +322,19 @@ describe("the desk", () => {
 	});
 });
 
+describe("naming a want in the desk's messages", () => {
+	it("uses the catalogue's title, else the want's title, else its author", () => {
+		expect(wantTitleOf(Option.some(wanted), HAIL_MARY)).toBe(
+			"Project Hail Mary"
+		);
+		expect(wantTitleOf(Option.some(emmaWanted("Emma", "")), EMMA)).toBe("Emma");
+		expect(wantTitleOf(Option.some(emmaWanted("", "Jane Austen")), EMMA)).toBe(
+			"Jane Austen"
+		);
+		expect(wantTitleOf(Option.none(), EMMA)).toBe("the book");
+	});
+});
+
 describe("correcting a title at the desk", () => {
 	it.effect(
 		"opens on the work as the catalogues name it, and sends what you change",
@@ -281,6 +378,34 @@ describe("correcting a title at the desk", () => {
 					CorrectTitle,
 					CorrectTitleOutcome.Succeeded(succeeded)
 				).resolve(FocusOnDesk, Component.noop);
+			})
+	);
+
+	it.effect.each([
+		{ title: "Emma", author: "", field: "correct-author-w-00000000e44a" },
+		{ title: "", author: "Jane Austen", field: "correct-title-w-00000000e44a" },
+	])(
+		"opens a want named by one alone at the field it lacks",
+		({ title, author, field }) =>
+			Effect.gen(function* () {
+				const s = yield* deskStory(
+					INITIAL_DESK_PAGE,
+					hubSharedAs(adminAda, {
+						route: AppRoute.Desk(),
+						wanted: Option.some(emmaWanted(title, author)),
+					})
+				);
+
+				s.send(DeskPageMessage.ClickedCorrect({ work: EMMA })).expectExact(
+					FocusOnDesk.make({ id: field })
+				);
+
+				assert.deepStrictEqual(
+					s.model.desk.correcting,
+					Option.some({ work: EMMA, title, author })
+				);
+
+				s.resolve(FocusOnDesk, Component.noop);
 			})
 	);
 
@@ -374,12 +499,87 @@ describe("a grab at the desk", () => {
 			})
 	);
 
+	it.effect.each([
+		{ given: "title", title: "Emma", author: "", missing: "author" },
+		{ given: "author", title: "", author: "Jane Austen", missing: "title" },
+	])(
+		"is held back while a want named by its $given alone lacks its $missing",
+		({ title, author, missing }) =>
+			Effect.gen(function* () {
+				const s = yield* deskStory(
+					INITIAL_DESK_PAGE,
+					hubSharedAs(adminAda, {
+						route: AppRoute.Desk(),
+						wanted: Option.some(emmaWanted(title, author)),
+					})
+				);
+
+				s.send(
+					DeskPageMessage.ClickedGrab({ work: EMMA, release: "1_guid" })
+				).expectNone();
+
+				assert.deepStrictEqual(
+					s.model.desk.problem,
+					Option.some(
+						`To grab an offer, add the ${missing} with “Correct the title”.`
+					)
+				);
+				assert.deepStrictEqual(s.current.sent, []);
+			})
+	);
+
+	it.effect("is sent once a correction has named the want in full", () =>
+		Effect.gen(function* () {
+			const s = yield* deskStory(
+				INITIAL_DESK_PAGE,
+				hubSharedAs(adminAda, {
+					route: AppRoute.Desk(),
+					wanted: Option.some(emmaWanted("Emma", "Jane Austen")),
+				})
+			);
+
+			s.send(DeskPageMessage.ClickedGrab({ work: EMMA, release: "1_guid" }))
+				.expectExact(
+					GrabRelease.make({ input: { work: EMMA, release: "1_guid" } })
+				)
+				.sent(HubKey, toast("Grabbed Emma"))
+				.resolve(GrabRelease, GrabReleaseOutcome.Succeeded(succeeded));
+		})
+	);
+
+	it.effect("says why the desk refused to grab for an unnamed want", () =>
+		Effect.gen(function* () {
+			const s = yield* deskStory();
+
+			s.send(
+				DeskPageMessage.ReceivedDeskOutcome({
+					outcome: GrabReleaseOutcome.Failed({
+						commandId: "s:1",
+						failure: failureOf(GrabReleaseCommand).Rejected({
+							rejection: new IncompleteBook({}),
+						}),
+					}),
+				})
+			);
+
+			assert.deepStrictEqual(
+				s.model.desk.problem,
+				Option.some(
+					"Use “Correct the title” to add the missing title or author before grabbing."
+				)
+			);
+		})
+	);
+
 	it("names only the refusals the desk can explain", () => {
 		expect(refusalOf(new StillObligated({ hours: 3 }))).toStrictEqual(
 			Option.some("Not released: it owes 3 more hours of seeding.")
 		);
 		expect(refusalOf(new OnTheShelf({}))).toStrictEqual(
 			Option.some("It is on the shelf, so its title stays.")
+		);
+		expect(refusalOf(new EmptySearch({}))).toStrictEqual(
+			Option.some(EMPTY_SEARCH)
 		);
 	});
 });

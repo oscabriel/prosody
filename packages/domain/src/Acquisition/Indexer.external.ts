@@ -12,7 +12,10 @@ export class Indexer extends Domain.ExternalSystem(
 	{
 		search: {
 			args: { title: Schema.String, author: Schema.String },
-			success: { releases: Schema.Array(Release) },
+			success: {
+				releases: Schema.Array(Release),
+				note: Schema.optionalKey(Schema.String),
+			},
 			error: IndexerFailed,
 		},
 	},

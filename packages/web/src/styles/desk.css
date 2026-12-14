@@ -10,6 +10,10 @@
 	margin-bottom: var(--space-5);
 }
 
+.desk-form-hint {
+	flex-basis: 100%;
+}
+
 @media (max-width: 639px) {
 	.desk-form {
 		flex-direction: column;
@@ -86,6 +90,10 @@
 
 .desk-meta.is-danger {
 	color: var(--danger);
+}
+
+.desk-meta.is-warn {
+	color: var(--warn);
 }
 
 .desk-kind {

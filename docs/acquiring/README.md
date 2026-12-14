@@ -1,14 +1,14 @@
 # Fetching books at the desk
 
-Fetching is optional. Without it, Prosody still shelves, aligns and opens the books already in your library, and the desk still keeps your wants and looks each one up in the public catalogues.
+Fetching is optional. Without it, Prosody still shelves, aligns and opens the books already in your library, and the desk still keeps your wants and looks up books with both a title and an author in the public catalogues.
 
 This guide covers setting up fetching on your own host. For the terms used in the code and UI, see [`GLOSSARY.md`](GLOSSARY.md). For how the model, adapters and press fit together, see [`how-it-works.md`](how-it-works.md).
 
 ## How a fetch runs
 
-1. You want a book at `/desk` by entering its title and author.
+1. You want a book at `/desk` by entering a title, an author, or both.
 2. Prosody asks Prowlarr to search the trackers you have configured there and offers up to ten of the most seeded audiobooks and ten of the most seeded ebooks.
-3. You choose an offer and click **Grab**. Nothing is ever grabbed automatically.
+3. If you searched with just one field, use **Correct the title** to fill in the other before grabbing. **Search again** uses your saved corrections. Choose an offer and click **Grab**. Nothing is ever grabbed automatically.
 4. Prosody fetches the `.torrent` file through Prowlarr and hands it to qBittorrent under your configured category, tagged with the grab's id.
 5. The press checks qBittorrent every minute, reporting download progress and stalls to the desk.
 6. Once the payload arrives, the press copies its single `.epub` or `.m4b` file into your library and runs a walk so the book appears on the shelf. The payload stays in the downloads folder and keeps seeding.
@@ -40,7 +40,7 @@ Add these to `.env` alongside your host settings (see [`../hosting.md`](../hosti
 
 Leave all of these unset to run without fetching:
 
-- The desk still accepts wants and looks each book up in Open Library, Audible and Audnexus.
+- The desk still accepts wants and looks up books with both a title and an author in Open Library, Audible and Audnexus.
 - Searches fail with `Fetching is not set up on this host`.
 - The press mounts no downloads folder and skips the qBittorrent watch.
 - Reading and aligning books already in your library are unaffected.
@@ -73,6 +73,7 @@ qBittorrent's `seeding_time` keeps counting even if your tracker rejects announc
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
+| The desk names a failed or skipped indexer | Prowlarr may have paused the indexer after a failed login or a connection error. | Test that indexer in Prowlarr and check its logs. After fixing the problem, click **Search again**. |
 | Every search fails | Prowlarr is unreachable, `INDEXER_URL` is unset, or `INDEXER_API_KEY` is rejected (`401`). | Read the failure note on the desk, fix Prowlarr or `.env`, and click **Search again**. |
 | A grab stalls immediately | qBittorrent is unreachable, refused the login, rejected the torrent (for example a duplicate), or Prowlarr failed to return the `.torrent` file. | Check the stall reason on the desk, fix the underlying issue, and click **Resume**. |
 | A grab arrived but stays `not shelved` | The category's save path does not match `PROSODY_DOWNLOADS`, the torrent's `content_path` is outside its `save_path`, the payload has zero or more than one `.epub`/`.m4b` file, or the target shelfmark already holds an edition of that kind. | Read the note on the grab. Temporary mount or copy failures retry every 5 minutes; structural refusals (`Unshelvable`) stop until you handle the file manually. |

@@ -18,9 +18,15 @@ export class ReleaseNotOffered extends Domain.Rejection(
 	{ httpApiStatus: 404 }
 ) {}
 
+export class IncompleteBook extends Domain.Rejection(
+	"IncompleteBook",
+	{},
+	{ httpApiStatus: 409 }
+) {}
+
 export class GrabRelease extends Domain.Command("GrabRelease", {
 	input: { work: WorkId, release: Schema.String },
 	middleware: [Session],
 	events: [ReleaseGrabbed],
-	rejects: [NotWanted, ReleaseNotOffered, Forbidden],
+	rejects: [NotWanted, IncompleteBook, ReleaseNotOffered, Forbidden],
 }) {}

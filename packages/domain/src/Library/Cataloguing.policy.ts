@@ -10,7 +10,10 @@ import { Work } from "./Work.aggregate.ts";
 export class Cataloguing extends Domain.Policy(
 	"Cataloguing",
 	{ from: Want, on: [BookWanted] },
-	{ description: "Catalogues each wanted book, as Open Library knows it." }
+	{
+		description:
+			"Catalogues each want and looks up details when both names are given.",
+	}
 ) {}
 
 export const CataloguingLive = Cataloguing.toLayer(
@@ -18,11 +21,22 @@ export const CataloguingLive = Cataloguing.toLayer(
 		const metadata = yield* Metadata;
 		const works = yield* Work;
 
+		const describedOf = Effect.fn("Cataloguing.described")(function* (
+			title: string,
+			author: string
+		) {
+			if (title === "" || author === "") {
+				return { title, author, description: null };
+			}
+
+			return yield* metadata.describe({ title, author });
+		});
+
 		return Effect.fn("Cataloguing")(function* ({ source, event }) {
-			const { title, author, description } = yield* metadata.describe({
-				title: event.title,
-				author: event.author,
-			});
+			const { title, author, description } = yield* describedOf(
+				event.title,
+				event.author
+			);
 
 			yield* works.send(
 				new CatalogueWork({

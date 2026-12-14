@@ -2,6 +2,7 @@ import * as Domain from "@alchemy.run/domain";
 import { Effect } from "effect";
 
 import { Grab } from "../Acquisition/Grab.aggregate.ts";
+import { RecordNotShelved } from "../Acquisition/RecordNotShelved.command.ts";
 import { PayloadArrived } from "../Acquisition/RecordPayloadArrived.command.ts";
 import { Want } from "../Acquisition/Want.aggregate.ts";
 import { ClaimShelfmark } from "./ClaimShelfmark.command.ts";
@@ -34,11 +35,16 @@ export const ShelvingLive = Shelving.toLayer(
 				return named.shelfmark;
 			}
 
-			if (named.title !== "") {
+			if (named.title !== "" || named.author !== "") {
 				return shelfmarkOf(named.author, named.title);
 			}
 
 			const { title, author } = yield* wants.get(work);
+
+			if (!title.trim() || !author.trim()) {
+				return null;
+			}
+
 			const described = yield* metadata.describe({ title, author });
 
 			return shelfmarkOf(described.author, described.title);
@@ -52,6 +58,20 @@ export const ShelvingLive = Shelving.toLayer(
 			}
 
 			const shelfmark = yield* shelfmarkFor(work);
+
+			if (
+				shelfmark === null ||
+				shelfmark.split("/").some((part) => part.trim() === "")
+			) {
+				yield* grabs.send(
+					new RecordNotShelved({
+						grab: source.id,
+						reason: "Cannot shelve a book without both a title and an author.",
+					})
+				);
+
+				return;
+			}
 
 			const owner = yield* claims
 				.send(new ClaimShelfmark({ shelfmark, work }))

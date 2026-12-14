@@ -111,6 +111,7 @@ export class Wanted extends Domain.View("Wanted", {
 			changed(desk, source.id, (book) => ({
 				...book,
 				state: "searching" as const,
+				offers: [],
 				note: "",
 			})),
 		ReleasesOffered: (desk, e, { source }) =>
@@ -118,12 +119,19 @@ export class Wanted extends Domain.View("Wanted", {
 				...book,
 				state: "offered" as const,
 				offers: e.releases,
+				note: e.note ?? "",
 			})),
 		SearchFailed: (desk, e, { source }) =>
 			changed(desk, source.id, (book) => ({
 				...book,
 				state: "failed" as const,
 				note: e.reason,
+			})),
+		WantNamed: (desk, e, { source }) =>
+			changed(desk, source.id, (book) => ({
+				...book,
+				title: e.title,
+				author: e.author,
 			})),
 		ReleaseGrabbed: (desk, e, { source }) =>
 			changed(desk, source.id, (book) => ({

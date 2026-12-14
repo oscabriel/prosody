@@ -58,6 +58,8 @@ If the author or title folder is spelled differently under `ebooks/` and `audiob
 
 ## The desk (admins only)
 
-**The desk** (visible to admins next to **The shelf** in the top bar, or on the **Desk** tab at the bottom on a phone) lets you keep a list of books you want. Enter a title and author and click **Want it**. Prosody looks up the book's details in public catalogues (Open Library, Audible and Audnexus) and lists it under **Wants**. You can use **Correct the title** before a book is shelved, or click **Withdraw** and confirm to remove it.
+**The desk** (visible to admins next to **The shelf** in the top bar, or on the **Desk** tab at the bottom on a phone) lets you keep a list of books you want. Enter a title, an author, or both and click **Want it**. The book appears under **Wants**. If you give both names, Prosody also looks up the book in Open Library, Audible and Audnexus.
+
+If you know only the author, you can browse offers for several books. Once you find the one you want, use **Correct the title** to add its title before you grab an offer. If you started with a title alone, add the author the same way. **Search again** uses the details you saved. You can edit them until the book is shelved, or click **Withdraw** and confirm to remove the want.
 
 The desk can also be configured to fetch books through external services you run yourself. That integration is optional and disabled by default. See [`docs/acquiring/README.md`](https://github.com/oscabriel/prosody/blob/main/docs/acquiring/README.md) if you want to enable it.

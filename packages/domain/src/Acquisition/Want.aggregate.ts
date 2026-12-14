@@ -6,9 +6,11 @@ import { asAdmin } from "../Session.middleware.ts";
 import { GrabId } from "./Grab.id.ts";
 import {
 	GrabRelease,
+	IncompleteBook,
 	ReleaseGrabbed,
 	ReleaseNotOffered,
 } from "./GrabRelease.command.ts";
+import { NameWant, WantNamed } from "./NameWant.command.ts";
 import { OfferReleases, ReleasesOffered } from "./OfferReleases.command.ts";
 import {
 	RecordSearchFailed,
@@ -16,7 +18,12 @@ import {
 } from "./RecordSearchFailed.command.ts";
 import { Release } from "./Release.ts";
 import { SearchAgain } from "./SearchAgain.command.ts";
-import { BookWanted, SearchStarted, WantBook } from "./WantBook.command.ts";
+import {
+	BookWanted,
+	EmptySearch,
+	SearchStarted,
+	WantBook,
+} from "./WantBook.command.ts";
 import {
 	NotWanted,
 	WantWithdrawn,
@@ -28,6 +35,9 @@ const State = Schema.Struct({
 	title: Schema.String,
 	author: Schema.String,
 	search: Schema.Int,
+	firstSearch: Schema.Int.pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(1))
+	),
 	offers: Schema.Array(Release).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed([]))
 	),
@@ -36,8 +46,13 @@ const State = Schema.Struct({
 	),
 }).annotate({ identifier: "WantState" });
 
-const isLatest = (want: typeof State.Type, search: number): boolean =>
+type State = typeof State.Type;
+
+const isLatest = (want: State, search: number): boolean =>
 	want.isWanted && want.search === search;
+
+const isNamed = (want: State): boolean =>
+	want.title.trim() !== "" && want.author.trim() !== "";
 
 export class Want extends Domain.Aggregate("Want", {
 	id: WorkId,
@@ -47,6 +62,7 @@ export class Want extends Domain.Aggregate("Want", {
 		title: "",
 		author: "",
 		search: 0,
+		firstSearch: 1,
 		offers: [],
 		grabbed: [],
 	},
@@ -56,6 +72,7 @@ export class Want extends Domain.Aggregate("Want", {
 		SearchAgain,
 		OfferReleases,
 		RecordSearchFailed,
+		NameWant,
 		GrabRelease,
 	],
 	keyOf: (cmd) => cmd.work,
@@ -63,10 +80,17 @@ export class Want extends Domain.Aggregate("Want", {
 		WantBook: Effect.fn(function* (want, cmd) {
 			yield* asAdmin;
 
+			const title = cmd.title.trim();
+			const author = cmd.author.trim();
+
+			if (title === "" && author === "") {
+				return yield* new EmptySearch();
+			}
+
 			return want.isWanted
 				? []
 				: [
-						new BookWanted({ title: cmd.title, author: cmd.author }),
+						new BookWanted({ title, author }),
 						new SearchStarted({ search: want.search + 1 }),
 					];
 		}),
@@ -88,19 +112,33 @@ export class Want extends Domain.Aggregate("Want", {
 
 			return [new SearchStarted({ search: want.search + 1 })];
 		}),
-		OfferReleases: (want, cmd) =>
-			isLatest(want, cmd.search)
-				? [new ReleasesOffered({ releases: cmd.releases })]
+		OfferReleases: (want, { search, releases, note }) =>
+			isLatest(want, search)
+				? [
+						new ReleasesOffered(
+							note === undefined || note === ""
+								? { releases }
+								: { releases, note }
+						),
+					]
 				: [],
 		RecordSearchFailed: (want, cmd) =>
 			isLatest(want, cmd.search)
 				? [new SearchFailed({ reason: cmd.reason })]
+				: [],
+		NameWant: (want, { title, author }) =>
+			want.isWanted && (want.title !== title || want.author !== author)
+				? [new WantNamed({ title, author })]
 				: [],
 		GrabRelease: Effect.fn(function* (want, cmd, { id: work }) {
 			yield* asAdmin;
 
 			if (!want.isWanted) {
 				return yield* new NotWanted();
+			}
+
+			if (!isNamed(want)) {
+				return yield* new IncompleteBook();
 			}
 
 			if (want.grabbed.includes(cmd.release)) {
@@ -122,12 +160,14 @@ export class Want extends Domain.Aggregate("Want", {
 		BookWanted: (want, e) => ({
 			...want,
 			isWanted: true,
+			firstSearch: want.search + 1,
 			title: e.title,
 			author: e.author,
 		}),
-		SearchStarted: (want, e) => ({ ...want, search: e.search }),
+		SearchStarted: (want, e) => ({ ...want, search: e.search, offers: [] }),
 		ReleasesOffered: (want, e) => ({ ...want, offers: e.releases }),
 		SearchFailed: (want) => want,
+		WantNamed: (want, e) => ({ ...want, title: e.title, author: e.author }),
 		WantWithdrawn: (want) => ({ ...want, isWanted: false }),
 		ReleaseGrabbed: (want, e) => ({
 			...want,

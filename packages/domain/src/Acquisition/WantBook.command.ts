@@ -13,13 +13,19 @@ export class SearchStarted extends Domain.Event("SearchStarted", {
 	search: Schema.Int,
 }) {}
 
+export class EmptySearch extends Domain.Rejection(
+	"EmptySearch",
+	{},
+	{ httpApiStatus: 400 }
+) {}
+
 export class WantBook extends Domain.Command("WantBook", {
 	input: {
 		work: WorkId,
-		title: Schema.NonEmptyString,
-		author: Schema.NonEmptyString,
+		title: Schema.String,
+		author: Schema.String,
 	},
 	middleware: [Session],
 	events: [BookWanted, SearchStarted],
-	rejects: [Forbidden],
+	rejects: [EmptySearch, Forbidden],
 }) {}

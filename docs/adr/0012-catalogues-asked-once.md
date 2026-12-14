@@ -2,7 +2,7 @@
 
 ## Decision
 
-When a book is wanted (`BookWanted`), `Cataloguing` (`packages/domain/src/Library/Cataloguing.policy.ts`) calls `Metadata.describe({ title, author })` once and records the result via `CatalogueWork`. (`Shelving` in `packages/domain/src/Library/Shelving.policy.ts` calls it only as a fallback if a payload arrives before `Work` is catalogued.) Works already in the library are never sent to external catalogues, and embedded file metadata is ignored.
+When a book is wanted with both title and author (`BookWanted`), `Cataloguing` (`packages/domain/src/Library/Cataloguing.policy.ts`) calls `Metadata.describe({ title, author })` once and records the result via `CatalogueWork`. (`Shelving` in `packages/domain/src/Library/Shelving.policy.ts` calls it only as a fallback if a payload arrives before `Work` is catalogued.) A want with only one field gets no external lookup, even after correction. A catalogue match on an author alone could assign the wrong book to the want. Works already in the library are never sent to external catalogues, and embedded file metadata is ignored.
 
 `OpenLibraryMetadata` (`packages/server/src/OpenLibraryMetadata.ts`) queries three public APIs with no account credentials:
 

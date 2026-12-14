@@ -51,7 +51,7 @@ A work's ownership of a shelfmark (`ShelfmarkClaim` aggregate in `packages/domai
 _Avoid_: Lock, reservation
 
 **Catalogue**:
-The set of works recorded in the model via `CatalogueWork` (`packages/domain/src/Library/CatalogueWork.command.ts`). A work is catalogued either when the press finds it during a walk (with a shelfmark and no description) or when it is wanted (with no shelfmark and a `Metadata` description).
+The set of works recorded in the model via `CatalogueWork` (`packages/domain/src/Library/CatalogueWork.command.ts`). A work is catalogued either when the press finds it during a walk (with a shelfmark and no description) or when it is wanted (with no shelfmark and a description only if both title and author were given).
 _Avoid_: Database, index
 
 **Description**:
@@ -225,8 +225,11 @@ The web view (`packages/web/src/Desk.ts`) backed by the `Wanted` view (`packages
 _Avoid_: Requests, downloads page, queue
 
 **Want**:
-The `Want` aggregate (`packages/domain/src/Acquisition/Want.aggregate.ts`), keyed by the `WorkId` the book will have.
+The `Want` aggregate (`packages/domain/src/Acquisition/Want.aggregate.ts`), keyed by the `WorkId` the book will have. A want can start with just a title or an author. A request with neither is an empty search (`EmptySearch`).
 _Avoid_: Request, wishlist item
+
+**Naming**:
+The `Naming` policy copies a correction from the work to the want. The want records `WantNamed` if the title or author changed.
 
 **Withdraw**:
 Stopping a want via `WithdrawWant` (`packages/domain/src/Acquisition/WithdrawWant.command.ts`). It marks the want inactive and removes it (and its catalogue entry on the desk) from the `Wanted` view; any fetch already started continues independently.

@@ -3,7 +3,17 @@ import {
 	IndexerFailed,
 } from "@prosody/domain/Acquisition/Indexer.external";
 import type { Release } from "@prosody/domain/Acquisition/Release";
-import { Config, Effect, Layer, Redacted, Schema } from "effect";
+import {
+	Cause,
+	Config,
+	DateTime,
+	Effect,
+	Layer,
+	Option,
+	Predicate,
+	Redacted,
+	Schema,
+} from "effect";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 const AUDIOBOOKS = 3030;
@@ -13,6 +23,14 @@ const EBOOKS = 7020;
 const OFFERS = 10;
 
 const SEARCH_TIME = "1 minute";
+
+const ANSWER_TIME = "3 seconds";
+
+const TORRENT_INDEXERS = -2;
+
+const HISTORY_PAGE = 100;
+
+const INDEXER_QUERY = 2;
 
 export const Found = Schema.Struct({
 	guid: Schema.String,
@@ -25,6 +43,7 @@ export const Found = Schema.Struct({
 	infoUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	downloadUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	categories: Schema.Array(Schema.Struct({ id: Schema.Int })),
+	protocol: Schema.optionalKey(Schema.String),
 });
 
 export type Found = typeof Found.Type;
@@ -46,7 +65,14 @@ const linkOf = (found: Found): string | undefined => {
 		return undefined;
 	}
 
-	const link = new URL(found.downloadUrl);
+	const link = URL.parse(found.downloadUrl);
+
+	if (
+		link === null ||
+		(link.protocol !== "https:" && link.protocol !== "http:")
+	) {
+		return undefined;
+	}
 
 	link.searchParams.delete("apikey");
 
@@ -59,7 +85,10 @@ export const releasesOf = (results: ReadonlyArray<Found>): Array<Release> => {
 			const kind = kindOf(found);
 			const link = linkOf(found);
 
-			return kind === undefined || link === undefined
+			const isTorrent =
+				found.protocol === undefined || found.protocol === "torrent";
+
+			return kind === undefined || link === undefined || !isTorrent
 				? []
 				: [
 						{
@@ -126,23 +155,344 @@ export const torrentOf = Effect.fn("Prowlarr.torrent")(function* (
 	return new Uint8Array(bytes);
 });
 
+const Category = Schema.Struct({
+	id: Schema.Int,
+	subCategories: Schema.optionalKey(
+		Schema.NullOr(Schema.Array(Schema.Struct({ id: Schema.Int })))
+	),
+});
+
+const Listed = Schema.Struct({
+	id: Schema.Int,
+	name: Schema.String,
+	enable: Schema.Boolean,
+	protocol: Schema.String,
+	capabilities: Schema.optionalKey(
+		Schema.NullOr(
+			Schema.Struct({
+				categories: Schema.optionalKey(Schema.NullOr(Schema.Array(Category))),
+			})
+		)
+	),
+});
+
+type Listed = typeof Listed.Type;
+
+const Paused = Schema.Struct({
+	indexerId: Schema.Int,
+	mostRecentFailure: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+
+type Paused = typeof Paused.Type;
+
+const Queried = Schema.Struct({
+	indexerId: Schema.Int,
+	date: Schema.String,
+	successful: Schema.Boolean,
+	eventType: Schema.String,
+	data: Schema.optionalKey(
+		Schema.NullOr(
+			Schema.Struct({ query: Schema.optionalKey(Schema.NullOr(Schema.String)) })
+		)
+	),
+});
+
+type Queried = typeof Queried.Type;
+
+const History = Schema.Struct({ records: Schema.Array(Queried) });
+
+interface Evidence {
+	readonly query: string;
+	readonly since: DateTime.Utc;
+	readonly indexers: ReadonlyArray<Listed>;
+	readonly before: ReadonlyArray<Paused>;
+	readonly after: ReadonlyArray<Paused>;
+	readonly history: ReadonlyArray<Queried>;
+}
+
+interface Trouble {
+	readonly eligible: number;
+	readonly uncertain: boolean;
+	readonly failed: ReadonlyArray<string>;
+	readonly skipped: ReadonlyArray<string>;
+}
+
+const queryOf = (title: string, author: string): string =>
+	[title, author]
+		.flatMap((part) => (part.trim() === "" ? [] : [part.trim()]))
+		.join(" ");
+
+const plain = (text: string) =>
+	text.trim().replaceAll(/\s+/gu, " ").toLowerCase();
+
+const sameQuery = (a: string, b: string) => plain(a) === plain(b);
+
+const isSearched = ({ id }: { id: number }) =>
+	id === AUDIOBOOKS || id === EBOOKS;
+
+const failureOf = (paused: ReadonlyArray<Paused>, id: number) =>
+	paused.find(({ indexerId }) => indexerId === id);
+
+const searchesBooks = (indexer: Listed): boolean => {
+	const categories = indexer.capabilities?.categories;
+
+	if (categories === undefined || categories === null) {
+		return true;
+	}
+
+	return categories.some(
+		(category) =>
+			isSearched(category) || (category.subCategories ?? []).some(isSearched)
+	);
+};
+
+const isSince = (since: DateTime.Utc) => (entry: Queried) =>
+	Option.match(DateTime.make(entry.date), {
+		onNone: () => false,
+		onSome: (date) =>
+			DateTime.toEpochMillis(date) >= DateTime.toEpochMillis(since),
+	});
+
+const troubleOf = (evidence: Evidence): Trouble => {
+	const recent = evidence.history.filter(
+		(entry) =>
+			entry.eventType.toLowerCase() === "indexerquery" &&
+			isSince(evidence.since)(entry)
+	);
+
+	const searching = evidence.indexers.filter(
+		(indexer) =>
+			indexer.enable && indexer.protocol === "torrent" && searchesBooks(indexer)
+	);
+
+	const verdicts = searching.map((indexer) => {
+		const rows = recent.filter(({ indexerId }) => indexerId === indexer.id);
+
+		const mine = rows.filter((entry) =>
+			sameQuery(entry.data?.query ?? "", evidence.query)
+		);
+
+		const failedElsewhere = rows.some(
+			(entry) =>
+				!entry.successful && !sameQuery(entry.data?.query ?? "", evidence.query)
+		);
+
+		const answered = mine.some(({ successful }) => successful);
+		const was = failureOf(evidence.before, indexer.id);
+		const now = failureOf(evidence.after, indexer.id);
+
+		const failedSince =
+			now !== undefined &&
+			(was === undefined ||
+				(now.mostRecentFailure ?? null) !== (was.mostRecentFailure ?? null));
+
+		if (
+			mine.some(({ successful }) => !successful) ||
+			(failedSince && !failedElsewhere)
+		) {
+			return { name: indexer.name, verdict: "failed" as const };
+		}
+
+		if (answered) {
+			return { name: indexer.name, verdict: "searched" as const };
+		}
+
+		return was === undefined
+			? { name: indexer.name, verdict: "unknown" as const }
+			: { name: indexer.name, verdict: "skipped" as const };
+	});
+
+	const named = (verdict: "failed" | "skipped") =>
+		verdicts.filter((each) => each.verdict === verdict).map(({ name }) => name);
+
+	return {
+		eligible: searching.length,
+		uncertain: verdicts.some(({ verdict }) => verdict === "unknown"),
+		failed: named("failed"),
+		skipped: named("skipped"),
+	};
+};
+
+const listOf = (names: ReadonlyArray<string>) => names.join(", ");
+
+const accountOf = (trouble: Trouble): string | undefined => {
+	const parts: Array<string> = [];
+
+	if (trouble.failed.length > 0) {
+		parts.push(`${listOf(trouble.failed)} failed`);
+	}
+
+	if (trouble.skipped.length > 0) {
+		const were = trouble.skipped.length === 1 ? "was" : "were";
+
+		parts.push(
+			`${listOf(trouble.skipped)} ${were} skipped after earlier failures`
+		);
+	}
+
+	return parts.length === 0 ? undefined : parts.join(". ");
+};
+
+const unchecked = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+	effect.pipe(
+		Effect.timeout(ANSWER_TIME),
+		Effect.asSome,
+		Effect.catchCause((cause) => {
+			const problem = Cause.squash(cause);
+
+			return Effect.logWarning("the indexer's search could not be checked", {
+				problem: Predicate.hasProperty(problem, "_tag")
+					? String(problem._tag)
+					: "unknown",
+			}).pipe(Effect.as(Option.none<A>()));
+		})
+	);
+
+export const NO_INDEXERS =
+	"No enabled torrent indexer searches for audiobooks or ebooks";
+
+export const UNCHECKED =
+	"No offers found. Prosody could not confirm that every indexer answered.";
+
+const answerOf = (
+	releases: ReadonlyArray<Release>,
+	trouble: Option.Option<Trouble>
+): Effect.Effect<
+	{ releases: ReadonlyArray<Release>; note?: string },
+	IndexerFailed
+> =>
+	Option.match(trouble, {
+		onNone: () =>
+			Effect.succeed(
+				releases.length === 0 ? { releases, note: UNCHECKED } : { releases }
+			),
+		onSome: (found) => {
+			const account = accountOf(found);
+
+			if (releases.length > 0) {
+				return Effect.succeed(
+					account === undefined
+						? { releases }
+						: { releases, note: `Some offers may be missing. ${account}` }
+				);
+			}
+
+			if (account !== undefined) {
+				return Effect.fail(failed(`No offers found. ${account}`));
+			}
+
+			if (found.eligible === 0) {
+				return Effect.fail(failed(NO_INDEXERS));
+			}
+
+			return Effect.succeed(
+				found.uncertain ? { releases, note: UNCHECKED } : { releases }
+			);
+		},
+	});
+
 export const ProwlarrIndexer = Indexer.toLayer(
 	Effect.gen(function* () {
 		const client = yield* HttpClient.HttpClient;
 
+		const ask = (
+			{ url, key }: { url: string; key: Redacted.Redacted },
+			path: string,
+			urlParams: Record<string, string | number | ReadonlyArray<number>> = {}
+		) =>
+			client
+				.get(`${url}${path}`, {
+					urlParams,
+					headers: { "X-Api-Key": Redacted.value(key) },
+				})
+				.pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
+
+		const pausedNow = (set: { url: string; key: Redacted.Redacted }) =>
+			ask(set, "/api/v1/indexerstatus").pipe(
+				Effect.flatMap((response) =>
+					HttpClientResponse.schemaBodyJson(Schema.Array(Paused))(
+						response
+					).pipe(
+						Effect.map((paused) => ({ paused, date: response.headers.date }))
+					)
+				)
+			);
+
+		const diagnosed = Effect.fn("Prowlarr.diagnose")(function* (
+			set: { url: string; key: Redacted.Redacted },
+			query: string,
+			before: { paused: ReadonlyArray<Paused>; since: DateTime.Utc }
+		) {
+			const [indexers, after, history] = yield* Effect.all(
+				[
+					ask(set, "/api/v1/indexer").pipe(
+						Effect.flatMap(
+							HttpClientResponse.schemaBodyJson(Schema.Array(Listed))
+						)
+					),
+					pausedNow(set),
+					ask(set, "/api/v1/history", {
+						page: 1,
+						pageSize: HISTORY_PAGE,
+						eventType: INDEXER_QUERY,
+						sortKey: "date",
+						sortDirection: "descending",
+					}).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(History))),
+				],
+				{ concurrency: "unbounded" }
+			);
+
+			return troubleOf({
+				query,
+				since: before.since,
+				indexers,
+				before: before.paused,
+				after: after.paused,
+				history: history.records,
+			});
+		});
+
 		return {
 			search: Effect.fn("Prowlarr.search")(function* ({ title, author }) {
-				const { url, key } = yield* settings;
+				const set = yield* settings;
+				const query = queryOf(title, author);
+
+				if (query === "") {
+					return yield* failed("There is nothing to search for");
+				}
+
+				const ourClock = yield* DateTime.now;
+
+				const before = yield* unchecked(
+					pausedNow(set).pipe(
+						Effect.map(({ paused, date }) => ({
+							paused,
+							since: Option.getOrElse(
+								Option.flatMap(Option.fromUndefinedOr(date), (header) =>
+									DateTime.make(header)
+								),
+								() => ourClock
+							),
+						}))
+					)
+				);
+
+				const trouble = Effect.fn("Prowlarr.trouble")(function* () {
+					return Option.isNone(before)
+						? Option.none<Trouble>()
+						: yield* unchecked(diagnosed(set, query, before.value));
+				});
 
 				const response = yield* client
-					.get(`${url}/api/v1/search`, {
+					.get(`${set.url}/api/v1/search`, {
 						urlParams: {
-							query: `${title} ${author}`,
+							query,
 							type: "search",
 							categories: [AUDIOBOOKS, EBOOKS],
+							indexerIds: [TORRENT_INDEXERS],
 							limit: 100,
 						},
-						headers: { "X-Api-Key": Redacted.value(key) },
+						headers: { "X-Api-Key": Redacted.value(set.key) },
 					})
 					.pipe(
 						Effect.timeout(SEARCH_TIME),
@@ -151,6 +501,25 @@ export const ProwlarrIndexer = Indexer.toLayer(
 
 				if (response.status === 401) {
 					return yield* failed("The indexer refused its API key");
+				}
+
+				if (response.status === 400) {
+					const checked = yield* trouble();
+
+					if (Option.exists(checked, (found) => found.eligible === 0)) {
+						return yield* failed(NO_INDEXERS);
+					}
+
+					const account = Option.flatMap(checked, (found) =>
+						Option.fromUndefinedOr(accountOf(found))
+					);
+
+					return yield* failed(
+						Option.match(account, {
+							onNone: () => "The indexer answered 400",
+							onSome: (text) => `No indexer could search. ${text}`,
+						})
+					);
 				}
 
 				if (response.status !== 200) {
@@ -165,7 +534,7 @@ export const ProwlarrIndexer = Indexer.toLayer(
 					)
 				);
 
-				return { releases: releasesOf(results) };
+				return yield* answerOf(releasesOf(results), yield* trouble());
 			}),
 		};
 	})

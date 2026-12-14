@@ -19,8 +19,8 @@ export class OnTheShelf extends Domain.Rejection(
 export class CorrectTitle extends Domain.Command("CorrectTitle", {
 	input: {
 		work: WorkId,
-		title: Schema.NonEmptyString,
-		author: Schema.NonEmptyString,
+		title: Schema.NonEmptyString.check(Schema.isTrimmed()),
+		author: Schema.NonEmptyString.check(Schema.isTrimmed()),
 	},
 	middleware: [Session],
 	events: [TitleCorrected],

@@ -14,10 +14,12 @@ import { Grab } from "../src/Acquisition/Grab.aggregate.ts";
 import { GrabId } from "../src/Acquisition/Grab.id.ts";
 import {
 	GrabRelease,
+	IncompleteBook,
 	ReleaseGrabbed,
 	ReleaseNotOffered,
 } from "../src/Acquisition/GrabRelease.command.ts";
 import { Indexer } from "../src/Acquisition/Indexer.external.ts";
+import { WantNamed } from "../src/Acquisition/NameWant.command.ts";
 import { ReleasesOffered } from "../src/Acquisition/OfferReleases.command.ts";
 import {
 	PayloadNotShelved,
@@ -68,6 +70,10 @@ import {
 import { Actor } from "../src/Actor.context.ts";
 import { WorkCatalogued } from "../src/Library/CatalogueWork.command.ts";
 import { ShelfmarkClaimed } from "../src/Library/ClaimShelfmark.command.ts";
+import {
+	CorrectTitle,
+	TitleCorrected,
+} from "../src/Library/CorrectTitle.command.ts";
 import { Metadata } from "../src/Library/Metadata.external.ts";
 import { SHELF } from "../src/Library/Shelf.view.ts";
 import { Shelfmark } from "../src/Library/Shelfmark.ts";
@@ -184,6 +190,60 @@ describe("a release you grab", () => {
 		)
 	);
 
+	it.effect(
+		"is not grabbed for a book wanted by its author alone until its title is given",
+		() =>
+			story(
+				fromLaptop,
+				given(
+					hailMary,
+					new BookWanted({ title: "", author: "Andy Weir" }),
+					new SearchStarted({ search: 1 }),
+					new ReleasesOffered({ releases: [audiobook] })
+				),
+				given(
+					Work.ref(work),
+					new WorkCatalogued({
+						title: "",
+						author: "Andy Weir",
+						shelfmark: null,
+						description: null,
+					})
+				),
+				when(new GrabRelease({ work, release: audiobook.id })),
+				rejected(new IncompleteBook()),
+				then(hailMary),
+				when(
+					new CorrectTitle({
+						work,
+						title: "Project Hail Mary",
+						author: "Andy Weir",
+					})
+				),
+				then(
+					Work.ref(work),
+					new TitleCorrected({
+						title: "Project Hail Mary",
+						author: "Andy Weir",
+					})
+				),
+				then(
+					hailMary,
+					new WantNamed({ title: "Project Hail Mary", author: "Andy Weir" })
+				),
+				when(new GrabRelease({ work, release: audiobook.id })),
+				then(hailMary, new ReleaseGrabbed({ grab, release: audiobook })),
+				then(grabbed, new DownloadStarted({ work, release: audiobook })),
+				call(Downloads.download, { grab, release: audiobook }),
+				succeed(Downloads.download, undefined),
+				view(Wanted, SHELF, ({ grabs, wants }) => {
+					assert.strictEqual(wants[work]?.title, "Project Hail Mary");
+					assert.strictEqual(grabs[grab]?.title, "Project Hail Mary");
+					assert.strictEqual(grabs[grab]?.author, "Andy Weir");
+				})
+			)
+	);
+
 	it.effect("is not grabbed for a book no longer wanted, or twice", () =>
 		story(
 			fromLaptop,
@@ -288,6 +348,35 @@ describe("a release you grab", () => {
 			rejected(new NotDownloading({ status: "arrived" }))
 		)
 	);
+
+	for (const names of [
+		{ title: "Emma", author: "" },
+		{ title: "", author: "Jane Austen" },
+		{ title: "Emma", author: "/" },
+	]) {
+		it.effect(
+			`does not claim an incomplete shelfmark for ${names.author}/${names.title}`,
+			() =>
+				story(
+					...downloading,
+					given(
+						Work.ref(work),
+						new WorkCatalogued({ ...names, shelfmark: null, description: null })
+					),
+					when(
+						new RecordPayloadArrived({ grab: grabbed.id, payload: "book.m4b" })
+					),
+					then(grabbed, new PayloadArrived({ payload: "book.m4b" })),
+					then(
+						grabbed,
+						new PayloadNotShelved({
+							reason:
+								"Cannot shelve a book without both a title and an author.",
+						})
+					)
+				)
+		);
+	}
 
 	it.effect("is shelved in its work's folder when its payload arrives", () =>
 		story(

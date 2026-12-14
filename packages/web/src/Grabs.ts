@@ -15,6 +15,8 @@ import {
 } from "./Prosody.ts";
 import {
 	clearProblem,
+	missingNoteOf,
+	missingOf,
 	OFFLINE_PROBLEM,
 	toastOf,
 	toOutcome,
@@ -27,11 +29,22 @@ const grabTitleOf = (wanted: HubShared["wanted"], grab: string): string =>
 		onSome: ({ grabs }) => grabs[grab]?.title ?? "the grab",
 	});
 
+const wantMissingOf = (wanted: HubShared["wanted"], work: string) =>
+	Option.flatMap(wanted, ({ wants }) =>
+		Option.flatMap(Option.fromUndefinedOr(wants[work]), missingOf)
+	);
+
 export const clickedGrab = DeskPageDef.update(
 	"ClickedGrab",
-	($, { work, release }) =>
-		$.reads.hub.isOnline
-			? $.set(clearProblem($.model))
+	($, { work, release }) => {
+		if (!$.reads.hub.isOnline) {
+			return withProblem($.model, OFFLINE_PROBLEM);
+		}
+
+		return Option.match(wantMissingOf($.reads.hub.wanted, work), {
+			onSome: (missing) => withProblem($.model, missingNoteOf(missing)),
+			onNone: () =>
+				$.set(clearProblem($.model))
 					.run(
 						GrabRelease.make({
 							input: { work: WorkId.make(work), release },
@@ -40,8 +53,9 @@ export const clickedGrab = DeskPageDef.update(
 					.send(
 						HubKey,
 						toastOf(`Grabbed ${wantTitleOf($.reads.hub.wanted, work)}`)
-					)
-			: withProblem($.model, OFFLINE_PROBLEM)
+					),
+		});
+	}
 );
 
 const commandOf = (grab: string, move: GrabMove) => {

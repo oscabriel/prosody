@@ -13,7 +13,7 @@ import {
 import { HubKey } from "./HubContract.ts";
 import type { Correction } from "./Model.ts";
 import { CorrectTitle } from "./Prosody.ts";
-import { toastOf, toOutcome } from "./Wants.ts";
+import { missingOf, toastOf, toOutcome } from "./Wants.ts";
 
 type H = Html.H<DeskPageMessage>;
 
@@ -95,6 +95,13 @@ export const clickedCorrect = DeskPageDef.update(
 			Option.fromUndefinedOr(catalogue[work] ?? wants[work])
 		);
 
+		const field = Option.exists(
+			Option.flatMap(named, missingOf),
+			(missing) => missing === "author"
+		)
+			? authorFieldOf(work)
+			: titleFieldOf(work);
+
 		return $.set(
 			changeDesk($.model, (desk) => ({
 				...desk,
@@ -104,7 +111,7 @@ export const clickedCorrect = DeskPageDef.update(
 					author,
 				})),
 			}))
-		).run(FocusOnDesk.make({ id: titleFieldOf(work) }));
+		).run(FocusOnDesk.make({ id: field }));
 	}
 );
 

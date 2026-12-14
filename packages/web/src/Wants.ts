@@ -14,6 +14,7 @@ import {
 	changeDesk,
 	DeskPageDef,
 	DeskPageMessage,
+	FocusOnDesk,
 	MintWork,
 	withProblem,
 } from "./DeskUpdate.ts";
@@ -31,15 +32,54 @@ export const toOutcome = (outcome: DeskOutcome) =>
 
 export const OFFLINE_PROBLEM = "Can't reach the desk, so nothing was sent.";
 
+export const EMPTY_SEARCH = "Enter a title, an author, or both.";
+
+export const WANT_TITLE_ID = "want-title";
+
+export const WANT_AUTHOR_ID = "want-author";
+
 export const clearProblem = (model: DeskPageModel): DeskPageModel =>
 	changeDesk(model, (desk) => ({ ...desk, problem: Option.none() }));
+
+export type Missing = "title" | "author";
+
+interface Named {
+	readonly title: string;
+	readonly author: string;
+}
+
+export const missingOf = ({ title, author }: Named): Option.Option<Missing> => {
+	if (title.trim() === "") {
+		return Option.some("title");
+	}
+
+	return author.trim() === "" ? Option.some("author") : Option.none();
+};
+
+export const givenOf = (missing: Missing): Missing =>
+	missing === "title" ? "author" : "title";
+
+export const nameOf = ({ title, author }: Named): string =>
+	title.trim() === "" ? author : title;
+
+export const missingNoteOf = (missing: Missing): string =>
+	`To grab an offer, add the ${missing} with “Correct the title”.`;
+
+const addedOf = (named: Named): string =>
+	Option.match(missingOf(named), {
+		onNone: () => `Added “${nameOf(named)}” — searching for offers`,
+		onSome: (missing) =>
+			`Added “${nameOf(named)}” — searching by ${givenOf(missing)} alone`,
+	});
 
 export const submittedWant = DeskPageDef.update("SubmittedWant", ($) => {
 	const title = $.model.desk.title.trim();
 	const author = $.model.desk.author.trim();
 
-	if (title === "" || author === "") {
-		return withProblem($.model, "Give both a title and an author.");
+	if (title === "" && author === "") {
+		return $.set(withProblem($.model, EMPTY_SEARCH)).run(
+			FocusOnDesk.make({ id: WANT_TITLE_ID })
+		);
 	}
 
 	if (!$.reads.hub.isOnline) {
@@ -59,7 +99,7 @@ export const submittedWant = DeskPageDef.update("SubmittedWant", ($) => {
 		deskUi: (ui) => ({ ...ui, tab: "wants" as const }),
 	})
 		.run(MintWork.make({ title, author }))
-		.send(HubKey, toastOf(`Added “${title}” — searching for offers`));
+		.send(HubKey, toastOf(addedOf({ title, author })));
 });
 
 export const mintedWork = DeskPageDef.update(
@@ -79,7 +119,9 @@ export const wantTitleOf = (
 	Option.match(wanted, {
 		onNone: () => "the book",
 		onSome: ({ wants, catalogue }) =>
-			catalogue[work]?.title ?? wants[work]?.title ?? "the book",
+			[catalogue[work]?.title, wants[work]?.title, wants[work]?.author].find(
+				(name) => name !== undefined && name.trim() !== ""
+			) ?? "the book",
 	});
 
 export const clickedSearchAgain = DeskPageDef.update(
@@ -132,6 +174,12 @@ type Refusal = Extract<
 
 export const refusalOf = (rejection: Refusal): Option.Option<string> =>
 	Match.value(rejection).pipe(
+		Match.tag("IncompleteBook", () =>
+			Option.some(
+				"Use “Correct the title” to add the missing title or author before grabbing."
+			)
+		),
+		Match.tag("EmptySearch", () => Option.some(EMPTY_SEARCH)),
 		Match.tag("ReleaseNotOffered", () =>
 			Option.some(
 				"That offer is gone. Search again, and grab one of the new offers."

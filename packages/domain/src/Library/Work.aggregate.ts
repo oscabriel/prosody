@@ -23,6 +23,9 @@ const Name = Schema.String.pipe(
 
 const State = Schema.Struct({
 	catalogued: Schema.Boolean,
+	corrected: Schema.NullOr(Schema.Boolean).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(null))
+	),
 	title: Name,
 	author: Name,
 	shelfmark: Schema.NullOr(Shelfmark).pipe(
@@ -48,6 +51,7 @@ export class Work extends Domain.Aggregate("Work", {
 	state: State,
 	initial: {
 		catalogued: false,
+		corrected: false,
 		title: "",
 		author: "",
 		shelfmark: null,
@@ -121,6 +125,7 @@ export class Work extends Domain.Aggregate("Work", {
 		EditionShelved: (work, e) => ({ ...work, [e.kind]: e.file }),
 		TitleCorrected: (work, e) => ({
 			...work,
+			corrected: true,
 			title: e.title,
 			author: e.author,
 		}),

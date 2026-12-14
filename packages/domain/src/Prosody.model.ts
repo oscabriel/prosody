@@ -7,6 +7,7 @@ import {
 } from "./Acquisition/Downloading.policy.ts";
 import { Grab } from "./Acquisition/Grab.aggregate.ts";
 import { Grabbing, GrabbingLive } from "./Acquisition/Grabbing.policy.ts";
+import { Naming, NamingLive } from "./Acquisition/Naming.policy.ts";
 import {
 	ReleaseSearch,
 	ReleaseSearchLive,
@@ -31,6 +32,7 @@ export class Prosody extends Domain.Model("Prosody", {
 	aggregates: [Want, Grab, Work, ShelfmarkClaim, Narration, Copy, Reading],
 	views: [Wanted, Shelf, Place, Nightstand],
 	policies: [
+		Naming,
 		ReleaseSearch,
 		Grabbing,
 		Downloading,
@@ -43,6 +45,7 @@ export class Prosody extends Domain.Model("Prosody", {
 }) {}
 
 export const ProsodyHandlers = Layer.mergeAll(
+	NamingLive,
 	ReleaseSearchLive,
 	GrabbingLive,
 	DownloadingLive,

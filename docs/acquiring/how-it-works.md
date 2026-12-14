@@ -6,7 +6,7 @@ Architecture, invariants and edge cases for the desk, `packages/domain/src/Acqui
 
 1. **Want**: The desk at `/desk` mints a `WorkId` (`w-` plus 12 random hex digits) and sends `WantBook`.
 2. **Catalogue and search (in parallel)**:
-   - `Cataloguing` (`packages/domain/src/Library/Cataloguing.policy.ts`) calls `Metadata.describe` once and sends `CatalogueWork` with `shelfmark: null`.
+   - `Cataloguing` (`packages/domain/src/Library/Cataloguing.policy.ts`) calls `Metadata.describe` once when both fields are present and sends `CatalogueWork` with `shelfmark: null`.
    - `ReleaseSearch` (`packages/domain/src/Acquisition/ReleaseSearch.policy.ts`) calls `Indexer.search` and sends `OfferReleases` or `RecordSearchFailed`.
 3. **Grab**: The user clicks **Grab**, sending `GrabRelease` to `Want`. `Grabbing` sends `StartDownload` to a new `Grab` (`<work>.<n>`), and `Downloading` calls `Downloads.download`.
 4. **Watch**: Every minute, `watchDownloads` (`packages/press/src/Watch.ts`) polls qBittorrent and sends `RecordProgress`, `RecordStall`, `RecordPayloadArrived` and `RecordSeeding` to the Api's `/press` endpoint.
@@ -26,27 +26,29 @@ Architecture, invariants and edge cases for the desk, `packages/domain/src/Acqui
 
 [`packages/domain/src/Acquisition/Want.aggregate.ts`](../../packages/domain/src/Acquisition/Want.aggregate.ts) is keyed by `WorkId`:
 
-- `WantBook` emits `BookWanted` and `SearchStarted({ search: want.search + 1 })`. If already wanted, it is a no-op.
-- `SearchAgain` increments `search` and emits `SearchStarted` (rejects with `NotWanted` if withdrawn).
+- `WantBook` emits `BookWanted` and `SearchStarted({ search: want.search + 1 })`. It trims both fields and rejects two blank fields with `EmptySearch`. If already wanted, it is a no-op.
+- `SearchAgain` clears the previous offers, increments `search` and emits `SearchStarted` (rejects with `NotWanted` if withdrawn).
 - `WithdrawWant` emits `WantWithdrawn`, removing the want and its catalogue entry from `Wanted`.
 - `OfferReleases` and `RecordSearchFailed` only emit events when `want.isWanted && want.search === cmd.search`. Stale search results and answers for withdrawn wants are silently dropped.
 - Failed searches are never retried automatically; the user clicks **Search again**.
-- Before a wanted work is shelved, the user can click **Correct the title** (`CorrectTitle` in [`packages/domain/src/Library/CorrectTitle.command.ts`](../../packages/domain/src/Library/CorrectTitle.command.ts), handled in [`packages/web/src/Correcting.ts`](../../packages/web/src/Correcting.ts)). This updates `Work` and `Wanted.catalogue`, which changes the shelfmark used when a payload is shelved. Once shelved, `CorrectTitle` rejects with `OnTheShelf`.
+- Before a wanted work is shelved, the user can click **Correct the title** (`CorrectTitle` in [`packages/domain/src/Library/CorrectTitle.command.ts`](../../packages/domain/src/Library/CorrectTitle.command.ts), handled in [`packages/web/src/Correcting.ts`](../../packages/web/src/Correcting.ts)). The `Naming` policy sends `NameWant` so the want can accept a grab when both names are present. **Search again** repeats the words you entered unless you corrected them. The work records whether you made a correction so the search can use it even before the want receives it. Older work snapshots lack that flag, so a retry uses their saved names when both are present. A new want under a withdrawn id uses its own words. Once shelved, `CorrectTitle` rejects with `OnTheShelf`.
 
 ### Prowlarr indexer adapter
 
 [`packages/server/src/ProwlarrIndexer.ts`](../../packages/server/src/ProwlarrIndexer.ts) implements `Indexer`:
 
 - Reads `INDEXER_URL` and `INDEXER_API_KEY` from config (both default to `""`). If `INDEXER_URL` is empty, fails with `IndexerFailed("Fetching is not set up on this host")`.
-- Sends one `GET ${url}/api/v1/search` with `query: "${title} ${author}"`, `type: "search"`, `categories: [3030, 7020]`, `limit: 100`, header `X-Api-Key`, and a 1-minute timeout (`SEARCH_TIME`).
-- Maps category ranges `3000`–`3999` to `"audio"` and `7000`–`7999` to `"text"`. Drops results outside those ranges or missing `downloadUrl`.
+- Sends one `GET ${url}/api/v1/search` with the nonblank fields joined by a space as `query`, `indexerIds: [-2]` (torrent indexers), `type: "search"`, `categories: [3030, 7020]`, `limit: 100`, header `X-Api-Key`, and a 1-minute timeout (`SEARCH_TIME`).
+- Maps category ranges `3000`–`3999` to `"audio"` and `7000`–`7999` to `"text"`. Drops results outside those ranges, results marked with a different protocol and results missing `downloadUrl`.
 - Keeps up to `10` most-seeded audio offers and `10` most-seeded text offers, then sorts the combined list by `seeders` descending.
 - Sets each release's `id` to `${indexerId}_${guid}`. Strips `apikey` from `downloadUrl` and stores the path + query string in `release.link` so the API key never enters an event.
-- Any network timeout, non-200 status (`401` reports `"Prowlarr refused its API key"`), or decode error becomes `IndexerFailed`, which `ReleaseSearch` turns into `RecordSearchFailed` rather than crashing the policy.
+- Prowlarr can answer with HTTP 200 even when a tracker rejects a login. The adapter compares `/api/v1/indexerstatus` before and after the search, checks the book categories of enabled torrent indexers via `/api/v1/indexer`, and matches recent `/api/v1/history` entries by time and search terms. A new pause can reveal a failure even when history shows a successful HTTP response. The adapter makes no extra tracker searches.
+- If an indexer failed or was skipped and no offers remain, the desk reports a failed search. If other indexers returned offers, the desk keeps them and displays a search note. If no offers remain and the checks time out or the history cannot confirm a response from every eligible indexer, the desk warns that the search could not be verified. A failure note names the affected indexers without copying the raw diagnostic responses into the event log.
+- A search timeout, non-200 status (`401` reports `"The indexer refused its API key"`), or decode error becomes `IndexerFailed`, which `ReleaseSearch` turns into `RecordSearchFailed` rather than crashing the policy.
 
 ### Cataloguing wanted works
 
-`Cataloguing` ([`packages/domain/src/Library/Cataloguing.policy.ts`](../../packages/domain/src/Library/Cataloguing.policy.ts)) reacts to `BookWanted`, calls `Metadata.describe` ([`packages/server/src/OpenLibraryMetadata.ts`](../../packages/server/src/OpenLibraryMetadata.ts)), and sends `CatalogueWork` with `shelfmark: null`:
+`Cataloguing` ([`packages/domain/src/Library/Cataloguing.policy.ts`](../../packages/domain/src/Library/Cataloguing.policy.ts)) sets `description: null` if either field is missing. Guessing the missing field from the first catalogue match could put the book in the wrong folder. For a want with both fields, it reacts to `BookWanted`, calls `Metadata.describe` ([`packages/server/src/OpenLibraryMetadata.ts`](../../packages/server/src/OpenLibraryMetadata.ts)), and sends `CatalogueWork` with `shelfmark: null`:
 
 - **Open Library** (`https://openlibrary.org/search.json`): 8-second timeout (`OPEN_LIBRARY_TIME`) with `Effect.orDie`. The timeout is intentionally under the platform's 10-second policy backstop so a failure is retried by the backstop rather than orphaned.
 - **Name completion**: `completes(asked, found)` only accepts a title or author from Open Library if every normalised word of what the user typed appears in the result (for example, `weir` completes to `Andy Weir`, whereas `Homer` is never replaced by `Ὅμηρος`).
@@ -58,7 +60,7 @@ Architecture, invariants and edge cases for the desk, `packages/domain/src/Acqui
 
 ### Grab lifecycle
 
-- **User-only grabbing**: No policy sends `GrabRelease`. `Want` checks that the book is still wanted, the release has not already been grabbed (`want.grabbed`), and the release is in `want.offers` (otherwise `ReleaseNotOffered`). Offers recorded before `release.link` existed display `"search again to grab it"` on the desk.
+- **User-only grabbing**: No policy sends `GrabRelease`. A want needs both a title and an author before a grab (`IncompleteBook`). `Want` checks that the book is still wanted, the release has not already been grabbed (`want.grabbed`), and the release is in `want.offers` (otherwise `ReleaseNotOffered`). Offers recorded before `release.link` existed display `"search again to grab it"` on the desk.
 - `Want` allocates `GrabId` as `<work>.<want.grabbed.length + 1>` and emits `ReleaseGrabbed`. `Grabbing` sends `StartDownload` to `Grab`, and `Downloading` calls `Downloads.download`.
 - [`packages/domain/src/Acquisition/Grab.aggregate.ts`](../../packages/domain/src/Acquisition/Grab.aggregate.ts) enforces monotonic, idempotent transitions:
   - `RecordProgress` only emits when `status` is `"downloading"` or `"stalled"` and `percent > grab.percent`. Progress on a stalled grab transitions it back to `"downloading"`.
@@ -98,7 +100,7 @@ Architecture, invariants and edge cases for the desk, `packages/domain/src/Acqui
 
 On `PayloadArrived`, `Shelving` ([`packages/domain/src/Library/Shelving.policy.ts`](../../packages/domain/src/Library/Shelving.policy.ts)):
 
-1. Resolves the shelfmark (`shelfmarkFor`): uses `work.shelfmark` if set, else `shelfmarkOf(work.author, work.title)` ([`packages/domain/src/Library/Shelfmark.ts`](../../packages/domain/src/Library/Shelfmark.ts), which replaces `:` with ` -`, strips path-unsafe characters, and collapses whitespace), else falls back to `wants.get(work)` + `metadata.describe` for works created before `Work` stored title/author.
+1. Resolves the shelfmark (`shelfmarkFor`): uses `work.shelfmark` if set, else `shelfmarkOf(work.author, work.title)` ([`packages/domain/src/Library/Shelfmark.ts`](../../packages/domain/src/Library/Shelfmark.ts), which replaces `:` with ` -`, strips path-unsafe characters, and collapses whitespace), else falls back to `wants.get(work)` + `metadata.describe` for works created before `Work` stored title/author. If either folder name is empty after cleaning, shelving records `PayloadNotShelved` before claiming a shelfmark.
 2. Sends `ClaimShelfmark({ work })` to `ShelfmarkClaim` ([`packages/domain/src/Library/ShelfmarkClaim.aggregate.ts`](../../packages/domain/src/Library/ShelfmarkClaim.aggregate.ts)), keyed by the shelfmark. The first work to claim a shelfmark owns it; later claims receive `ShelfmarkTaken({ work: owner })`.
 3. Calls `Stacks.shelve` ([`packages/server/src/PressStacks.ts`](../../packages/server/src/PressStacks.ts) -> `POST http://prosody-press:3000/shelve`) with the owning `work` id. If an ebook is already on the shelf and you grab its audiobook, the audiobook is shelved under the existing work's id so the two pair.
 
@@ -118,6 +120,8 @@ On `PayloadArrived`, `Shelving` ([`packages/domain/src/Library/Shelving.policy.t
   - **`Unshelvable`**: sends `RecordNotShelved` via `persistently` and removes the `.pending` file (permanent failure).
 
 ## Known limits
+
+- **Search diagnostics** depend on the most recent 100 query records and two snapshots of paused indexers. Concurrent searches for the same words can share a history match. A pause that ends before the second check can go unseen. A query limit can also leave no record. Without enough evidence, an empty search shows a warning.
 
 - **Payload outside save path** ([`docs/issues/0001-payload-outside-save-path.md`](../issues/0001-payload-outside-save-path.md)): `payloadOf` in `QBittorrent.ts` returns `""` when `content_path` does not start with `save_path`, causing shelving to fail permanently as `Unshelvable`.
 - **Failed release is not retried** ([`docs/issues/0007-released-payload-not-retried.md`](../issues/0007-released-payload-not-retried.md)): `ReleasingLive` logs a warning and finishes if `Downloads.remove` fails. Because `Grab` is already `"released"`, the torrent remains in qBittorrent until removed by hand.

@@ -190,10 +190,14 @@ describe("the desk's two lists", () => {
 				deskUi: { tab: "grabs" },
 			});
 
-			s.send(DeskPageMessage.SubmittedWant()).expectNone();
+			s.send(DeskPageMessage.SubmittedWant()).expectExact(
+				FocusOnDesk.make({ id: "want-title" })
+			);
 
 			assert.strictEqual(s.model.deskUi.tab, "grabs");
 			assert.deepStrictEqual(s.current.sent, []);
+
+			s.resolve(FocusOnDesk, Component.noop);
 		})
 	);
 });
