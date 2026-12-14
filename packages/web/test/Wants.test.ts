@@ -121,7 +121,11 @@ describe("wanting a book at the desk", () => {
 
 			s.send(DeskPageMessage.SubmittedWant())
 				.expectExact(
-					MintWork.make({ title: "Project Hail Mary", author: "Andy Weir" })
+					MintWork.make({
+						title: "Project Hail Mary",
+						author: "Andy Weir",
+						format: "both",
+					})
 				)
 				.sent(
 					HubKey,
@@ -136,6 +140,7 @@ describe("wanting a book at the desk", () => {
 					work: HAIL_MARY,
 					title: "Project Hail Mary",
 					author: "Andy Weir",
+					format: "both",
 				})
 			).resolve(WantBook, WantBookOutcome.Succeeded(succeeded));
 		})
@@ -161,16 +166,20 @@ describe("wanting a book at the desk", () => {
 				const s = yield* deskStory(form);
 
 				s.send(DeskPageMessage.SubmittedWant())
-					.expectExact(MintWork.make(query))
+					.expectExact(MintWork.make({ ...query, format: "both" }))
 					.sent(HubKey, toast(added));
 
 				assert.deepStrictEqual(s.model.desk, INITIAL_DESK_PAGE.desk);
 
 				s.resolve(
 					MintWork,
-					DeskPageMessage.MintedWork({ work: EMMA, ...query })
+					DeskPageMessage.MintedWork({ work: EMMA, ...query, format: "both" })
 				)
-					.expectExact(WantBook.make({ input: { work: EMMA, ...query } }))
+					.expectExact(
+						WantBook.make({
+							input: { work: EMMA, ...query, format: "both" },
+						})
+					)
 					.resolve(WantBook, WantBookOutcome.Succeeded(succeeded));
 			})
 	);
@@ -232,6 +241,7 @@ describe("wanting a book at the desk", () => {
 					work: HAIL_MARY,
 					title: "Project Hail Mary",
 					author: "Andy Weir",
+					format: "both",
 				})
 			).expectExact(
 				WantBook.make({
@@ -239,6 +249,7 @@ describe("wanting a book at the desk", () => {
 						work: HAIL_MARY,
 						title: "Project Hail Mary",
 						author: "Andy Weir",
+						format: "both",
 					},
 				})
 			);

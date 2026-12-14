@@ -290,7 +290,9 @@ const deskEntry = {
 	note: "",
 	offers: [],
 	grabbed: [],
-};
+	format: "both",
+	shelved: [],
+} as const;
 
 describe("a book you want by its title or its author alone", () => {
 	for (const asked of [

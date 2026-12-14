@@ -1,3 +1,4 @@
+import type { WantedKind } from "@prosody/domain/Acquisition/WantedFormat";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Match, Option, Schema } from "effect";
 import { Head } from "effect/ui";
@@ -19,6 +20,7 @@ import {
 import { ShelfSort } from "./Model.ts";
 import { lastReadOf } from "./Nightstand.ts";
 import { sizeIn } from "./OnDevice.ts";
+import { isAdmin } from "./Readers.ts";
 import { deskPath, roomHref } from "./Route.ts";
 import {
 	booksOf,
@@ -55,6 +57,11 @@ import {
 	wentOnline,
 } from "./ShelfUpdate.ts";
 import type { ShelfPageModel } from "./ShelfUpdate.ts";
+import {
+	answeredShelfWant,
+	clickedWantMissing,
+	EDITION_NOUN,
+} from "./ShelfWant.ts";
 import {
 	badgeView,
 	coverView,
@@ -114,6 +121,59 @@ const coverChipsView = (h: H, book: ShelfBook) => {
 
 const hasCover = (book: ShelfBook): boolean => book.opens || isKept(book);
 
+interface Asking {
+	readonly canWant: boolean;
+	readonly wanting: Option.Option<string>;
+}
+
+const askingOf = (hub: HubShared, model: ShelfPageModel): Asking => ({
+	canWant: hub.isOnline && isAdmin(hub),
+	wanting: model.wanting,
+});
+
+const EDITION_ICON = { text: textIcon, audio: audioIcon } as const;
+
+const wantButtonView = (
+	h: H,
+	book: ShelfBook,
+	edition: WantedKind,
+	wanting: Option.Option<string>
+) => {
+	const isWanting = Option.contains(wanting, book.id);
+
+	return h.button
+		.attrs({
+			type: "button",
+			"aria-busy": isWanting ? "true" : undefined,
+		})
+		.disabled(Option.isSome(wanting))
+		.class("book-want")
+		.on(
+			"click",
+			ShelfPageMessage.ClickedWantMissing({
+				work: WorkId.make(book.id),
+				edition,
+			})
+		)
+		.children(
+			EDITION_ICON[edition](h, 14),
+			h.span.children(
+				isWanting
+					? `Wanting ${EDITION_NOUN[edition]}…`
+					: `Want ${EDITION_NOUN[edition]}`
+			),
+			h.span.class("sr-only").attr("dir", "auto").children(` for ${book.title}`)
+		);
+};
+
+const wantView = (h: H, book: ShelfBook, asking: Asking) =>
+	asking.canWant &&
+	Option.getOrUndefined(
+		Option.map(book.missing, (edition) =>
+			wantButtonView(h, book, edition, asking.wanting)
+		)
+	);
+
 const STATE_CLASS = {
 	muted: "book-card-state",
 	ok: "book-card-state is-ok",
@@ -129,7 +189,7 @@ const cardStatusView = (h: H, status: Option.Option<BookStatus>) =>
 		)
 	);
 
-const cardView = (h: H, book: ShelfBook, isOnline: boolean) => {
+const cardView = (h: H, book: ShelfBook, isOnline: boolean, asking: Asking) => {
 	const isOpenable = isAvailable(book, isOnline);
 
 	const inner = [
@@ -163,7 +223,8 @@ const cardView = (h: H, book: ShelfBook, isOnline: boolean) => {
 				: h.div
 						.class("book-card-link")
 						.attr("aria-disabled", "true")
-						.children(inner)
+						.children(inner),
+			wantView(h, book, asking)
 		);
 };
 
@@ -190,7 +251,7 @@ const rowBadgesView = (h: H, book: ShelfBook, isOnline: boolean) => {
 	];
 };
 
-const rowView = (h: H, book: ShelfBook, isOnline: boolean) => {
+const rowView = (h: H, book: ShelfBook, isOnline: boolean, asking: Asking) => {
 	const isOpenable = isAvailable(book, isOnline);
 
 	const inner = [
@@ -227,7 +288,8 @@ const rowView = (h: H, book: ShelfBook, isOnline: boolean) => {
 				: h.div
 						.class("book-row-inner")
 						.attr("aria-disabled", "true")
-						.children(inner)
+						.children(inner),
+			wantView(h, book, asking)
 		);
 };
 
@@ -459,18 +521,25 @@ const controlsView = (
 const listingView = (
 	h: H,
 	hub: HubShared,
-	sift: ShelfSift,
+	model: ShelfPageModel,
 	books: ReadonlyArray<ShelfBook>,
 	listed: ReadonlyArray<ShelfBook>
 ) => {
+	const sift = siftOf(hub, model);
+	const asking = askingOf(hub, model);
+
 	if (listed.length > 0) {
 		return hub.shelfLayout === "grid"
 			? h.ol
 					.class("book-grid")
-					.children(listed.map((book) => cardView(h, book, hub.isOnline)))
+					.children(
+						listed.map((book) => cardView(h, book, hub.isOnline, asking))
+					)
 			: h.ol
 					.class("book-list")
-					.children(listed.map((book) => rowView(h, book, hub.isOnline)));
+					.children(
+						listed.map((book) => rowView(h, book, hub.isOnline, asking))
+					);
 	}
 
 	if (isKeptOnly(sift) && !isSifted(sift) && books.length > 0) {
@@ -524,7 +593,7 @@ const libraryView = (
 				)
 		),
 		controlsView(h, hub, model, books),
-		listingView(h, hub, sift, books, listed)
+		listingView(h, hub, model, books, listed)
 	);
 };
 
@@ -649,6 +718,8 @@ export const ShelfPage = ShelfPageDef.make({
 		ToggledOfflineAll: ($) => $.evolve({ showAllOffline: (shown) => !shown }),
 		PressedSearchShortcut: ($) => $.set($.model).run(FocusShelfSearch.make()),
 		WentOnline: wentOnline,
+		ClickedWantMissing: clickedWantMissing,
+		AnsweredShelfWant: answeredShelfWant,
 	},
 	subscriptions: () => [shelfShortcuts],
 	head: () => [Head.title("Prosody")],

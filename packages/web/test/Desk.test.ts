@@ -167,7 +167,11 @@ describe("the desk's two lists", () => {
 				s.send(DeskPageMessage.SubmittedWant())
 					.sent(HubKey, toast("Added “The Odyssey” — searching for offers"))
 					.expectExact(
-						MintWork.make({ title: "The Odyssey", author: "Homer" })
+						MintWork.make({
+							title: "The Odyssey",
+							author: "Homer",
+							format: "both",
+						})
 					);
 
 				assert.strictEqual(s.model.deskUi.tab, "wants");
@@ -178,6 +182,7 @@ describe("the desk's two lists", () => {
 						work: "w-000000000001",
 						title: "The Odyssey",
 						author: "Homer",
+						format: "both",
 					})
 				).resolve(WantBook, WantBookOutcome.Succeeded(succeeded));
 			})

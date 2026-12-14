@@ -58,8 +58,14 @@ If the author or title folder is spelled differently under `ebooks/` and `audiob
 
 ## The desk (admins only)
 
-**The desk** (visible to admins next to **The shelf** in the top bar, or on the **Desk** tab at the bottom on a phone) lets you keep a list of books you want. Enter a title, an author, or both and click **Want it**. The book appears under **Wants**. If you give both names, Prosody also looks up the book in Open Library, Audible and Audnexus.
+**The desk** (visible to admins next to **The shelf** in the top bar, or on the **Desk** tab at the bottom on a phone) lets you keep a list of books you want. Enter a title, an author, or both. Choose **Ebook**, **Audiobook**, or **Both** (the default), then click **Want it**. The book appears under **Wants**. If you give both names, Prosody also looks up the book in Open Library, Audible and Audnexus.
 
 If you know only the author, you can browse offers for several books. Once you find the one you want, use **Correct the title** to add its title before you grab an offer. If you started with a title alone, add the author the same way. **Search again** uses the details you saved. You can edit them until the book is shelved, or click **Withdraw** and confirm to remove the want.
+
+The desk groups ebook and audiobook offers separately. You choose each offer yourself. If you want both and the EPUB arrives first, the desk shows **Needs audiobook**. **Search again** then looks only for the audiobook. A PDF does not take the place of the EPUB for synced reading.
+
+Use **Change format** to update which editions you want at any time. **Fulfilled** means all the editions you asked for are on the shelf. You can still follow the progress of syncing on the shelf.
+
+If you already have the ebook or audiobook, choose **Want audiobook** or **Want ebook** on your shelf. That keeps both editions together even if another book has the same title.
 
 The desk can also be configured to fetch books through external services you run yourself. That integration is optional and disabled by default. See [`docs/acquiring/README.md`](https://github.com/oscabriel/prosody/blob/main/docs/acquiring/README.md) if you want to enable it.

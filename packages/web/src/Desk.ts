@@ -3,6 +3,7 @@ import type {
 	Catalogued,
 	WantedBook,
 } from "@prosody/domain/Acquisition/Wanted.view";
+import type { WantedFormat } from "@prosody/domain/Acquisition/WantedFormat";
 import type { Recording } from "@prosody/domain/Library/Metadata.external";
 import { Option } from "effect";
 import { Head } from "effect/ui";
@@ -27,12 +28,22 @@ import {
 	PANEL_ID,
 } from "./DeskUpdate.ts";
 import type { DeskPageModel } from "./DeskUpdate.ts";
-import { activityOf, grabsView, kindOf } from "./Grabbed.ts";
+import {
+	changeFormatView,
+	clickedCancelFormat,
+	clickedChangeFormat,
+	formatPickerView,
+	pickedFormat,
+	reformatView,
+	submittedFormat,
+	WANT_FORMAT,
+} from "./Formatting.ts";
+import { activityOf, grabsView } from "./Grabbed.ts";
 import { clickedGrab, clickedGrabMove, movingGrab } from "./Grabs.ts";
 import type { HubShared } from "./HubContract.ts";
 import { externalIcon } from "./Icons.ts";
 import { ConfirmAction, DeskTab } from "./Model.ts";
-import type { Correction } from "./Model.ts";
+import type { Correction, FormatChange } from "./Model.ts";
 import { dayOf } from "./Nightstand.ts";
 import { sizeIn } from "./OnDevice.ts";
 import { shelfPath } from "./Route.ts";
@@ -58,6 +69,17 @@ import {
 	withdrawing,
 } from "./Wants.ts";
 import type { Missing } from "./Wants.ts";
+import {
+	EDITION_LABEL,
+	formatNoteOf,
+	formatOf,
+	isOnTheShelf,
+	neededOf,
+	ownedOf,
+	STATUS_LABEL,
+	wantStatusOf,
+} from "./WantStatus.ts";
+import type { Edition, WantStatus } from "./WantStatus.ts";
 
 export {
 	DESK_TAB_ID,
@@ -236,7 +258,6 @@ const offerView = (h: H, grabbing: Grabbing, release: Release) =>
 					h.div
 						.class("offer-meta")
 						.children(
-							badgeView(h, kindOf(release.kind), "neutral", false),
 							h.span.children(sizeIn(release.bytes)),
 							h.span.children(
 								`· ${countedOf(release.seeders, "seeder", "seeders")}`
@@ -247,7 +268,18 @@ const offerView = (h: H, grabbing: Grabbing, release: Release) =>
 			h.div.class("offer-end").children(grabView(h, grabbing, release))
 		);
 
-const stateView = (h: H, book: WantedBook) => {
+const offersOf = (book: WantedBook, edition: Edition): ReadonlyArray<Release> =>
+	book.offers.filter((release) => release.kind === edition);
+
+const searchStateView = (
+	h: H,
+	book: WantedBook,
+	needed: ReadonlyArray<Edition>
+) => {
+	if (needed.length === 0) {
+		return false;
+	}
+
 	if (book.state === "searching") {
 		return badgeView(h, "Searching…", "neutral", true);
 	}
@@ -258,11 +290,25 @@ const stateView = (h: H, book: WantedBook) => {
 
 	return badgeView(
 		h,
-		countedOf(book.offers.length, "offer", "offers"),
+		countedOf(
+			needed.flatMap((edition) => offersOf(book, edition)).length,
+			"offer",
+			"offers"
+		),
 		"neutral",
 		false
 	);
 };
+
+const STATUS_TONE = {
+	wanted: "neutral",
+	needsText: "ink",
+	needsAudio: "ink",
+	fulfilled: "ok",
+} as const;
+
+const statusView = (h: H, status: WantStatus) =>
+	badgeView(h, STATUS_LABEL[status], STATUS_TONE[status], false);
 
 const titleOf = (
 	book: WantedBook,
@@ -273,12 +319,36 @@ const titleOf = (
 		onSome: ({ title }) => (title.trim() === "" ? nameOf(book) : title),
 	});
 
+interface Standing {
+	readonly format: WantedFormat;
+	readonly owned: ReadonlyArray<Edition>;
+	readonly needed: ReadonlyArray<Edition>;
+	readonly status: WantStatus;
+}
+
+const standingOf = (
+	hub: HubShared,
+	work: string,
+	book: WantedBook
+): Standing => {
+	const format = formatOf(book);
+	const owned = ownedOf(hub, work, book);
+
+	return {
+		format,
+		owned,
+		needed: neededOf(format, owned),
+		status: wantStatusOf(format, owned),
+	};
+};
+
 const headingView = (
 	h: H,
 	book: WantedBook,
 	catalogued: Option.Option<Catalogued>,
 	correcting: Option.Option<Correction>,
-	isOnline: boolean
+	isOnline: boolean,
+	standing: Standing
 ) =>
 	Option.match(correcting, {
 		onSome: (correction) => [correctionView(h, correction, isOnline)],
@@ -290,26 +360,90 @@ const headingView = (
 						.class("desk-item-title")
 						.attr("dir", "auto")
 						.children(titleOf(book, catalogued)),
-					stateView(h, book)
+					h.div
+						.class("desk-item-badges")
+						.children(
+							statusView(h, standing.status),
+							searchStateView(h, book, standing.needed)
+						)
 				),
 			bylineView(h, book, catalogued),
 		],
 	});
 
-const offersView = (h: H, grabbing: Grabbing) =>
-	grabbing.book.offers.length > 0 &&
-	h.ol
-		.class("offers-list")
-		.children(
-			grabbing.book.offers.map((release) => offerView(h, grabbing, release))
-		);
+const offersIdOf = (work: string, edition: Edition): string =>
+	`offers-${edition}-${work}`;
 
-const isShelved = (hub: HubShared, work: string): boolean =>
-	Option.exists(hub.wanted, ({ grabs }) =>
-		Object.values(grabs).some(
-			(grabbed) => grabbed.work === work && grabbed.shelf !== null
-		)
+const OFFERS_HEADING: Readonly<Record<Edition, string>> = {
+	text: "Ebook offers",
+	audio: "Audiobook offers",
+};
+
+const editionOffersView = (h: H, grabbing: Grabbing, edition: Edition) => {
+	const offers = offersOf(grabbing.book, edition);
+	const heading = offersIdOf(grabbing.work, edition);
+
+	return h.section
+		.key(edition)
+		.class("offers-group")
+		.attr("aria-labelledby", heading)
+		.children(
+			h.h4
+				.id(heading)
+				.class("offers-heading")
+				.children(OFFERS_HEADING[edition]),
+			offers.length === 0
+				? h.p
+						.class("desk-meta offers-none")
+						.children(
+							`No ${EDITION_LABEL[edition].toLowerCase()} offers. Search again later.`
+						)
+				: h.ol
+						.class("offers-list")
+						.children(offers.map((release) => offerView(h, grabbing, release)))
+		);
+};
+
+const offersView = (h: H, grabbing: Grabbing, needed: ReadonlyArray<Edition>) =>
+	grabbing.book.state === "offered" &&
+	needed.map((edition) => editionOffersView(h, grabbing, edition));
+
+const actionsView = (
+	h: H,
+	hub: HubShared,
+	work: string,
+	title: string,
+	isFixed: boolean,
+	standing: Standing
+) =>
+	h.div.class("desk-actions").children(
+		standing.status !== "fulfilled" &&
+			h.button
+				.attr("type", "button")
+				.class("btn btn-secondary btn-sm")
+				.disabled(!hub.isOnline)
+				.on("click", DeskPageMessage.ClickedSearchAgain({ work }))
+				.children("Search again"),
+		changeFormatView(h, work, hub.isOnline),
+		correctView(h, work, isFixed, hub.isOnline),
+		h.button
+			.attr("type", "button")
+			.class("btn btn-danger-ghost btn-sm")
+			.disabled(!hub.isOnline)
+			.on(
+				"click",
+				DeskPageMessage.RequestedConfirm({
+					action: ConfirmAction.Withdraw({ work, title }),
+				})
+			)
+			.children("Withdraw")
 	);
+
+const changesOf = (
+	reformatting: Option.Option<FormatChange>,
+	work: string
+): Option.Option<FormatChange> =>
+	Option.filter(reformatting, (change) => change.work === work);
 
 const wantView = (
 	h: H,
@@ -325,49 +459,44 @@ const wantView = (
 	);
 
 	const missing = missingOf(book);
+	const standing = standingOf(hub, work, book);
+	const isOpen = standing.status !== "fulfilled";
 
 	return h.li
 		.key(work)
 		.class("desk-item")
 		.children(
-			headingView(h, book, catalogued, correcting, hub.isOnline),
+			headingView(h, book, catalogued, correcting, hub.isOnline, standing),
+			h.p
+				.class("desk-meta")
+				.children(formatNoteOf(standing.format, standing.owned)),
 			recordingView(h, catalogued),
-			noteView(h, book),
-			missingView(h, work, missing),
-			h.div.class("desk-actions").children(
-				h.button
-					.attr("type", "button")
-					.class("btn btn-secondary btn-sm")
-					.disabled(!hub.isOnline)
-					.on("click", DeskPageMessage.ClickedSearchAgain({ work }))
-					.children("Search again"),
-				correctView(
+			isOpen && noteView(h, book),
+			isOpen && missingView(h, work, missing),
+			Option.match(changesOf(model.desk.reformatting, work), {
+				onSome: (change) => reformatView(h, change, hub.isOnline),
+				onNone: () =>
+					actionsView(
+						h,
+						hub,
+						work,
+						titleOf(book, catalogued),
+						isOnTheShelf(hub, work, standing.owned) ||
+							Option.isSome(correcting),
+						standing
+					),
+			}),
+			isOpen &&
+				offersView(
 					h,
-					work,
-					isShelved(hub, work) || Option.isSome(correcting),
-					hub.isOnline
-				),
-				h.button
-					.attr("type", "button")
-					.class("btn btn-danger-ghost btn-sm")
-					.disabled(!hub.isOnline)
-					.on(
-						"click",
-						DeskPageMessage.RequestedConfirm({
-							action: ConfirmAction.Withdraw({
-								work,
-								title: titleOf(book, catalogued),
-							}),
-						})
-					)
-					.children("Withdraw")
-			),
-			offersView(h, {
-				work,
-				book,
-				isOnline: hub.isOnline,
-				isNamed: Option.isNone(missing),
-			})
+					{
+						work,
+						book,
+						isOnline: hub.isOnline,
+						isNamed: Option.isNone(missing),
+					},
+					standing.needed
+				)
 		);
 };
 
@@ -428,6 +557,12 @@ const formView = (h: H, hub: HubShared, model: DeskPageModel) => {
 						DeskPageMessage.ChangedWantAuthor({ value })
 					)
 			),
+			formatPickerView(h, {
+				name: WANT_FORMAT,
+				format: model.desk.format,
+				isDisabled: !hub.isOnline,
+				onPick: (format) => DeskPageMessage.PickedWantFormat({ format }),
+			}),
 			h.button
 				.attr("type", "submit")
 				.class("btn btn-primary")
@@ -712,9 +847,15 @@ export const DeskPage = DeskPageDef.make({
 					problem: searchProblem(desk.problem, value),
 				}),
 			}),
+		PickedWantFormat: ($, { format }) =>
+			$.evolve({ desk: (desk) => ({ ...desk, format }) }),
 		SubmittedWant: submittedWant,
 		MintedWork: mintedWork,
 		ClickedSearchAgain: clickedSearchAgain,
+		ClickedChangeFormat: clickedChangeFormat,
+		PickedFormat: pickedFormat,
+		SubmittedFormat: submittedFormat,
+		ClickedCancelFormat: clickedCancelFormat,
 		ClickedCorrect: clickedCorrect,
 		ChangedCorrectTitle: changedCorrectTitle,
 		ChangedCorrectAuthor: changedCorrectAuthor,

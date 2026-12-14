@@ -1,10 +1,12 @@
 import * as Domain from "@alchemy.run/domain";
 import { Layer } from "effect";
 
+import { Arriving, ArrivingLive } from "./Acquisition/Arriving.policy.ts";
 import {
 	Downloading,
 	DownloadingLive,
 } from "./Acquisition/Downloading.policy.ts";
+import { Fulfilling, FulfillingLive } from "./Acquisition/Fulfilling.policy.ts";
 import { Grab } from "./Acquisition/Grab.aggregate.ts";
 import { Grabbing, GrabbingLive } from "./Acquisition/Grabbing.policy.ts";
 import { Naming, NamingLive } from "./Acquisition/Naming.policy.ts";
@@ -37,6 +39,8 @@ export class Prosody extends Domain.Model("Prosody", {
 		Grabbing,
 		Downloading,
 		Releasing,
+		Fulfilling,
+		Arriving,
 		Cataloguing,
 		Shelving,
 		Alignment,
@@ -50,6 +54,8 @@ export const ProsodyHandlers = Layer.mergeAll(
 	GrabbingLive,
 	DownloadingLive,
 	ReleasingLive,
+	FulfillingLive,
+	ArrivingLive,
 	CataloguingLive,
 	ShelvingLive,
 	AlignmentLive,

@@ -1,4 +1,5 @@
 import { Wanted } from "@prosody/domain/Acquisition/Wanted.view";
+import { WantedFormat } from "@prosody/domain/Acquisition/WantedFormat";
 import { Shelf } from "@prosody/domain/Library/Shelf.view";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { ReaderId, Role } from "@prosody/domain/Reader.id";
@@ -312,10 +313,19 @@ export const Correction = Schema.Struct({
 
 export type Correction = typeof Correction.Type;
 
+export const FormatChange = Schema.Struct({
+	work: Schema.String,
+	format: WantedFormat,
+});
+
+export type FormatChange = typeof FormatChange.Type;
+
 export const Desk = Schema.Struct({
 	title: Schema.String,
 	author: Schema.String,
+	format: WantedFormat,
 	correcting: Schema.Option(Correction),
+	reformatting: Schema.Option(FormatChange),
 	problem: Schema.Option(Schema.String),
 });
 

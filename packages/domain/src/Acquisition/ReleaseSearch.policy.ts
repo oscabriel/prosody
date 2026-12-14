@@ -5,15 +5,17 @@ import { Work } from "../Library/Work.aggregate.ts";
 import { Indexer } from "./Indexer.external.ts";
 import { OfferReleases } from "./OfferReleases.command.ts";
 import { RecordSearchFailed } from "./RecordSearchFailed.command.ts";
+import { RecordWantShelved } from "./RecordWantShelved.command.ts";
 import { Want } from "./Want.aggregate.ts";
 import { SearchStarted } from "./WantBook.command.ts";
+import { heldIn, missingOf } from "./WantedFormat.ts";
 
 export class ReleaseSearch extends Domain.Policy(
 	"ReleaseSearch",
 	{ from: Want, on: [SearchStarted] },
 	{
 		description:
-			"Searches with the requested words first and the saved details on retries.",
+			"Searches for the wanted editions still missing from the shelf, with the requested words first and the saved details on retries.",
 	}
 ) {}
 
@@ -30,20 +32,53 @@ export const ReleaseSearchLive = ReleaseSearch.toLayer(
 				return;
 			}
 
-			const work =
-				event.search === 1 || want.firstSearch > 1
-					? null
-					: yield* works.get(source.id);
+			const work = yield* works.get(source.id);
+
+			const holder =
+				want.holder === null || want.holder === source.id
+					? []
+					: [yield* works.get(want.holder)];
+
+			const held = heldIn([work, ...holder]);
+
+			if (held.some((kind) => !want.shelved.includes(kind))) {
+				yield* wants.send(
+					new RecordWantShelved({ work: source.id, kinds: held, holder: null })
+				);
+			}
+
+			const missing = missingOf(want.format, [...want.shelved, ...held]);
+
+			if (missing.length === 0) {
+				yield* wants.send(
+					new OfferReleases({
+						work: source.id,
+						search: event.search,
+						releases: [],
+					})
+				);
+
+				return;
+			}
 
 			const { title, author } =
-				work?.catalogued === true &&
+				event.search !== 1 &&
+				want.firstSearch <= 1 &&
+				work.catalogued &&
 				work.corrected !== false &&
 				work.title.trim() !== "" &&
 				work.author.trim() !== ""
 					? work
 					: want;
 
-			const answer = yield* indexer.search({ title, author }).pipe(
+			const [only] = missing;
+
+			const asked =
+				missing.length === 1 && only !== undefined
+					? { title, author, format: only }
+					: { title, author };
+
+			const answer = yield* indexer.search(asked).pipe(
 				Effect.map(
 					(found) =>
 						new OfferReleases({

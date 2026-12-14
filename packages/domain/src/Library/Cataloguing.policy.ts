@@ -12,7 +12,7 @@ export class Cataloguing extends Domain.Policy(
 	{ from: Want, on: [BookWanted] },
 	{
 		description:
-			"Catalogues each want and looks up details when both names are given.",
+			"Catalogues each want not already on the shelf, and looks up details when both names are given.",
 	}
 ) {}
 
@@ -33,6 +33,17 @@ export const CataloguingLive = Cataloguing.toLayer(
 		});
 
 		return Effect.fn("Cataloguing")(function* ({ source, event }) {
+			const work = yield* works.get(source.id);
+
+			if (
+				work.shelfmark !== null ||
+				work.text !== null ||
+				work.audio !== null ||
+				work.pages !== null
+			) {
+				return;
+			}
+
 			const { title, author, description } = yield* describedOf(
 				event.title,
 				event.author

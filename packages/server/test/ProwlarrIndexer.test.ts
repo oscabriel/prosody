@@ -19,6 +19,7 @@ import {
 import type { Found } from "../src/ProwlarrIndexer.ts";
 import {
 	NO_INDEXERS,
+	noIndexersFor,
 	NOT_SET_UP,
 	ProwlarrIndexer,
 	releasesOf,
@@ -139,6 +140,7 @@ interface Stage {
 			readonly indexerId: number;
 			readonly query: string;
 			readonly successful: boolean;
+			readonly categories?: string;
 		}>;
 	};
 }
@@ -194,11 +196,17 @@ const pause = (desk: Desk, indexerId: number, now: string) => {
 
 const searched = (desk: Desk, asked: URLSearchParams): string => {
 	const query = asked.get("query") ?? "";
+	const categories = asked.getAll("categories").join(",");
 	const answer = desk.stage.search(query);
 	const now = secondOf(new Date());
 	const blocked = new Set(desk.paused.map(({ indexerId }) => indexerId));
 
-	const record = (indexerId: number, asking: string, successful: boolean) => {
+	const record = (
+		indexerId: number,
+		asking: string,
+		successful: boolean,
+		searchedCategories = categories
+	) => {
 		desk.history.push({
 			indexerId,
 			date: now,
@@ -206,6 +214,7 @@ const searched = (desk: Desk, asked: URLSearchParams): string => {
 			eventType: "indexerQuery",
 			data: {
 				query: asking,
+				categories: searchedCategories,
 				source: "Prowlarr",
 				url: `https://t/?k=${SECRET}`,
 			},
@@ -228,7 +237,12 @@ const searched = (desk: Desk, asked: URLSearchParams): string => {
 	}
 
 	for (const other of answer.elsewhere ?? []) {
-		record(other.indexerId, other.query, other.successful);
+		record(
+			other.indexerId,
+			other.query,
+			other.successful,
+			other.categories ?? categories
+		);
 
 		if (!other.successful) {
 			pause(desk, other.indexerId, now);
@@ -303,7 +317,11 @@ const EMMA = { title: "Emma", author: "Jane Austen" };
 
 const searching = async (
 	stage: Stage,
-	asked: { readonly title: string; readonly author: string }
+	asked: {
+		readonly title: string;
+		readonly author: string;
+		readonly format?: "both" | "text" | "audio";
+	}
 ) => {
 	const stood = await standIn(stage);
 
@@ -574,5 +592,150 @@ describe("Prowlarr's non-torrent results", () => {
 		]);
 
 		expect(releases.map(({ title }) => title)).toStrictEqual(["audiobook"]);
+	});
+});
+
+const ebook = { ...found("Emma [EPUB]", [7020], 5), indexerId: 3 };
+
+describe("A search for one format", () => {
+	it("offers only releases of the wanted format", () => {
+		const results = [found("ebook", [7020], 3), found("audiobook", [3030], 41)];
+
+		expect(releasesOf(results, "text").map(({ title }) => title)).toStrictEqual(
+			["ebook"]
+		);
+		expect(
+			releasesOf(results, "audio").map(({ title }) => title)
+		).toStrictEqual(["audiobook"]);
+		expect(releasesOf(results, "both")).toStrictEqual(releasesOf(results));
+	});
+
+	it("asks only for the wanted format's category, and both when none is given", async () => {
+		const stage: Stage = {
+			indexers: TRACKERS,
+			search: () => ({ answering: [1, 2, 3] }),
+		};
+
+		const text = await searching(stage, { ...EMMA, format: "text" });
+		const audio = await searching(stage, { ...EMMA, format: "audio" });
+		const both = await searching(stage, { ...EMMA, format: "both" });
+		const unsaid = await searching(stage, EMMA);
+
+		expect(
+			[text, audio, both, unsaid].map(({ searches }) =>
+				searches[0]?.getAll("categories")
+			)
+		).toStrictEqual([["7020"], ["3030"], ["3030", "7020"], ["3030", "7020"]]);
+		expect(text.searches[0]?.getAll("indexerIds")).toStrictEqual(["-2"]);
+		expect(answerOfExit(text.exit)).toStrictEqual({ releases: [] });
+	});
+
+	it("drops releases of the other format even when the indexer sends them", async () => {
+		const { exit } = await searching(
+			{
+				indexers: TRACKERS,
+				search: () => ({
+					results: [audiobook, ebook],
+					answering: [1, 2, 3],
+				}),
+			},
+			{ ...EMMA, format: "text" }
+		);
+
+		expect(answerOfExit(exit)).toStrictEqual({
+			releases: releasesOf([ebook]),
+		});
+	});
+
+	it("names no indexer of the wanted format when only others search", async () => {
+		const { exit } = await searching(
+			{
+				indexers: [{ id: 1, name: "Bookish Copy", categories: [7020] }],
+				search: () => ({}),
+			},
+			{ ...EMMA, format: "audio" }
+		);
+
+		expect(reasonOf(exit)).toBe(noIndexersFor("audio"));
+		expect(noIndexersFor("both")).toBe(NO_INDEXERS);
+	});
+
+	it("does not blame an indexer that cannot search the wanted format", async () => {
+		const { exit } = await searching(
+			{
+				indexers: [
+					...TRACKERS,
+					{ id: 4, name: "Listening Post", categories: [3030] },
+				],
+				paused: [{ indexerId: 4, mostRecentFailure: EARLIER }],
+				search: () => ({ answering: [1, 2, 3] }),
+			},
+			{ ...EMMA, format: "text" }
+		);
+
+		expect(answerOfExit(exit)).toStrictEqual({ releases: [] });
+	});
+
+	it("does not blame this search for a failure of the same words in another format", async () => {
+		const { exit } = await searching(
+			{
+				indexers: TRACKERS,
+				search: () => ({
+					answering: [1, 2, 3],
+					elsewhere: [
+						{
+							indexerId: 2,
+							query: "Emma Jane Austen",
+							successful: false,
+							categories: "3030",
+						},
+					],
+				}),
+			},
+			{ ...EMMA, format: "text" }
+		);
+
+		expect(answerOfExit(exit)).toStrictEqual({ releases: [] });
+	});
+
+	it("keeps a concurrent combined search separate from an ebook search", async () => {
+		const { exit } = await searching(
+			{
+				indexers: TRACKERS,
+				search: () => ({
+					answering: [1, 2, 3],
+					elsewhere: [
+						{
+							indexerId: 1,
+							query: "Emma Jane Austen",
+							successful: false,
+							categories: "3030,7020",
+						},
+					],
+				}),
+			},
+			{ ...EMMA, format: "text" }
+		);
+
+		expect(answerOfExit(exit)).toStrictEqual({ releases: [] });
+	});
+
+	it("still names an indexer of the wanted format that failed", async () => {
+		const { exit } = await searching(
+			{
+				indexers: TRACKERS,
+				search: () => ({
+					results: [ebook],
+					failing: [1],
+					answering: [2, 3],
+				}),
+			},
+			{ ...EMMA, format: "text" }
+		);
+
+		expect(answerOfExit(exit)).toStrictEqual({
+			releases: releasesOf([ebook], "text"),
+			note: "Some offers may be missing. Bookish Copy failed",
+		});
 	});
 });

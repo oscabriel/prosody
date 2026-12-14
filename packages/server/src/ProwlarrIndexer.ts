@@ -3,6 +3,8 @@ import {
 	IndexerFailed,
 } from "@prosody/domain/Acquisition/Indexer.external";
 import type { Release } from "@prosody/domain/Acquisition/Release";
+import type { WantedFormat } from "@prosody/domain/Acquisition/WantedFormat";
+import { kindsOf } from "@prosody/domain/Acquisition/WantedFormat";
 import {
 	Cause,
 	Config,
@@ -48,15 +50,33 @@ export const Found = Schema.Struct({
 
 export type Found = typeof Found.Type;
 
-const kindOf = (found: Found): Release["kind"] | undefined => {
-	const ids = found.categories.map(({ id }) => id);
-
-	if (ids.some((id) => id >= 3000 && id < 4000)) {
+const kindOfCategory = (id: number): Release["kind"] | undefined => {
+	if (id >= 3000 && id < 4000) {
 		return "audio";
 	}
 
-	return ids.some((id) => id >= 7000 && id < 8000) ? "text" : undefined;
+	return id >= 7000 && id < 8000 ? "text" : undefined;
 };
+
+const kindOf = (found: Found): Release["kind"] | undefined => {
+	const kinds = new Set(found.categories.map(({ id }) => kindOfCategory(id)));
+
+	if (kinds.has("audio")) {
+		return "audio";
+	}
+
+	return kinds.has("text") ? "text" : undefined;
+};
+
+const KINDS: ReadonlyArray<Release["kind"]> = ["audio", "text"];
+
+const CATEGORY = { audio: AUDIOBOOKS, text: EBOOKS } as const;
+
+const wantedKinds = (format: WantedFormat): Array<Release["kind"]> =>
+	KINDS.filter((kind) => kindsOf(format).includes(kind));
+
+const categoriesOf = (format: WantedFormat): Array<number> =>
+	wantedKinds(format).map((kind) => CATEGORY[kind]);
 
 const failed = (reason: string) => new IndexerFailed({ reason });
 
@@ -79,7 +99,12 @@ const linkOf = (found: Found): string | undefined => {
 	return `${link.pathname}${link.search}`;
 };
 
-export const releasesOf = (results: ReadonlyArray<Found>): Array<Release> => {
+export const releasesOf = (
+	results: ReadonlyArray<Found>,
+	format: WantedFormat = "both"
+): Array<Release> => {
+	const kinds = wantedKinds(format);
+
 	const releases = results
 		.flatMap((found) => {
 			const kind = kindOf(found);
@@ -88,7 +113,10 @@ export const releasesOf = (results: ReadonlyArray<Found>): Array<Release> => {
 			const isTorrent =
 				found.protocol === undefined || found.protocol === "torrent";
 
-			return kind === undefined || link === undefined || !isTorrent
+			return kind === undefined ||
+				!kinds.includes(kind) ||
+				link === undefined ||
+				!isTorrent
 				? []
 				: [
 						{
@@ -109,9 +137,7 @@ export const releasesOf = (results: ReadonlyArray<Found>): Array<Release> => {
 	const most = (kind: Release["kind"]) =>
 		releases.filter((release) => release.kind === kind).slice(0, OFFERS);
 
-	return [...most("audio"), ...most("text")].toSorted(
-		(a, b) => b.seeders - a.seeders
-	);
+	return kinds.flatMap(most).toSorted((a, b) => b.seeders - a.seeders);
 };
 
 export const NOT_SET_UP = "Fetching is not set up on this host";
@@ -192,7 +218,10 @@ const Queried = Schema.Struct({
 	eventType: Schema.String,
 	data: Schema.optionalKey(
 		Schema.NullOr(
-			Schema.Struct({ query: Schema.optionalKey(Schema.NullOr(Schema.String)) })
+			Schema.Struct({
+				query: Schema.optionalKey(Schema.NullOr(Schema.String)),
+				categories: Schema.optionalKey(Schema.NullOr(Schema.String)),
+			})
 		)
 	),
 });
@@ -203,6 +232,7 @@ const History = Schema.Struct({ records: Schema.Array(Queried) });
 
 interface Evidence {
 	readonly query: string;
+	readonly format: WantedFormat;
 	readonly since: DateTime.Utc;
 	readonly indexers: ReadonlyArray<Listed>;
 	readonly before: ReadonlyArray<Paused>;
@@ -227,24 +257,45 @@ const plain = (text: string) =>
 
 const sameQuery = (a: string, b: string) => plain(a) === plain(b);
 
-const isSearched = ({ id }: { id: number }) =>
-	id === AUDIOBOOKS || id === EBOOKS;
-
 const failureOf = (paused: ReadonlyArray<Paused>, id: number) =>
 	paused.find(({ indexerId }) => indexerId === id);
 
-const searchesBooks = (indexer: Listed): boolean => {
+const searchesBooks = (indexer: Listed, format: WantedFormat): boolean => {
 	const categories = indexer.capabilities?.categories;
 
 	if (categories === undefined || categories === null) {
 		return true;
 	}
 
+	const wanted = categoriesOf(format);
+	const isSearched = ({ id }: { id: number }) => wanted.includes(id);
+
 	return categories.some(
 		(category) =>
 			isSearched(category) || (category.subCategories ?? []).some(isSearched)
 	);
 };
+
+const isForFormat = (entry: Queried, format: WantedFormat): boolean => {
+	const recorded = (entry.data?.categories ?? "")
+		.split(",")
+		.flatMap((part) => (/^\s*\d+\s*$/u.test(part) ? [Number(part)] : []));
+
+	if (recorded.length === 0) {
+		return true;
+	}
+
+	const expected = categoriesOf(format);
+
+	return (
+		recorded.length === expected.length &&
+		expected.every((id) => recorded.includes(id))
+	);
+};
+
+const isThisSearch = (entry: Queried, evidence: Evidence): boolean =>
+	sameQuery(entry.data?.query ?? "", evidence.query) &&
+	isForFormat(entry, evidence.format);
 
 const isSince = (since: DateTime.Utc) => (entry: Queried) =>
 	Option.match(DateTime.make(entry.date), {
@@ -262,19 +313,18 @@ const troubleOf = (evidence: Evidence): Trouble => {
 
 	const searching = evidence.indexers.filter(
 		(indexer) =>
-			indexer.enable && indexer.protocol === "torrent" && searchesBooks(indexer)
+			indexer.enable &&
+			indexer.protocol === "torrent" &&
+			searchesBooks(indexer, evidence.format)
 	);
 
 	const verdicts = searching.map((indexer) => {
 		const rows = recent.filter(({ indexerId }) => indexerId === indexer.id);
 
-		const mine = rows.filter((entry) =>
-			sameQuery(entry.data?.query ?? "", evidence.query)
-		);
+		const mine = rows.filter((entry) => isThisSearch(entry, evidence));
 
 		const failedElsewhere = rows.some(
-			(entry) =>
-				!entry.successful && !sameQuery(entry.data?.query ?? "", evidence.query)
+			(entry) => !entry.successful && !isThisSearch(entry, evidence)
 		);
 
 		const answered = mine.some(({ successful }) => successful);
@@ -348,15 +398,24 @@ const unchecked = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 		})
 	);
 
-export const NO_INDEXERS =
-	"No enabled torrent indexer searches for audiobooks or ebooks";
+const SEARCHED_FOR = {
+	both: "audiobooks or ebooks",
+	audio: "audiobooks",
+	text: "ebooks",
+} as const;
+
+export const noIndexersFor = (format: WantedFormat): string =>
+	`No enabled torrent indexer searches for ${SEARCHED_FOR[format]}`;
+
+export const NO_INDEXERS = noIndexersFor("both");
 
 export const UNCHECKED =
 	"No offers found. Prosody could not confirm that every indexer answered.";
 
 const answerOf = (
 	releases: ReadonlyArray<Release>,
-	trouble: Option.Option<Trouble>
+	trouble: Option.Option<Trouble>,
+	format: WantedFormat
 ): Effect.Effect<
 	{ releases: ReadonlyArray<Release>; note?: string },
 	IndexerFailed
@@ -382,7 +441,7 @@ const answerOf = (
 			}
 
 			if (found.eligible === 0) {
-				return Effect.fail(failed(NO_INDEXERS));
+				return Effect.fail(failed(noIndexersFor(format)));
 			}
 
 			return Effect.succeed(
@@ -421,6 +480,7 @@ export const ProwlarrIndexer = Indexer.toLayer(
 		const diagnosed = Effect.fn("Prowlarr.diagnose")(function* (
 			set: { url: string; key: Redacted.Redacted },
 			query: string,
+			format: WantedFormat,
 			before: { paused: ReadonlyArray<Paused>; since: DateTime.Utc }
 		) {
 			const [indexers, after, history] = yield* Effect.all(
@@ -444,6 +504,7 @@ export const ProwlarrIndexer = Indexer.toLayer(
 
 			return troubleOf({
 				query,
+				format,
 				since: before.since,
 				indexers,
 				before: before.paused,
@@ -453,7 +514,11 @@ export const ProwlarrIndexer = Indexer.toLayer(
 		});
 
 		return {
-			search: Effect.fn("Prowlarr.search")(function* ({ title, author }) {
+			search: Effect.fn("Prowlarr.search")(function* ({
+				title,
+				author,
+				format = "both",
+			}) {
 				const set = yield* settings;
 				const query = queryOf(title, author);
 
@@ -480,7 +545,7 @@ export const ProwlarrIndexer = Indexer.toLayer(
 				const trouble = Effect.fn("Prowlarr.trouble")(function* () {
 					return Option.isNone(before)
 						? Option.none<Trouble>()
-						: yield* unchecked(diagnosed(set, query, before.value));
+						: yield* unchecked(diagnosed(set, query, format, before.value));
 				});
 
 				const response = yield* client
@@ -488,7 +553,7 @@ export const ProwlarrIndexer = Indexer.toLayer(
 						urlParams: {
 							query,
 							type: "search",
-							categories: [AUDIOBOOKS, EBOOKS],
+							categories: categoriesOf(format),
 							indexerIds: [TORRENT_INDEXERS],
 							limit: 100,
 						},
@@ -507,7 +572,7 @@ export const ProwlarrIndexer = Indexer.toLayer(
 					const checked = yield* trouble();
 
 					if (Option.exists(checked, (found) => found.eligible === 0)) {
-						return yield* failed(NO_INDEXERS);
+						return yield* failed(noIndexersFor(format));
 					}
 
 					const account = Option.flatMap(checked, (found) =>
@@ -534,7 +599,11 @@ export const ProwlarrIndexer = Indexer.toLayer(
 					)
 				);
 
-				return yield* answerOf(releasesOf(results), yield* trouble());
+				return yield* answerOf(
+					releasesOf(results, format),
+					yield* trouble(),
+					format
+				);
 			}),
 		};
 	})

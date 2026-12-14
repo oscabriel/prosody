@@ -4,10 +4,10 @@ Architecture, invariants and edge cases for the desk, `packages/domain/src/Acqui
 
 ## End-to-end flow
 
-1. **Want**: The desk at `/desk` mints a `WorkId` (`w-` plus 12 random hex digits) and sends `WantBook`.
+1. **Want**: The desk at `/desk` mints a `WorkId` (`w-` plus 12 random hex digits) and sends `WantBook`. Asking for a missing edition from the shelf reuses the existing `WorkId`.
 2. **Catalogue and search (in parallel)**:
-   - `Cataloguing` (`packages/domain/src/Library/Cataloguing.policy.ts`) calls `Metadata.describe` once when both fields are present and sends `CatalogueWork` with `shelfmark: null`.
-   - `ReleaseSearch` (`packages/domain/src/Acquisition/ReleaseSearch.policy.ts`) calls `Indexer.search` and sends `OfferReleases` or `RecordSearchFailed`.
+   - `Cataloguing` (`packages/domain/src/Library/Cataloguing.policy.ts`) skips an existing shelf work. For a new work it calls `Metadata.describe` once when both fields are present and sends `CatalogueWork` with `shelfmark: null`.
+   - `ReleaseSearch` (`packages/domain/src/Acquisition/ReleaseSearch.policy.ts`) calls `Indexer.search` only for missing editions and sends `OfferReleases` or `RecordSearchFailed`.
 3. **Grab**: The user clicks **Grab**, sending `GrabRelease` to `Want`. `Grabbing` sends `StartDownload` to a new `Grab` (`<work>.<n>`), and `Downloading` calls `Downloads.download`.
 4. **Watch**: Every minute, `watchDownloads` (`packages/press/src/Watch.ts`) polls qBittorrent and sends `RecordProgress`, `RecordStall`, `RecordPayloadArrived` and `RecordSeeding` to the Api's `/press` endpoint.
 5. **Shelve**: On `PayloadArrived`, `Shelving` (`packages/domain/src/Library/Shelving.policy.ts`) resolves and claims a shelfmark via `ShelfmarkClaim`, then calls `Stacks.shelve` (`POST /shelve` on the press). The press copies the single `.epub` or `.m4b` into the library, sends `RecordShelved`, and immediately walks the library.
@@ -22,12 +22,22 @@ Architecture, invariants and edge cases for the desk, `packages/domain/src/Acqui
 - `WorkId` ([`packages/domain/src/Library/Work.id.ts`](../../packages/domain/src/Library/Work.id.ts)) validates `/^w-[a-z0-9]+$/u`. Invalid ids are rejected by the Api and fall through to `AppRoute.NotFound` on `/read/<work>`.
 - The desk subscribes to the `Wanted` view ([`packages/domain/src/Acquisition/Wanted.view.ts`](../../packages/domain/src/Acquisition/Wanted.view.ts)), which folds `Want`, `Work` and `Grab` under the single `SHELF` key (`"main"`).
 
+### Wanted formats and fulfillment
+
+Each want stores a choice of `both`, `text` or `audio`. Older wants default to `both`. A search takes the requested editions and removes the ones already shelved. With nothing left to find, the want is fulfilled and the search makes no external request. An edition counts once shelved, independently of download progress, seeding, release or alignment. A pages edition never satisfies a request for text.
+
+Changing the choice starts a fresh search and leaves existing grabs alone. A choice of **Both** still requires two separate decisions to grab. The desk groups offers by kind, and the next search looks only for the missing kind after the first edition is shelved.
+
+When the press reports `PayloadShelved`, `Fulfilling` counts the new edition immediately. If another work owns the shelfmark, the policy also counts that holder's existing editions. For example, an audiobook shelved alongside an existing EPUB fulfills a want for both. The next library walk reports `EditionShelved` to `Arriving`, which updates the want keyed by the work on the shelf. Repeated reports leave the recorded editions unchanged.
+
+Each search checks the work and any known holder. Withdrawing and wanting the same work again retains the holder and checks its editions afresh. A new desk want has a fresh id, so matching title and author alone won't connect it to a book already on the shelf. Use **Want ebook** or **Want audiobook** on the shelf to search under that book's id from the start.
+
 ### Want aggregate and search lifecycle
 
 [`packages/domain/src/Acquisition/Want.aggregate.ts`](../../packages/domain/src/Acquisition/Want.aggregate.ts) is keyed by `WorkId`:
 
-- `WantBook` emits `BookWanted` and `SearchStarted({ search: want.search + 1 })`. It trims both fields and rejects two blank fields with `EmptySearch`. If already wanted, it is a no-op.
-- `SearchAgain` clears the previous offers, increments `search` and emits `SearchStarted` (rejects with `NotWanted` if withdrawn).
+- `WantBook` emits `BookWanted` and `SearchStarted({ search: want.search + 1 })`. It trims both fields and rejects two blank fields with `EmptySearch`. For an active want, asking for an additional edition expands the choice to **Both** and starts a search. Asking for an edition already requested or omitting the format leaves the choice and offers unchanged.
+- `SearchAgain` keeps the wanted format unless given a new one, clears the previous offers, increments `search` and emits `SearchStarted` (rejects with `NotWanted` if withdrawn).
 - `WithdrawWant` emits `WantWithdrawn`, removing the want and its catalogue entry from `Wanted`.
 - `OfferReleases` and `RecordSearchFailed` only emit events when `want.isWanted && want.search === cmd.search`. Stale search results and answers for withdrawn wants are silently dropped.
 - Failed searches are never retried automatically; the user clicks **Search again**.
@@ -38,11 +48,11 @@ Architecture, invariants and edge cases for the desk, `packages/domain/src/Acqui
 [`packages/server/src/ProwlarrIndexer.ts`](../../packages/server/src/ProwlarrIndexer.ts) implements `Indexer`:
 
 - Reads `INDEXER_URL` and `INDEXER_API_KEY` from config (both default to `""`). If `INDEXER_URL` is empty, fails with `IndexerFailed("Fetching is not set up on this host")`.
-- Sends one `GET ${url}/api/v1/search` with the nonblank fields joined by a space as `query`, `indexerIds: [-2]` (torrent indexers), `type: "search"`, `categories: [3030, 7020]`, `limit: 100`, header `X-Api-Key`, and a 1-minute timeout (`SEARCH_TIME`).
+- Sends one `GET ${url}/api/v1/search` with the nonblank fields joined by a space as `query`, `indexerIds: [-2]` (torrent indexers), `type: "search"`, `categories` chosen from `3030` (audiobook) and `7020` (ebook), `limit: 100`, header `X-Api-Key`, and a 1-minute timeout (`SEARCH_TIME`).
 - Maps category ranges `3000`–`3999` to `"audio"` and `7000`–`7999` to `"text"`. Drops results outside those ranges, results marked with a different protocol and results missing `downloadUrl`.
 - Keeps up to `10` most-seeded audio offers and `10` most-seeded text offers, then sorts the combined list by `seeders` descending.
 - Sets each release's `id` to `${indexerId}_${guid}`. Strips `apikey` from `downloadUrl` and stores the path + query string in `release.link` so the API key never enters an event.
-- Prowlarr can answer with HTTP 200 even when a tracker rejects a login. The adapter compares `/api/v1/indexerstatus` before and after the search, checks the book categories of enabled torrent indexers via `/api/v1/indexer`, and matches recent `/api/v1/history` entries by time and search terms. A new pause can reveal a failure even when history shows a successful HTTP response. The adapter makes no extra tracker searches.
+- Prowlarr can answer with HTTP 200 even when a tracker rejects a login. The adapter compares `/api/v1/indexerstatus` before and after the search, checks the book categories of enabled torrent indexers via `/api/v1/indexer`, and matches recent `/api/v1/history` entries by time, search terms and the requested categories when recorded. Only enabled torrent indexers that can search the requested categories count toward diagnostics. A new pause can reveal a failure even when history shows a successful HTTP response. The adapter makes no extra tracker searches.
 - If an indexer failed or was skipped and no offers remain, the desk reports a failed search. If other indexers returned offers, the desk keeps them and displays a search note. If no offers remain and the checks time out or the history cannot confirm a response from every eligible indexer, the desk warns that the search could not be verified. A failure note names the affected indexers without copying the raw diagnostic responses into the event log.
 - A search timeout, non-200 status (`401` reports `"The indexer refused its API key"`), or decode error becomes `IndexerFailed`, which `ReleaseSearch` turns into `RecordSearchFailed` rather than crashing the policy.
 
@@ -120,6 +130,8 @@ On `PayloadArrived`, `Shelving` ([`packages/domain/src/Library/Shelving.policy.t
   - **`Unshelvable`**: sends `RecordNotShelved` via `persistently` and removes the `.pending` file (permanent failure).
 
 ## Known limits
+
+- [Older wants](../issues/0022-older-wants.md) can lack a link to an existing shelf work. The desk checks the shelf and visible grabs alongside the editions recorded on the want. If a different holder gains another edition by hand, the desk reflects it from the shelf and the next search updates the want.
 
 - **Search diagnostics** depend on the most recent 100 query records and two snapshots of paused indexers. Concurrent searches for the same words can share a history match. A pause that ends before the second check can go unseen. A query limit can also leave no record. Without enough evidence, an empty search shows a warning.
 

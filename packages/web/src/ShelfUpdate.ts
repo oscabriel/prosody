@@ -1,4 +1,6 @@
-import { Effect, Schema } from "effect";
+import { WantedKind } from "@prosody/domain/Acquisition/WantedFormat";
+import { WorkId } from "@prosody/domain/Library/Work.id";
+import { Effect, Option, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
@@ -6,6 +8,7 @@ import { ShelfLayout } from "./Appearance.ts";
 import { focusSelector } from "./Dom.ts";
 import { HubKey, HubRequest } from "./HubContract.ts";
 import { DEFAULT_SHELF_UI, ShelfFilter, ShelfSort, ShelfUi } from "./Model.ts";
+import { WantBookOutcome } from "./Prosody.ts";
 
 export const SHELF_SEARCH_ID = "shelf-search";
 
@@ -20,6 +23,7 @@ export const ShelfPageModel = Schema.Struct({
 	sort: ShelfUi.fields.sort,
 	filter: ShelfUi.fields.filter,
 	showAllOffline: ShelfUi.fields.showAllOffline,
+	wanting: Schema.Option(WorkId),
 });
 
 export type ShelfPageModel = typeof ShelfPageModel.Type;
@@ -29,6 +33,7 @@ export const INITIAL_SHELF_PAGE: ShelfPageModel = ShelfPageModel.make({
 	sort: DEFAULT_SHELF_UI.sort,
 	filter: DEFAULT_SHELF_UI.filter,
 	showAllOffline: DEFAULT_SHELF_UI.showAllOffline,
+	wanting: Option.none(),
 });
 
 export const ShelfPageMessage = UiSchema.TaggedEnum({
@@ -41,6 +46,13 @@ export const ShelfPageMessage = UiSchema.TaggedEnum({
 	ToggledOfflineAll: {},
 	PressedSearchShortcut: {},
 	WentOnline: {},
+	ClickedWantMissing: { work: WorkId, edition: WantedKind },
+	AnsweredShelfWant: {
+		work: WorkId,
+		edition: WantedKind,
+		title: Schema.String,
+		outcome: WantBookOutcome,
+	},
 });
 
 export type ShelfPageMessage = typeof ShelfPageMessage.Type;

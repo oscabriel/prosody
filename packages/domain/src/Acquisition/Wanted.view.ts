@@ -9,6 +9,12 @@ import { asAdmin, Forbidden, Session } from "../Session.middleware.ts";
 import { Grab } from "./Grab.aggregate.ts";
 import { Release } from "./Release.ts";
 import { Want } from "./Want.aggregate.ts";
+import {
+	isFulfilled,
+	stillWanted,
+	WantedFormat,
+	WantedKind,
+} from "./WantedFormat.ts";
 
 export const WantedBook = Schema.Struct({
 	title: Schema.String,
@@ -20,6 +26,9 @@ export const WantedBook = Schema.Struct({
 	grabbed: Schema.Array(Schema.String).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed([]))
 	),
+	format: Schema.optionalKey(WantedFormat),
+	holder: Schema.optionalKey(Schema.String),
+	shelved: Schema.optionalKey(Schema.Array(WantedKind)),
 });
 
 export type WantedBook = typeof WantedBook.Type;
@@ -104,9 +113,31 @@ export class Wanted extends Domain.View("Wanted", {
 					note: "",
 					offers: [],
 					grabbed: [],
+					format: e.format ?? "both",
+					shelved: [],
 				},
 			},
 		}),
+		FormatChanged: (desk, e, { source }) =>
+			changed(desk, source.id, (book) => ({ ...book, format: e.format })),
+		WantShelved: (desk, e, { source }) =>
+			changed(desk, source.id, (book) => {
+				const format = book.format ?? "both";
+				const offers = stillWanted(format, e.kinds, book.offers);
+
+				const updated =
+					e.holder === null ? book : { ...book, holder: e.holder };
+
+				return isFulfilled(format, e.kinds)
+					? {
+							...updated,
+							shelved: e.kinds,
+							state: "offered" as const,
+							note: "",
+							offers,
+						}
+					: { ...updated, shelved: e.kinds, offers };
+			}),
 		SearchStarted: (desk, _e, { source }) =>
 			changed(desk, source.id, (book) => ({
 				...book,

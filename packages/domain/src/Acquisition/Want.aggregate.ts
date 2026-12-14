@@ -16,14 +16,22 @@ import {
 	RecordSearchFailed,
 	SearchFailed,
 } from "./RecordSearchFailed.command.ts";
+import { RecordWantShelved, WantShelved } from "./RecordWantShelved.command.ts";
 import { Release } from "./Release.ts";
 import { SearchAgain } from "./SearchAgain.command.ts";
 import {
 	BookWanted,
 	EmptySearch,
+	FormatChanged,
 	SearchStarted,
 	WantBook,
 } from "./WantBook.command.ts";
+import {
+	isFulfilled,
+	stillWanted,
+	WantedFormat,
+	WantedKind,
+} from "./WantedFormat.ts";
 import {
 	NotWanted,
 	WantWithdrawn,
@@ -44,6 +52,15 @@ const State = Schema.Struct({
 	grabbed: Schema.Array(Schema.String).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed([]))
 	),
+	format: WantedFormat.pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed("both" as const))
+	),
+	shelved: Schema.Array(WantedKind).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed([]))
+	),
+	holder: Schema.NullOr(WorkId).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(null))
+	),
 }).annotate({ identifier: "WantState" });
 
 type State = typeof State.Type;
@@ -53,6 +70,16 @@ const isLatest = (want: State, search: number): boolean =>
 
 const isNamed = (want: State): boolean =>
 	want.title.trim() !== "" && want.author.trim() !== "";
+
+const KINDS: ReadonlyArray<WantedKind> = ["text", "audio"];
+
+const searchedAs = (want: State, format: WantedFormat | undefined) => {
+	const search = new SearchStarted({ search: want.search + 1 });
+
+	return format === undefined || format === want.format
+		? [search]
+		: [new FormatChanged({ format }), search];
+};
 
 export class Want extends Domain.Aggregate("Want", {
 	id: WorkId,
@@ -65,6 +92,9 @@ export class Want extends Domain.Aggregate("Want", {
 		firstSearch: 1,
 		offers: [],
 		grabbed: [],
+		format: "both",
+		shelved: [],
+		holder: null,
 	},
 	commands: [
 		WantBook,
@@ -74,6 +104,7 @@ export class Want extends Domain.Aggregate("Want", {
 		RecordSearchFailed,
 		NameWant,
 		GrabRelease,
+		RecordWantShelved,
 	],
 	keyOf: (cmd) => cmd.work,
 	decide: {
@@ -87,12 +118,22 @@ export class Want extends Domain.Aggregate("Want", {
 				return yield* new EmptySearch();
 			}
 
-			return want.isWanted
+			if (!want.isWanted) {
+				return [
+					new BookWanted(
+						cmd.format === undefined
+							? { title, author }
+							: { title, author, format: cmd.format }
+					),
+					new SearchStarted({ search: want.search + 1 }),
+				];
+			}
+
+			return cmd.format === undefined ||
+				cmd.format === want.format ||
+				want.format === "both"
 				? []
-				: [
-						new BookWanted({ title, author }),
-						new SearchStarted({ search: want.search + 1 }),
-					];
+				: searchedAs(want, "both");
 		}),
 		WithdrawWant: Effect.fn(function* (want) {
 			yield* asAdmin;
@@ -103,29 +144,52 @@ export class Want extends Domain.Aggregate("Want", {
 
 			return [new WantWithdrawn()];
 		}),
-		SearchAgain: Effect.fn(function* (want) {
+		SearchAgain: Effect.fn(function* (want, cmd) {
 			yield* asAdmin;
 
 			if (!want.isWanted) {
 				return yield* new NotWanted();
 			}
 
-			return [new SearchStarted({ search: want.search + 1 })];
+			return searchedAs(want, cmd.format);
 		}),
-		OfferReleases: (want, { search, releases, note }) =>
-			isLatest(want, search)
-				? [
-						new ReleasesOffered(
-							note === undefined || note === ""
-								? { releases }
-								: { releases, note }
-						),
-					]
-				: [],
+		OfferReleases: (want, { search, releases, note }) => {
+			if (!isLatest(want, search)) {
+				return [];
+			}
+
+			const wanted = stillWanted(want.format, want.shelved, releases);
+
+			return [
+				new ReleasesOffered(
+					note === undefined ||
+						note === "" ||
+						isFulfilled(want.format, want.shelved)
+						? { releases: wanted }
+						: { releases: wanted, note }
+				),
+			];
+		},
 		RecordSearchFailed: (want, cmd) =>
-			isLatest(want, cmd.search)
+			isLatest(want, cmd.search) && !isFulfilled(want.format, want.shelved)
 				? [new SearchFailed({ reason: cmd.reason })]
 				: [],
+		RecordWantShelved: (want, cmd, { id: work }) => {
+			if (!want.isWanted) {
+				return [];
+			}
+
+			const kinds = KINDS.filter(
+				(kind) => want.shelved.includes(kind) || cmd.kinds.includes(kind)
+			);
+
+			const holder =
+				cmd.holder === null || cmd.holder === work ? want.holder : cmd.holder;
+
+			return kinds.length === want.shelved.length && holder === want.holder
+				? []
+				: [new WantShelved({ kinds, holder })];
+		},
 		NameWant: (want, { title, author }) =>
 			want.isWanted && (want.title !== title || want.author !== author)
 				? [new WantNamed({ title, author })]
@@ -145,7 +209,9 @@ export class Want extends Domain.Aggregate("Want", {
 				return [];
 			}
 
-			const release = want.offers.find(({ id }) => id === cmd.release);
+			const release = stillWanted(want.format, want.shelved, want.offers).find(
+				({ id }) => id === cmd.release
+			);
 
 			if (release === undefined) {
 				return yield* new ReleaseNotOffered();
@@ -163,7 +229,10 @@ export class Want extends Domain.Aggregate("Want", {
 			firstSearch: want.search + 1,
 			title: e.title,
 			author: e.author,
+			format: e.format ?? "both",
+			shelved: [],
 		}),
+		FormatChanged: (want, e) => ({ ...want, format: e.format }),
 		SearchStarted: (want, e) => ({ ...want, search: e.search, offers: [] }),
 		ReleasesOffered: (want, e) => ({ ...want, offers: e.releases }),
 		SearchFailed: (want) => want,
@@ -172,6 +241,12 @@ export class Want extends Domain.Aggregate("Want", {
 		ReleaseGrabbed: (want, e) => ({
 			...want,
 			grabbed: [...want.grabbed, e.release.id],
+		}),
+		WantShelved: (want, e) => ({
+			...want,
+			shelved: e.kinds,
+			holder: e.holder,
+			offers: stillWanted(want.format, e.kinds, want.offers),
 		}),
 	},
 }) {}

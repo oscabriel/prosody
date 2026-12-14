@@ -45,6 +45,7 @@ import {
 	GrabStalled,
 	RecordStall,
 } from "../src/Acquisition/RecordStall.command.ts";
+import { WantShelved } from "../src/Acquisition/RecordWantShelved.command.ts";
 import type { Release } from "../src/Acquisition/Release.ts";
 import {
 	NotArrived,
@@ -423,12 +424,14 @@ describe("a release you grab", () => {
 					shelfmark,
 				})
 			),
-			view(Wanted, SHELF, ({ grabs }) => {
+			then(hailMary, new WantShelved({ kinds: ["audio"], holder: null })),
+			view(Wanted, SHELF, ({ grabs, wants }) => {
 				assert.deepStrictEqual(grabs[grab]?.shelf, {
 					work,
 					shelfmark,
 				});
 				assert.strictEqual(grabs[grab]?.note, "");
+				assert.deepStrictEqual(wants[work]?.shelved, ["audio"]);
 			})
 		)
 	);

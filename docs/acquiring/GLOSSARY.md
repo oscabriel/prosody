@@ -7,11 +7,20 @@ The terms Prosody uses for fetching a wanted book, from searching to shelving an
 ### Wanting and grabbing
 
 **Search**:
-One numbered request to the Indexer for a want, using its title, author, or both. Only the answer matching the want's latest search number is accepted; earlier answers and answers for withdrawn wants are ignored.
+One numbered request to the Indexer for a want, using its title, author, or both. The search covers only requested editions still missing from the shelf. Only the answer matching the want's latest search number is accepted; earlier answers and answers for withdrawn wants are ignored.
 _Avoid_: Query, lookup
 
 **Search note**:
 A warning on a search that returned an answer. The desk shows it alongside any offers. The next search clears it.
+
+**Holder**:
+The existing work that owns the shelfmark where a different want's grab was shelved. The want remembers the holder's id so later searches can check its editions too.
+
+**Arriving**:
+The policy that tells a work's want about a text or audio edition when the press finds it on the shelf, including a file you added yourself.
+
+**Fulfilling**:
+The policy that tells a want which edition its grab put on the shelf and which work holds it. Both policies send `RecordWantShelved`. The want records `WantShelved` only when it learns of another edition or a different holder.
 
 **Incomplete book**:
 A want that still needs a title or author. You can browse its offers, but the desk refuses a grab (`IncompleteBook`) until you supply both.

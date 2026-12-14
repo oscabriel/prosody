@@ -228,6 +228,12 @@ _Avoid_: Requests, downloads page, queue
 The `Want` aggregate (`packages/domain/src/Acquisition/Want.aggregate.ts`), keyed by the `WorkId` the book will have. A want can start with just a title or an author. A request with neither is an empty search (`EmptySearch`).
 _Avoid_: Request, wishlist item
 
+**Wanted format**:
+The editions you want for a work. **Ebook** means the text edition (EPUB), **Audiobook** means the audio edition, and **Both** means one of each. The pages edition (PDF) does not count toward this choice.
+
+**Fulfilled**:
+A want is fulfilled when every edition you asked for is on the shelf. The press may still be making the reading copy or aligning the pair.
+
 **Naming**:
 The `Naming` policy copies a correction from the work to the want. The want records `WantNamed` if the title or author changed.
 

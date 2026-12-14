@@ -3,10 +3,16 @@ import { Schema } from "effect";
 
 import { WorkId } from "../Library/Work.id.ts";
 import { Forbidden, Session } from "../Session.middleware.ts";
+import { WantedFormat } from "./WantedFormat.ts";
 
 export class BookWanted extends Domain.Event("BookWanted", {
 	title: Schema.String,
 	author: Schema.String,
+	format: Schema.optionalKey(WantedFormat),
+}) {}
+
+export class FormatChanged extends Domain.Event("FormatChanged", {
+	format: WantedFormat,
 }) {}
 
 export class SearchStarted extends Domain.Event("SearchStarted", {
@@ -24,8 +30,9 @@ export class WantBook extends Domain.Command("WantBook", {
 		work: WorkId,
 		title: Schema.String,
 		author: Schema.String,
+		format: Schema.optionalKey(WantedFormat),
 	},
 	middleware: [Session],
-	events: [BookWanted, SearchStarted],
+	events: [BookWanted, FormatChanged, SearchStarted],
 	rejects: [EmptySearch, Forbidden],
 }) {}

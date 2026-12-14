@@ -1,15 +1,23 @@
 import { assert, describe, expect, it } from "@effect/vitest";
+import {
+	EmptySearch,
+	WantBook as WantBookCommand,
+} from "@prosody/domain/Acquisition/WantBook.command";
 import { Shelfmark } from "@prosody/domain/Library/Shelfmark";
 import { WorkId } from "@prosody/domain/Library/Work.id";
+import { SignedOut } from "@prosody/domain/Session.middleware";
 import { Effect, Option } from "effect";
-import { Component } from "effect/ui";
-import { Story } from "effect/ui/testing";
+import { Command, Component, Router } from "effect/ui";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator, Story } from "effect/ui/testing";
 
 import { hubShared, hubUpdate } from "../src/Hub.ts";
 import { HubKey, HubMessage, HubRequest } from "../src/HubContract.ts";
 import type { HubModel, HubShared } from "../src/HubContract.ts";
 import { DEFAULT_SHELF_UI } from "../src/Model.ts";
 import type { ShelfUi } from "../src/Model.ts";
+import { failureOf, WantBook, WantBookOutcome } from "../src/Prosody.ts";
+import { Nav } from "../src/Route.ts";
 import { ShelfPage, ShelfPageMessage } from "../src/Shelf.ts";
 import {
 	booksOf,
@@ -17,6 +25,7 @@ import {
 	isAvailable,
 	keepingLabel,
 	listedBooks,
+	missingEditionOf,
 	nightstandBooks,
 	offlineNotice,
 	readOf,
@@ -28,8 +37,13 @@ import {
 import type { ShelfBook, ShelfSift } from "../src/ShelfBooks.ts";
 import { FocusShelfSearch, INITIAL_SHELF_PAGE } from "../src/ShelfUpdate.ts";
 import type { ShelfPageModel } from "../src/ShelfUpdate.ts";
-import { hubModelAs } from "./Fixtures.ts";
-import { adminAda } from "./Readers.ts";
+import {
+	SHELF_WANT_NOT_SENT,
+	SHELF_WANT_OFFLINE,
+	wantedOf,
+} from "../src/ShelfWant.ts";
+import { hubModelAs, RECEIPT } from "./Fixtures.ts";
+import { adminAda, readerBea } from "./Readers.ts";
 
 interface Named {
 	readonly name: string;
@@ -669,6 +683,395 @@ describe("the shelf's controls", () => {
 
 			assert.isTrue(back.model.isOnline);
 			assert.deepStrictEqual(names(back.commands), ["FetchMe"]);
+		})
+	);
+});
+
+const EARTHSEA = WorkId.make("w-earthsea");
+
+const toast = (message: string) =>
+	HubRequest.RequestedToast({ message, action: Option.none() });
+
+const wantEarthsea = ShelfPageMessage.ClickedWantMissing({
+	work: EARTHSEA,
+	edition: "audio",
+});
+
+const earthseaWant = WantBook.make({
+	input: {
+		work: EARTHSEA,
+		title: "A Wizard of Earthsea",
+		author: "Ursula K. Le Guin",
+		format: "audio",
+	},
+});
+
+const succeeded = WantBookOutcome.Succeeded({
+	commandId: "s:1",
+	reply: undefined,
+	receipt: RECEIPT,
+});
+
+const answered = (outcome: typeof WantBookOutcome.Type) =>
+	ShelfPageMessage.AnsweredShelfWant({
+		work: EARTHSEA,
+		edition: "audio",
+		title: "A Wizard of Earthsea",
+		outcome,
+	});
+
+const wantingEarthsea: ShelfPageModel = {
+	...INITIAL_SHELF_PAGE,
+	wanting: Option.some(EARTHSEA),
+};
+
+describe("the edition a shelved work is missing", () => {
+	it("is the audio beside text alone, and the text beside audio alone", () => {
+		expect(missingEditionOf({ text: true, audio: false })).toStrictEqual(
+			Option.some("audio")
+		);
+		expect(missingEditionOf({ text: false, audio: true })).toStrictEqual(
+			Option.some("text")
+		);
+	});
+
+	it("is nothing for a pair, or for a work with neither", () => {
+		expect(missingEditionOf({ text: true, audio: true })).toStrictEqual(
+			Option.none()
+		);
+		expect(missingEditionOf({ text: false, audio: false })).toStrictEqual(
+			Option.none()
+		);
+	});
+
+	it("does not count the pages as the text", () => {
+		expect(
+			missingEditionOf(entry("The Odyssey", "Homer", ["pages", "audio"]))
+		).toStrictEqual(Option.some("text"));
+		expect(
+			missingEditionOf(entry("The Odyssey", "Homer", ["pages"]))
+		).toStrictEqual(Option.none());
+	});
+
+	it("stands on each book on the shelf", () => {
+		const missing = Object.fromEntries(
+			booksOf(shelved).map((book) => [
+				book.id,
+				Option.getOrElse(book.missing, () => "-"),
+			])
+		);
+
+		expect(missing).toStrictEqual({
+			"w-carl": "-",
+			"w-syncing": "-",
+			"w-unsynced": "-",
+			"w-unpaired": "-",
+			"w-earthsea": "audio",
+			"w-alice": "text",
+			"w-copying": "text",
+			"w-print": "-",
+			"w-unmade": "audio",
+			"w-empty": "-",
+			"w-mythical": "-",
+		});
+	});
+
+	it("is unknown while only the kept copies stand in for the shelf", () => {
+		const unreached: Shelved = { ...offline, shelf: Option.none() };
+
+		expect(
+			booksOf(unreached).every((book) => Option.isNone(book.missing))
+		).toBeTruthy();
+	});
+});
+
+describe("wanting the missing edition from the shelf", () => {
+	it.effect(
+		"wants the work by its own id and names, then goes to the desk",
+		() =>
+			Effect.gen(function* () {
+				const s = yield* shelfStory();
+
+				s.send(wantEarthsea).expectExact(earthseaWant);
+
+				assert.deepStrictEqual(s.model.wanting, Option.some(EARTHSEA));
+
+				s.resolve(WantBook, succeeded)
+					.expectExact(Nav.Desk.push().pipe(Command.asNoop))
+					.sent(
+						HubKey,
+						toast(
+							"The audiobook of “A Wizard of Earthsea” is on your Wants list"
+						)
+					)
+					.resolve(Router.Push, "navigated");
+
+				assert.deepStrictEqual(s.model.wanting, Option.none());
+			})
+	);
+
+	it.effect("asks for the text of a work that has only its audio", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory();
+
+			s.send(
+				ShelfPageMessage.ClickedWantMissing({ work: ALICE, edition: "text" })
+			).expectExact(
+				WantBook.make({
+					input: {
+						work: ALICE,
+						title: "Alice in Wonderland",
+						author: "Lewis Carroll",
+						format: "text",
+					},
+				})
+			);
+
+			s.resolve(WantBook, succeeded)
+				.expectExact(Nav.Desk.push().pipe(Command.asNoop))
+				.sent(HubKey, toast(wantedOf("text", "Alice in Wonderland")))
+				.resolve(Router.Push, "navigated");
+		})
+	);
+
+	it.effect("sends nothing while offline, and says so", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory(INITIAL_SHELF_PAGE, offline);
+
+			s.send(wantEarthsea).expectNone().sent(HubKey, toast(SHELF_WANT_OFFLINE));
+
+			assert.deepStrictEqual(s.model.wanting, Option.none());
+		})
+	);
+
+	it.effect("sends nothing for a reader who is not an admin", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory(
+				INITIAL_SHELF_PAGE,
+				hubShared(hubModelAs(readerBea, { shelf: shelvedModel.shelf }))
+			);
+
+			s.send(wantEarthsea).expectNone();
+
+			assert.deepStrictEqual(s.model, INITIAL_SHELF_PAGE);
+		})
+	);
+
+	it.effect("sends one want at a time", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory(wantingEarthsea);
+
+			s.send(wantEarthsea)
+				.expectNone()
+				.send(
+					ShelfPageMessage.ClickedWantMissing({ work: ALICE, edition: "text" })
+				)
+				.expectNone();
+		})
+	);
+
+	it.effect("sends nothing once the edition has reached the shelf", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory();
+
+			s.send(
+				ShelfPageMessage.ClickedWantMissing({
+					work: WorkId.make("w-carl"),
+					edition: "audio",
+				})
+			).expectNone();
+			s.send(
+				ShelfPageMessage.ClickedWantMissing({
+					work: EARTHSEA,
+					edition: "text",
+				})
+			).expectNone();
+		})
+	);
+
+	it.effect("stays on the shelf and says why when the desk refuses", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory(wantingEarthsea);
+
+			s.send(
+				answered(
+					WantBookOutcome.Failed({
+						commandId: "s:1",
+						failure: failureOf(WantBookCommand).Rejected({
+							rejection: new EmptySearch(),
+						}),
+					})
+				)
+			)
+				.expectNone()
+				.sent(
+					HubKey,
+					toast("Not sent: the book has no title or author to search by.")
+				);
+
+			assert.deepStrictEqual(s.model.wanting, Option.none());
+		})
+	);
+
+	it.effect("asks who is signed in when the session is gone", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory(wantingEarthsea);
+
+			s.send(
+				answered(
+					WantBookOutcome.Failed({
+						commandId: "s:1",
+						failure: failureOf(WantBookCommand).Denied({
+							error: new SignedOut(),
+						}),
+					})
+				)
+			)
+				.expectNone()
+				.sent(HubKey, toast(SHELF_WANT_NOT_SENT))
+				.sent(HubKey, HubRequest.RequestedRecheck());
+		})
+	);
+
+	it.effect("reports a lost connection when the model cannot be reached", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfStory(wantingEarthsea);
+
+			s.send(
+				answered(
+					WantBookOutcome.Failed({
+						commandId: "s:1",
+						failure: failureOf(WantBookCommand).Unknown(),
+					})
+				)
+			)
+				.expectNone()
+				.sent(HubKey, toast(SHELF_WANT_NOT_SENT))
+				.sent(HubKey, HubRequest.LostConnection());
+
+			assert.deepStrictEqual(s.model.wanting, Option.none());
+		})
+	);
+});
+
+const wantButton = (name: string) =>
+	HtmlLocator.role("button", { name: `Want ${name}` });
+
+const coverless = (change: Partial<HubModel> = {}): HubShared =>
+	hubShared(
+		hubModelAs(adminAda, {
+			hasAnswered: true,
+			shelf: Option.some({
+				works: {
+					"w-earthsea": entry("A Wizard of Earthsea", "Ursula K. Le Guin", [
+						"text",
+					]),
+					"w-alice": entry("Alice in Wonderland", "Lewis Carroll", ["audio"]),
+					"w-unpaired": entry("The Dispossessed", "Ursula K. Le Guin", [
+						"text",
+						"audio",
+					]),
+					"w-odyssey": entry("The Odyssey", "Homer", ["pages"]),
+				},
+				syncs: {},
+				copies: {},
+			}),
+			...change,
+		})
+	);
+
+const shelfScene = (hub: HubShared, model = INITIAL_SHELF_PAGE) =>
+	Effect.map(HtmlScene.make(ShelfPage, {}), (s) =>
+		s.given(model, undefined, [[HubKey, hub]])
+	);
+
+describe("the want buttons on the shelf", () => {
+	it.effect("offer an admin the missing edition of each card", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfScene(coverless());
+
+			s.expect(wantButton("audiobook for A Wizard of Earthsea"))
+				.toHaveAttributes({ type: "button", class: "book-want" })
+				.expect(wantButton("ebook for Alice in Wonderland"))
+				.toExist()
+				.expect(Locator.className("book-want"))
+				.toHaveCount(2);
+		})
+	);
+
+	it.effect("stand beside each row in the list layout", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfScene(coverless({ shelfLayout: "list" }));
+
+			s.expect(Locator.className("book-list"))
+				.toExist()
+				.expect(wantButton("audiobook for A Wizard of Earthsea"))
+				.toExist()
+				.expect(wantButton("ebook for Alice in Wonderland"))
+				.toExist()
+				.expect(Locator.className("book-want"))
+				.toHaveCount(2);
+		})
+	);
+
+	it.effect("send the want for the book they stand on", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfScene(coverless());
+
+			s.click(wantButton("audiobook for A Wizard of Earthsea")).expectExact(
+				earthseaWant
+			);
+
+			s.resolve(WantBook, succeeded)
+				.expectExact(Nav.Desk.push().pipe(Command.asNoop))
+				.sent(HubKey, toast(wantedOf("audio", "A Wizard of Earthsea")))
+				.resolve(Router.Push, "navigated");
+		})
+	);
+
+	it.effect("show which want is on its way", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfScene(coverless(), wantingEarthsea);
+
+			s.expect(wantButton("audiobook for A Wizard of Earthsea"))
+				.toBeAbsent()
+				.expect(
+					HtmlLocator.role("button", {
+						name: "Wanting audiobook… for A Wizard of Earthsea",
+					})
+				)
+				.toHaveAttributes({ "aria-busy": "true" })
+				.expect(
+					HtmlLocator.role("button", {
+						name: "Wanting audiobook… for A Wizard of Earthsea",
+					})
+				)
+				.toHaveAttribute("disabled")
+				.expect(wantButton("ebook for Alice in Wonderland"))
+				.toHaveAttribute("disabled");
+		})
+	);
+
+	it.effect("are not offered to a reader who is not an admin", () =>
+		Effect.gen(function* () {
+			const { shelf } = coverless();
+
+			const s = yield* shelfScene(
+				hubShared(hubModelAs(readerBea, { shelf, hasAnswered: true }))
+			);
+
+			s.expect(Locator.className("book-want")).toBeAbsent();
+		})
+	);
+
+	it.effect("are not offered offline", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfScene(coverless({ isOnline: false }), {
+				...INITIAL_SHELF_PAGE,
+				showAllOffline: true,
+			});
+
+			s.expect(Locator.className("book-want")).toBeAbsent();
 		})
 	);
 });

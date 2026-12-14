@@ -4,6 +4,7 @@ import type { ReleasePayload as ReleasePayloadCommand } from "@prosody/domain/Ac
 import type { ResumeGrab as ResumeGrabCommand } from "@prosody/domain/Acquisition/ResumeGrab.command";
 import type { SearchAgain as SearchAgainCommand } from "@prosody/domain/Acquisition/SearchAgain.command";
 import type { WantBook as WantBookCommand } from "@prosody/domain/Acquisition/WantBook.command";
+import type { WantedFormat } from "@prosody/domain/Acquisition/WantedFormat";
 import type { WithdrawWant as WithdrawWantCommand } from "@prosody/domain/Acquisition/WithdrawWant.command";
 import type { CorrectTitle as CorrectTitleCommand } from "@prosody/domain/Library/CorrectTitle.command";
 import { WorkId } from "@prosody/domain/Library/Work.id";
@@ -23,6 +24,7 @@ import { HubKey, HubRequest } from "./HubContract.ts";
 import type { HubShared } from "./HubContract.ts";
 import { SearchAgain, WantBook, WithdrawWant } from "./Prosody.ts";
 import type { Failure } from "./Prosody.ts";
+import { DEFAULT_FORMAT, EDITION_LABEL } from "./WantStatus.ts";
 
 export const toastOf = (message: string) =>
 	HubRequest.RequestedToast({ message, action: Option.none() });
@@ -65,9 +67,13 @@ export const nameOf = ({ title, author }: Named): string =>
 export const missingNoteOf = (missing: Missing): string =>
 	`To grab an offer, add the ${missing} with “Correct the title”.`;
 
-const addedOf = (named: Named): string =>
+const soughtOf = (format: WantedFormat): string =>
+	format === "both" ? "offers" : `the ${EDITION_LABEL[format].toLowerCase()}`;
+
+const addedOf = (named: Named, format: WantedFormat): string =>
 	Option.match(missingOf(named), {
-		onNone: () => `Added “${nameOf(named)}” — searching for offers`,
+		onNone: () =>
+			`Added “${nameOf(named)}” — searching for ${soughtOf(format)}`,
 		onSome: (missing) =>
 			`Added “${nameOf(named)}” — searching by ${givenOf(missing)} alone`,
 	});
@@ -75,6 +81,7 @@ const addedOf = (named: Named): string =>
 export const submittedWant = DeskPageDef.update("SubmittedWant", ($) => {
 	const title = $.model.desk.title.trim();
 	const author = $.model.desk.author.trim();
+	const { format } = $.model.desk;
 
 	if (title === "" && author === "") {
 		return $.set(withProblem($.model, EMPTY_SEARCH)).run(
@@ -94,20 +101,21 @@ export const submittedWant = DeskPageDef.update("SubmittedWant", ($) => {
 			...desk,
 			title: "",
 			author: "",
+			format: DEFAULT_FORMAT,
 			problem: Option.none(),
 		}),
 		deskUi: (ui) => ({ ...ui, tab: "wants" as const }),
 	})
-		.run(MintWork.make({ title, author }))
-		.send(HubKey, toastOf(addedOf({ title, author })));
+		.run(MintWork.make({ title, author, format }))
+		.send(HubKey, toastOf(addedOf({ title, author }, format)));
 });
 
 export const mintedWork = DeskPageDef.update(
 	"MintedWork",
-	($, { work, title, author }) =>
+	($, { work, title, author, format }) =>
 		$.run(
 			WantBook.make({
-				input: { work: WorkId.make(work), title, author },
+				input: { work: WorkId.make(work), title, author, format },
 			}).pipe(Command.map(toOutcome))
 		)
 );

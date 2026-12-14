@@ -6,12 +6,12 @@ This guide covers setting up fetching on your own host. For the terms used in th
 
 ## How a fetch runs
 
-1. You want a book at `/desk` by entering a title, an author, or both.
-2. Prosody asks Prowlarr to search the trackers you have configured there and offers up to ten of the most seeded audiobooks and ten of the most seeded ebooks.
-3. If you searched with just one field, use **Correct the title** to fill in the other before grabbing. **Search again** uses your saved corrections. Choose an offer and click **Grab**. Nothing is ever grabbed automatically.
+1. At `/desk`, enter a title, an author, or both. Choose **Both** (the default), **Ebook**, or **Audiobook**. For a book already on your shelf, you can ask for the missing edition there.
+2. Prosody asks Prowlarr for the editions you want that are still missing. The desk lists up to ten offers per kind, with the most seeded first. You can change your choice on the want.
+3. If you searched with just one field, use **Correct the title** to fill in the other before grabbing. **Search again** uses your saved corrections. Choose an offer and click **Grab**. Choose each edition separately, even if you asked for **Both**. Nothing is ever grabbed automatically.
 4. Prosody fetches the `.torrent` file through Prowlarr and hands it to qBittorrent under your configured category, tagged with the grab's id.
 5. The press checks qBittorrent every minute, reporting download progress and stalls to the desk.
-6. Once the payload arrives, the press copies its single `.epub` or `.m4b` file into your library and runs a walk so the book appears on the shelf. The payload stays in the downloads folder and keeps seeding.
+6. Once the payload arrives, the press copies its single `.epub` or `.m4b` file into your library and runs a walk so the book appears on the shelf. The payload stays in the downloads folder and keeps seeding. Once every requested edition is shelved, the want is **Fulfilled**, even if the pair is still syncing.
 7. Once qBittorrent has seeded the payload for the hours your obligation requires, the desk enables **Release**. Releasing removes the torrent from qBittorrent's list while leaving its files on disk.
 
 ## Prerequisites

@@ -105,6 +105,7 @@ export const clickedCorrect = DeskPageDef.update(
 		return $.set(
 			changeDesk($.model, (desk) => ({
 				...desk,
+				reformatting: Option.none(),
 				correcting: Option.map(named, ({ title, author }) => ({
 					work,
 					title,

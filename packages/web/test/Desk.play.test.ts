@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type { Release } from "@prosody/domain/Acquisition/Release";
+import type { WantedBook } from "@prosody/domain/Acquisition/Wanted.view";
+import { Shelfmark } from "@prosody/domain/Library/Shelfmark";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Effect, Option, Predicate, Schema } from "effect";
 import { Router } from "effect/ui";
@@ -179,7 +181,10 @@ const SeededHub = Html.component({
 	},
 });
 
-const seededDeskOf = (seededWanted: typeof WantedState.Type) =>
+const seededDeskOf = (
+	seededWanted: typeof WantedState.Type,
+	overrides: Partial<HubModel> = {}
+) =>
 	Html.component({
 		name: "SeededDesk",
 		props: Schema.Struct({}),
@@ -196,6 +201,7 @@ const seededDeskOf = (seededWanted: typeof WantedState.Type) =>
 					model: hubModelAs(adminAda, {
 						route: AppRoute.Desk(),
 						wanted: Option.some(seededWanted),
+						...overrides,
 					}),
 				},
 				view: (hub) =>
@@ -455,5 +461,181 @@ it.layer(
 				]);
 				assert.lengthOf(asking.sent.sent, 1);
 			})
+	);
+});
+
+const PIRANESI_EBOOK: Release = {
+	id: "1_guid",
+	indexer: "An indexer",
+	title: "Piranesi [ENG / EPUB]",
+	kind: "text",
+	bytes: 3_000_000,
+	seeders: 12,
+	published: "2021-05-05T00:00:00Z",
+	page: null,
+	link: "https://example.com/piranesi.torrent",
+};
+
+const PIRANESI_AUDIOBOOK: Release = {
+	...PIRANESI_EBOOK,
+	id: "2_guid",
+	title: "Piranesi [ENG / M4B]",
+	kind: "audio",
+	bytes: 300_000_000,
+};
+
+const piranesiWanted = (
+	change: Partial<WantedBook>
+): typeof WantedState.Type => {
+	const book = wanted.wants[PIRANESI];
+
+	return book === undefined
+		? wanted
+		: {
+				...wanted,
+				wants: {
+					[PIRANESI]: {
+						...book,
+						offers: [PIRANESI_EBOOK, PIRANESI_AUDIOBOOK],
+						...change,
+					},
+				},
+			};
+};
+
+const formats = { sent: readerLog(), navigation: navigationLog() };
+
+const heading4 = (name: string) =>
+	HtmlLocator.role("heading", { level: 4, name });
+
+it.layer(
+	appTestLayers({
+		url: "/desk",
+		auth: { me: Effect.succeed(adminMe) },
+		navigation: formats.navigation,
+		readerLog: formats.sent,
+	}),
+	{ buildPerTest: true }
+)("a want in a format", (test) => {
+	test.effect(
+		"with its ebook on the shelf offers only audiobooks, and keeps its title",
+		() =>
+			Effect.gen(function* () {
+				const play = yield* HtmlPlay.make(
+					seededDeskOf(piranesiWanted({ format: "both", shelved: ["text"] })),
+					{}
+				);
+
+				yield* play.expect(Locator.text("Needs audiobook")).toExist();
+				yield* play
+					.expect(
+						Locator.text(
+							"Wants the ebook and the audiobook · ebook on the shelf"
+						)
+					)
+					.toExist();
+				yield* play.expect(heading4("Audiobook offers")).toExist();
+				yield* play.expect(heading4("Ebook offers")).toBeAbsent();
+				yield* play.expect(Locator.text("Piranesi [ENG / M4B]")).toExist();
+				yield* play.expect(Locator.text("Piranesi [ENG / EPUB]")).toBeAbsent();
+				yield* play.expect(Locator.text("1 offer")).toExist();
+				yield* play
+					.expect(HtmlLocator.role("button", { name: "Correct the title" }))
+					.toBeAbsent();
+				yield* play
+					.expect(HtmlLocator.role("button", { name: "Search again" }))
+					.toExist();
+			})
+	);
+
+	test.effect(
+		"once fulfilled shows no offers, and can still change format or withdraw",
+		() =>
+			Effect.gen(function* () {
+				const play = yield* HtmlPlay.make(
+					seededDeskOf(piranesiWanted({ format: "text" }), {
+						shelf: Option.some({
+							works: {
+								[PIRANESI]: {
+									title: "Piranesi",
+									author: "Susanna Clarke",
+									shelfmark: Shelfmark.make("Susanna Clarke/Piranesi"),
+									text: true,
+									audio: false,
+									pages: false,
+								},
+							},
+							syncs: {},
+							copies: {},
+						}),
+					}),
+					{}
+				);
+
+				yield* play.expect(Locator.text("Fulfilled")).toExist();
+				yield* play.expect(heading4("Ebook offers")).toBeAbsent();
+				yield* play.expect(heading4("Audiobook offers")).toBeAbsent();
+				yield* play.expect(grab).toBeAbsent();
+				yield* play
+					.expect(HtmlLocator.role("button", { name: "Search again" }))
+					.toBeAbsent();
+				yield* play
+					.expect(HtmlLocator.role("button", { name: "Correct the title" }))
+					.toBeAbsent();
+				yield* play
+					.expect(HtmlLocator.role("button", { name: "Withdraw" }))
+					.toBeDisabled(false);
+
+				yield* play.click(
+					HtmlLocator.role("button", { name: "Change format" })
+				);
+				yield* play
+					.expect(HtmlLocator.role("form", { name: "Change format" }))
+					.toExist();
+				yield* play
+					.expect(Locator.attr("id", `reformat-${PIRANESI}-text`))
+					.toBeChecked();
+				yield* play.change(Locator.attr("id", `reformat-${PIRANESI}-both`), {
+					checked: true,
+				});
+				yield* play.click(HtmlLocator.role("button", { name: "Save" }));
+				yield* TestHost.settle;
+				yield* play
+					.expect(Locator.className("toast"))
+					.toHaveText("Requesting the ebook and the audiobook of Piranesi");
+
+				assert.containSubset(issuedIn(play.root.log()), [
+					["FocusOnDesk", { id: `reformat-${PIRANESI}-text` }],
+					["SearchAgain", { input: { work: PIRANESI, format: "both" } }],
+				]);
+			})
+	);
+
+	test.effect("is asked for in both by default, or in the one picked", () =>
+		Effect.gen(function* () {
+			const play = yield* HtmlPlay.make(SeededDesk, {});
+			const both = Locator.attr("id", "want-format-both");
+			const audio = Locator.attr("id", "want-format-audio");
+
+			yield* play
+				.expect(HtmlLocator.role("group", { name: "Format" }))
+				.toExist();
+			yield* play.expect(both).toBeChecked();
+			yield* play.expect(audio).toBeChecked(false);
+			yield* play.type(HtmlLocator.label("Title"), "Piranesi");
+			yield* play.change(audio, { checked: true });
+			yield* play.expect(audio).toBeChecked();
+			yield* play.click(HtmlLocator.role("button", { name: "Want it" }));
+			yield* TestHost.settle;
+			yield* play
+				.expect(Locator.className("toast"))
+				.toHaveText("Added “Piranesi” — searching by title alone");
+			yield* play.expect(both).toBeChecked();
+
+			assert.containSubset(issuedIn(play.root.log()), [
+				["MintWork", { title: "Piranesi", format: "audio" }],
+				["WantBook", { input: { title: "Piranesi", format: "audio" } }],
+			]);
+		})
 	);
 });

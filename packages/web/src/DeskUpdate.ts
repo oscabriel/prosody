@@ -1,3 +1,4 @@
+import { WantedFormat } from "@prosody/domain/Acquisition/WantedFormat";
 import { Effect, Option, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -52,7 +53,9 @@ export const INITIAL_DESK_PAGE: DeskPageModel = DeskPageModel.make({
 	desk: Desk.make({
 		title: "",
 		author: "",
+		format: "both",
 		correcting: Option.none(),
+		reformatting: Option.none(),
 		problem: Option.none(),
 	}),
 	deskUi: DEFAULT_DESK_UI,
@@ -75,13 +78,19 @@ export type DeskOutcome = typeof DeskOutcome.Type;
 export const DeskPageMessage = UiSchema.TaggedEnum({
 	ChangedWantTitle: { value: Schema.String },
 	ChangedWantAuthor: { value: Schema.String },
+	PickedWantFormat: { format: WantedFormat },
 	SubmittedWant: {},
 	MintedWork: {
 		work: Schema.String,
 		title: Schema.String,
 		author: Schema.String,
+		format: WantedFormat,
 	},
 	ClickedSearchAgain: { work: Schema.String },
+	ClickedChangeFormat: { work: Schema.String },
+	PickedFormat: { format: WantedFormat },
+	SubmittedFormat: {},
+	ClickedCancelFormat: {},
 	ClickedCorrect: { work: Schema.String },
 	ChangedCorrectTitle: { value: Schema.String },
 	ChangedCorrectAuthor: { value: Schema.String },
@@ -107,15 +116,26 @@ export const FocusOnDesk = Command.make(
 
 export const MintWork = Command.make(
 	"MintWork",
-	{ args: { title: Schema.String, author: Schema.String } },
-	({ title, author }) =>
+	{
+		args: {
+			title: Schema.String,
+			author: Schema.String,
+			format: WantedFormat,
+		},
+	},
+	({ title, author, format }) =>
 		Effect.sync(() => {
 			const digits = Array.from(
 				crypto.getRandomValues(new Uint8Array(6)),
 				(byte) => byte.toString(16).padStart(2, "0")
 			).join("");
 
-			return DeskPageMessage.MintedWork({ work: `w-${digits}`, title, author });
+			return DeskPageMessage.MintedWork({
+				work: `w-${digits}`,
+				title,
+				author,
+				format,
+			});
 		})
 );
 

@@ -1,3 +1,4 @@
+import type { WantedKind } from "@prosody/domain/Acquisition/WantedFormat";
 import type {
 	Made,
 	ShelfEntry,
@@ -47,6 +48,7 @@ export interface ShelfBook {
 	readonly progress: Option.Option<number>;
 	readonly keptBytes: number;
 	readonly keeping: Option.Option<Keeping>;
+	readonly missing: Option.Option<WantedKind>;
 }
 
 export type StatusTone = "muted" | "ok" | "danger";
@@ -115,6 +117,16 @@ const readinessOf = (
 		: { kind: alone, ...ALONE_STATE[made.state] };
 };
 
+export const missingEditionOf = (
+	entry: Pick<ShelfEntry, "text" | "audio">
+): Option.Option<WantedKind> => {
+	if (entry.text === entry.audio) {
+		return Option.none();
+	}
+
+	return Option.some(entry.text ? "audio" : "text");
+};
+
 const keepingOf = (
 	copying: Option.Option<Copying>,
 	work: string
@@ -158,6 +170,7 @@ export const booksOf = (model: ShelfSource): ReadonlyArray<ShelfBook> => {
 					progress: Option.fromNullOr(standing.progress),
 					keptBytes: copy.bytes,
 					keeping: Option.none(),
+					missing: Option.none(),
 				};
 			}),
 		onSome: ({ works, syncs, copies }) =>
@@ -175,6 +188,7 @@ export const booksOf = (model: ShelfSource): ReadonlyArray<ShelfBook> => {
 					progress: Option.fromNullOr(standing.progress),
 					keptBytes: model.copies[id]?.bytes ?? 0,
 					keeping: keepingOf(model.copying, id),
+					missing: missingEditionOf(entry),
 				};
 			}),
 	});
