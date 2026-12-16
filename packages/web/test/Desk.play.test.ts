@@ -1,6 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import type { Release } from "@prosody/domain/Acquisition/Release";
 import type { WantedBook } from "@prosody/domain/Acquisition/Wanted.view";
+import { AuthorId } from "@prosody/domain/Library/Author.id";
+import type {
+	CatalogueBook,
+	CatalogueSearchResult,
+} from "@prosody/domain/Library/Catalogue";
 import { Shelfmark } from "@prosody/domain/Library/Shelfmark";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Effect, Option, Predicate, Schema } from "effect";
@@ -10,6 +15,7 @@ import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
+import { CatalogueRefused } from "../src/CatalogueApi.ts";
 import { DeskPage } from "../src/Desk.ts";
 import {
 	appView,
@@ -29,7 +35,7 @@ import {
 	RoomReport,
 } from "../src/HubContract.ts";
 import { App } from "../src/Main.ts";
-import type { Me, WantedState } from "../src/Model.ts";
+import type { Me, ShelfState, WantedState } from "../src/Model.ts";
 import { outcomeOfCall } from "../src/Prosody.ts";
 import { AppRoute } from "../src/Route.ts";
 import {
@@ -91,6 +97,10 @@ const atDesk = Effect.map(Router.props(AppRoute), ({ route }) => ({
 
 const problem = HtmlLocator.role("alert");
 
+const manual = HtmlLocator.role("button", {
+	name: "Enter title and author manually",
+});
+
 const lostWant = { sent: readerLog(), navigation: navigationLog() };
 
 it.layer(
@@ -119,6 +129,7 @@ it.layer(
 		Effect.gen(function* () {
 			const play = yield* HtmlPlay.make(App, atDesk);
 
+			yield* play.click(manual);
 			yield* play.type(HtmlLocator.label("Title"), "Project Hail Mary");
 			yield* play.type(HtmlLocator.label("Author"), "Andy Weir");
 			yield* play.click(HtmlLocator.role("button", { name: "Want it" }));
@@ -422,6 +433,13 @@ it.layer(
 				const author = HtmlLocator.label("Author");
 				const wantIt = HtmlLocator.role("button", { name: "Want it" });
 
+				yield* play.expect(title).toBeAbsent();
+				yield* play.expect(manual).toHaveAttributes({
+					"aria-expanded": "false",
+					"aria-controls": "desk-manual-form",
+				});
+				yield* play.click(manual);
+				yield* play.expect(manual).toHaveAttribute("aria-expanded", "true");
 				yield* play
 					.expect(Locator.attr("id", "want-hint"))
 					.toHaveText(
@@ -617,8 +635,14 @@ it.layer(
 			const both = Locator.attr("id", "want-format-both");
 			const audio = Locator.attr("id", "want-format-audio");
 
+			yield* play.click(manual);
 			yield* play
-				.expect(HtmlLocator.role("group", { name: "Format" }))
+				.expect(
+					Locator.inside(
+						HtmlLocator.role("form", { name: "Ask for a book" }),
+						HtmlLocator.role("group", { name: "Format" })
+					)
+				)
 				.toExist();
 			yield* play.expect(both).toBeChecked();
 			yield* play.expect(audio).toBeChecked(false);
@@ -636,6 +660,262 @@ it.layer(
 				["MintWork", { title: "Piranesi", format: "audio" }],
 				["WantBook", { input: { title: "Piranesi", format: "audio" } }],
 			]);
+		})
+	);
+});
+
+const catalogued = (
+	title: string,
+	change: Partial<CatalogueBook> = {}
+): CatalogueBook => ({
+	key: `key-${title}`,
+	title,
+	author: "Susanna Clarke",
+	authorId: null,
+	year: null,
+	cover: null,
+	series: null,
+	asin: null,
+	openLibrary: null,
+	source: "openLibrary",
+	...change,
+});
+
+const STRANGE = "Jonathan Strange & Mr Norrell";
+
+const LADIES = "The Ladies of Grace Adieu";
+
+const WOOD = "The Wood at Midwinter";
+
+const clarke: CatalogueSearchResult = {
+	query: "clarke",
+	source: "openLibrary",
+	books: [
+		catalogued("Piranesi"),
+		catalogued(STRANGE, {
+			year: 2004,
+			cover: "https://covers.openlibrary.org/b/id/1-M.jpg",
+			series: { name: "Strange & Norrell", position: "1" },
+		}),
+		catalogued(LADIES),
+		catalogued(WOOD),
+	],
+	authors: [
+		{
+			id: AuthorId.make("ol-OL1A"),
+			name: "Susanna Clarke",
+			cover: null,
+			bookCount: 4,
+			topWork: "Piranesi",
+			source: "openLibrary",
+		},
+		{
+			id: AuthorId.make("ol-OL2A"),
+			name: "SUSANNA CLARKE",
+			cover: null,
+			bookCount: 1,
+			topWork: null,
+			source: "openLibrary",
+		},
+	],
+};
+
+const STRANGE_WORK = WorkId.make("w-0000000005aa");
+
+const LADIES_WORK = WorkId.make("w-0000000001ad");
+
+const clarkeShelf: typeof ShelfState.Type = {
+	works: {
+		[STRANGE_WORK]: {
+			title: STRANGE,
+			author: "Susanna Clarke",
+			shelfmark: Shelfmark.make(`Susanna Clarke/${STRANGE}`),
+			text: true,
+			audio: false,
+			pages: false,
+		},
+		[LADIES_WORK]: {
+			title: LADIES,
+			author: "Susanna Clarke",
+			shelfmark: Shelfmark.make(`Susanna Clarke/${LADIES}`),
+			text: true,
+			audio: true,
+			pages: false,
+		},
+	},
+	syncs: {},
+	copies: {},
+};
+
+const searchedFor: Array<string> = [];
+
+const searchBox = Locator.attr("id", "desk-search");
+
+const button = (name: string) => HtmlLocator.role("button", { name });
+
+it.layer(
+	appTestLayers({
+		url: "/desk",
+		auth: { me: Effect.succeed(adminMe) },
+		catalogue: {
+			search: (query) =>
+				Effect.sync(() => {
+					searchedFor.push(query);
+
+					return clarke;
+				}),
+		},
+	}),
+	{ buildPerTest: true }
+)("searching the catalogue from the desk", (test) => {
+	test.effect("shows each book with what can be done about it", () =>
+		Effect.gen(function* () {
+			const play = yield* HtmlPlay.make(
+				seededDeskOf(wanted, { shelf: Option.some(clarkeShelf) }),
+				{}
+			);
+
+			searchedFor.length = 0;
+
+			yield* play.type(searchBox, "clarke");
+			yield* TestHost.settle;
+
+			assert.deepStrictEqual(searchedFor, []);
+
+			yield* play.click(button("Search"));
+			yield* TestHost.settle;
+
+			assert.deepStrictEqual(searchedFor, ["clarke"]);
+
+			yield* play
+				.expect(Locator.className("desk-results-summary"))
+				.toHaveText("4 books and 1 author for “clarke”");
+			yield* play.expect(Locator.text("Strange & Norrell #1")).toExist();
+			yield* play.expect(Locator.text("Susanna Clarke · 2004")).toExist();
+			yield* play.expect(button("View want: Piranesi")).toExist();
+			yield* play.expect(button(`Find audiobook: ${STRANGE}`)).toExist();
+			yield* play.expect(Locator.text("Ebook on shelf")).toExist();
+			yield* play
+				.expect(HtmlLocator.role("link", { name: `Open: ${LADIES}` }))
+				.toHaveAttribute("href", `/read/${LADIES_WORK}`);
+
+			yield* play.click(button(`Find offers: ${WOOD}`));
+			yield* TestHost.settle;
+			yield* play
+				.expect(Locator.className("toast"))
+				.toHaveText(`Added “${WOOD}” — searching for offers`);
+			yield* play
+				.expect(button(`Adding: ${WOOD}`))
+				.toHaveAttribute("aria-disabled", "true");
+
+			yield* play.click(button(`Find audiobook: ${STRANGE}`));
+			yield* TestHost.settle;
+
+			assert.containSubset(issuedIn(play.root.log()), [
+				["MintWork", { title: WOOD, author: "Susanna Clarke", format: "both" }],
+				[
+					"WantBook",
+					{ input: { title: WOOD, author: "Susanna Clarke", format: "both" } },
+				],
+				[
+					"WantBook",
+					{
+						input: {
+							work: STRANGE_WORK,
+							title: STRANGE,
+							author: "Susanna Clarke",
+							format: "audio",
+						},
+					},
+				],
+			]);
+		})
+	);
+
+	test.effect("searches again for an author, and is then cleared", () =>
+		Effect.gen(function* () {
+			const play = yield* HtmlPlay.make(SeededDesk, {});
+
+			searchedFor.length = 0;
+
+			yield* play.type(searchBox, "clarke");
+			yield* play.click(button("Search"));
+			yield* TestHost.settle;
+			yield* play.click(Locator.className("chip"));
+			yield* TestHost.settle;
+
+			assert.deepStrictEqual(searchedFor, ["clarke", "Susanna Clarke"]);
+
+			yield* play.expect(searchBox).toHaveValue("Susanna Clarke");
+			yield* play
+				.expect(Locator.className("chip"))
+				.toHaveAttribute("aria-pressed", "true");
+			yield* play.click(button("Clear search"));
+			yield* play.expect(searchBox).toHaveValue("");
+			yield* play.expect(Locator.className("catalogue-book")).toBeAbsent();
+		})
+	);
+
+	test.effect("is disabled while the desk cannot be reached", () =>
+		Effect.gen(function* () {
+			const play = yield* HtmlPlay.make(
+				seededDeskOf(wanted, { isOnline: false }),
+				{}
+			);
+
+			yield* play.expect(searchBox).toBeDisabled();
+			yield* play.expect(button("Search")).toBeDisabled();
+			yield* play.expect(manual).toBeDisabled(false);
+			yield* play.click(manual);
+			yield* play.expect(button("Want it")).toBeDisabled();
+		})
+	);
+});
+
+const refusals = { count: 0 };
+
+it.layer(
+	appTestLayers({
+		url: "/desk",
+		auth: { me: Effect.succeed(adminMe) },
+		catalogue: {
+			search: () =>
+				Effect.suspend(() => {
+					refusals.count += 1;
+
+					return refusals.count === 1
+						? Effect.fail(
+								new CatalogueRefused({
+									status: 502,
+									reason: "No catalogue answered",
+								})
+							)
+						: Effect.succeed({ ...clarke, books: [], authors: [] });
+				}),
+		},
+	}),
+	{ buildPerTest: true }
+)("a catalogue that does not answer", (test) => {
+	test.effect("says why, and can be asked again", () =>
+		Effect.gen(function* () {
+			const play = yield* HtmlPlay.make(SeededDesk, {});
+
+			yield* play.type(searchBox, "clarke");
+			yield* play.click(button("Search"));
+			yield* TestHost.settle;
+			yield* play
+				.expect(Locator.inside(problem, Locator.text("No catalogue answered")))
+				.toExist();
+			yield* play.click(button("Try again"));
+			yield* TestHost.settle;
+			yield* play.expect(problem).toBeAbsent();
+			yield* play
+				.expect(Locator.className("desk-results-summary"))
+				.toHaveText(
+					"No books found for “clarke”. Check the spelling, or enter the title and author manually."
+				);
+
+			assert.strictEqual(refusals.count, 2);
 		})
 	);
 });

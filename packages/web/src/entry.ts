@@ -15,6 +15,8 @@ import {
 } from "./Appearance.ts";
 import { AuthApi, savedReader } from "./AuthApi.ts";
 import { AuthCommands, CheckInvite } from "./AuthCommands.ts";
+import { CatalogueApi } from "./CatalogueApi.ts";
+import { CatalogueSearchQuery } from "./CatalogueQueries.ts";
 import { CopyCommands, CopyFiles } from "./Copy.ts";
 import { savedCopies } from "./DeviceCopies.ts";
 import { HardNavigation, HardNavigationCommands } from "./HardNavigation.ts";
@@ -71,6 +73,7 @@ const flags = Effect.gen(function* () {
 const Services = Layer.mergeAll(
 	ReaderClient.layer,
 	AuthApi.layer,
+	CatalogueApi.layer,
 	CopyFiles.layer,
 	HardNavigation.layer
 ).pipe(Layer.provideMerge(FetchHttpClient.layer));
@@ -81,6 +84,7 @@ const Commands = Layer.mergeAll(
 	CheckInvite.layer,
 	AccountQueries,
 	AccountCommands,
+	CatalogueSearchQuery.layer,
 	CopyCommands,
 	HardNavigationCommands
 ).pipe(Layer.provideMerge(Services));

@@ -280,7 +280,7 @@ The `Runners` container pool (`packages/server/src/ProsodyLive.ts`) that hosts t
 _Avoid_: Worker, node
 
 **Api**:
-The `Api` service (`packages/server/src/Api.ts`): serves the web app, `/auth/*` sign-in and account routes, `ReaderApi` at `/api`, reading copy files at `/copies/` (mounted read-only), `/health`, and `PressApi` at `/press` (refused if relayed via `x-forwarded-for`).
+The `Api` service (`packages/server/src/Api.ts`): serves the web app, `/auth/*` sign-in and account routes, the desk's book search at `/catalogue/*`, `ReaderApi` at `/api`, reading copy files at `/copies/` (mounted read-only), `/health`, and `PressApi` at `/press` (refused if relayed via `x-forwarded-for`).
 _Avoid_: Backend, gateway
 
 **Session**:

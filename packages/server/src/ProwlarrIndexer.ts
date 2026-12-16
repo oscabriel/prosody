@@ -5,6 +5,7 @@ import {
 import type { Release } from "@prosody/domain/Acquisition/Release";
 import type { WantedFormat } from "@prosody/domain/Acquisition/WantedFormat";
 import { kindsOf } from "@prosody/domain/Acquisition/WantedFormat";
+import { comparableName } from "@prosody/domain/Library/Catalogue";
 import {
 	Cause,
 	Config,
@@ -58,7 +59,13 @@ const kindOfCategory = (id: number): Release["kind"] | undefined => {
 	return id >= 7000 && id < 8000 ? "text" : undefined;
 };
 
-const kindOf = (found: Found): Release["kind"] | undefined => {
+const AUDIO_TOKEN =
+	/(?<![\p{L}\p{N}])(?:m4b|m4a|mp3|aax|audio\s*books?|audible|flac|narrated\s+by|\d{2,3}\s*kbps)(?![\p{L}\p{N}])|[[(/]\s*opus\s*[/\])]/iu;
+
+const TEXT_TOKEN =
+	/(?<![\p{L}\p{N}])(?:epub|azw3?|mobi|kfx|pdf|e-?books?|cbz|cbr|djvu)(?![\p{L}\p{N}])/iu;
+
+const categoryKindOf = (found: Found): Release["kind"] | undefined => {
 	const kinds = new Set(found.categories.map(({ id }) => kindOfCategory(id)));
 
 	if (kinds.has("audio")) {
@@ -67,6 +74,91 @@ const kindOf = (found: Found): Release["kind"] | undefined => {
 
 	return kinds.has("text") ? "text" : undefined;
 };
+
+export const kindOf = (found: Found): Release["kind"] | undefined => {
+	const filed = categoryKindOf(found);
+	const hasAudio = AUDIO_TOKEN.test(found.title);
+	const hasText = TEXT_TOKEN.test(found.title);
+
+	if (filed === undefined || hasAudio === hasText) {
+		return filed;
+	}
+
+	return hasAudio ? "audio" : "text";
+};
+
+const ENGLISH = new Set(["english", "eng", "en"]);
+
+const FOREIGN = new Set(
+	[
+		"spanish espanol castellano es spa esp",
+		"french francais fr fre fra vf vff vostfr",
+		"german deutsch de ger deu",
+		"italian italiano ita",
+		"portuguese portugues pt por",
+		"russian ru rus",
+		"dutch nederlands nl dut nld",
+		"polish polski pl pol",
+		"swedish svenska sv swe",
+		"norwegian norsk nor",
+		"danish dansk da dan",
+		"finnish suomi fi fin",
+		"czech cestina cs cze",
+		"turkish turkce tr tur",
+		"japanese ja jpn",
+		"chinese zh chi",
+		"korean ko kor",
+		"arabic ar ara",
+		"ukrainian ukr",
+		"greek el gre",
+		"hebrew heb",
+		"hungarian hu hun",
+		"romanian ro rum",
+		"catalan",
+	].flatMap((names) => names.split(" "))
+).add("pt br");
+
+const BRACKETED = /[[({](?<inside>[^[\](){}]+)[\])}]/gu;
+
+const NATIVE_FOREIGN =
+	/(?<![\p{L}\p{N}])(?:espa[nñ]ol|fran[cç]ais|deutsch|italiano|portugu[eê]s|nederlands|polski|svenska|[cč]e[sš]tina|t[uü]rk[cç]e)(?![\p{L}\p{N}])/iu;
+
+const NON_LATIN =
+	/[\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Greek}]/u;
+
+const SHORTEST_IN_PROSE = 3;
+
+const tagsOf = (title: string): ReadonlyArray<string> =>
+	[...title.matchAll(BRACKETED)]
+		.flatMap((match) => (match.groups?.inside ?? "").split(/[/|;+&]/u))
+		.flatMap((part) => {
+			const tags = part
+				.split(",")
+				.map((tag) =>
+					comparableName(tag).replace(/ (?:edition|version|language)$/u, "")
+				);
+
+			return tags.length === 1
+				? tags
+				: tags.filter((tag) => tag.length >= SHORTEST_IN_PROSE);
+		});
+
+const isForeign = (text: string): boolean => {
+	const tags = tagsOf(text);
+
+	if (tags.some((tag) => ENGLISH.has(tag))) {
+		return false;
+	}
+
+	return (
+		NON_LATIN.test(text) ||
+		NATIVE_FOREIGN.test(text.normalize("NFC")) ||
+		tags.some((tag) => FOREIGN.has(tag))
+	);
+};
+
+export const languageRankOf = (title: string, query: string): 0 | 1 =>
+	!isForeign(query) && isForeign(title) ? 1 : 0;
 
 const KINDS: ReadonlyArray<Release["kind"]> = ["audio", "text"];
 
@@ -101,9 +193,14 @@ const linkOf = (found: Found): string | undefined => {
 
 export const releasesOf = (
 	results: ReadonlyArray<Found>,
-	format: WantedFormat = "both"
+	format: WantedFormat = "both",
+	query = ""
 ): Array<Release> => {
 	const kinds = wantedKinds(format);
+
+	const inOrder = (a: Release, b: Release) =>
+		languageRankOf(a.title, query) - languageRankOf(b.title, query) ||
+		b.seeders - a.seeders;
 
 	const releases = results
 		.flatMap((found) => {
@@ -132,12 +229,12 @@ export const releasesOf = (
 						},
 					];
 		})
-		.toSorted((a, b) => b.seeders - a.seeders);
+		.toSorted(inOrder);
 
 	const most = (kind: Release["kind"]) =>
 		releases.filter((release) => release.kind === kind).slice(0, OFFERS);
 
-	return kinds.flatMap(most).toSorted((a, b) => b.seeders - a.seeders);
+	return kinds.flatMap(most).toSorted(inOrder);
 };
 
 export const NOT_SET_UP = "Fetching is not set up on this host";
@@ -600,7 +697,7 @@ export const ProwlarrIndexer = Indexer.toLayer(
 				);
 
 				return yield* answerOf(
-					releasesOf(results, format),
+					releasesOf(results, format, query),
 					yield* trouble(),
 					format
 				);

@@ -3,14 +3,17 @@ import { Effect, Option, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { CatalogueSearchQuery } from "./CatalogueQueries.ts";
 import { focusSelector } from "./Dom.ts";
 import { HubKey } from "./HubContract.ts";
 import {
 	ConfirmAction,
 	DEFAULT_DESK_UI,
 	Desk,
+	DeskSearch,
 	DeskTab,
 	DeskUi,
+	EMPTY_DESK_SEARCH,
 	GrabMove,
 } from "./Model.ts";
 import type { DeskTab as DeskTabType } from "./Model.ts";
@@ -43,6 +46,7 @@ export const DeskPageEvents = Schema.Never;
 
 export const DeskPageModel = Schema.Struct({
 	desk: Desk,
+	search: DeskSearch,
 	deskUi: DeskUi,
 	confirm: Schema.Option(ConfirmAction),
 });
@@ -58,6 +62,7 @@ export const INITIAL_DESK_PAGE: DeskPageModel = DeskPageModel.make({
 		reformatting: Option.none(),
 		problem: Option.none(),
 	}),
+	search: EMPTY_DESK_SEARCH,
 	deskUi: DEFAULT_DESK_UI,
 	confirm: Option.none(),
 });
@@ -76,6 +81,19 @@ export const DeskOutcome = Schema.Union([
 export type DeskOutcome = typeof DeskOutcome.Type;
 
 export const DeskPageMessage = UiSchema.TaggedEnum({
+	ChangedDeskQuery: { value: Schema.String },
+	SubmittedDeskQuery: {},
+	ClearedDeskQuery: {},
+	PickedSearchFormat: { format: WantedFormat },
+	ClickedSearchCatalogueAgain: {},
+	ClickedAuthorHit: { name: Schema.String },
+	ClickedFindOffers: {
+		key: Schema.String,
+		title: Schema.String,
+		author: Schema.String,
+	},
+	ClickedViewWant: { work: Schema.String },
+	ToggledManualForm: {},
 	ChangedWantTitle: { value: Schema.String },
 	ChangedWantAuthor: { value: Schema.String },
 	PickedWantFormat: { format: WantedFormat },
@@ -146,6 +164,16 @@ export const DeskPageDef = Html.component({
 	message: DeskPageMessage,
 	events: DeskPageEvents,
 	reads: { hub: HubKey },
+	queries: {
+		catalogue: {
+			query: CatalogueSearchQuery,
+			args: ({ model }) =>
+				model.search.submitted === ""
+					? undefined
+					: { q: model.search.submitted },
+			dropPrevious: true,
+		},
+	},
 	restore: false,
 });
 
@@ -153,6 +181,14 @@ export const changeDesk = (
 	model: DeskPageModel,
 	change: (desk: Desk) => Desk
 ): DeskPageModel => ({ ...model, desk: change(model.desk) });
+
+export const changeSearch = (
+	model: DeskPageModel,
+	change: (search: DeskSearch) => DeskSearch
+): DeskPageModel => ({ ...model, search: change(model.search) });
+
+export const forgetAsked = (model: DeskPageModel): DeskPageModel =>
+	changeSearch(model, (search) => ({ ...search, asked: [] }));
 
 export const withProblem = (
 	model: DeskPageModel,

@@ -58,14 +58,22 @@ If the author or title folder is spelled differently under `ebooks/` and `audiob
 
 ## The desk (admins only)
 
-**The desk** (visible to admins next to **The shelf** in the top bar, or on the **Desk** tab at the bottom on a phone) lets you keep a list of books you want. Enter a title, an author, or both. Choose **Ebook**, **Audiobook**, or **Both** (the default), then click **Want it**. The book appears under **Wants**. If you give both names, Prosody also looks up the book in Open Library, Audible and Audnexus.
+**The desk** (visible to admins next to **The shelf** in the top bar, or on the **Desk** tab at the bottom on a phone) lets you keep a list of books you want. Type a title or an author and press **Search**. Prosody searches Open Library and Audible, or Hardcover if your host has a key for it. Choose an author in the results to search for their books.
 
-If you know only the author, you can browse offers for several books. Once you find the one you want, use **Correct the title** to add its title before you grab an offer. If you started with a title alone, add the author the same way. **Search again** uses the details you saved. You can edit them until the book is shelved, or click **Withdraw** and confirm to remove the want.
+Each book in the results shows where it stands:
+
+- **Find offers** adds the book to your **Wants**. Choose **Ebook**, **Audiobook**, or **Both** (the default) beside the search box first.
+- **Find audiobook** or **Find ebook** appears when your shelf has only one edition. It asks for the other one and keeps the two together.
+- **Wanted** means the book is already on your list, and **On shelf** means you have both editions.
+
+If the search does not list your book, choose **Enter title and author manually**, fill in a title, an author, or both, then click **Want it**.
+
+If you enter only an author by hand, you can browse offers for several books. Once you find the one you want, use **Correct the title** to add its title before you grab an offer. If you started with a title alone, add the author the same way. **Search again** uses the details you saved. You can edit them until the book is shelved, or click **Withdraw** and confirm to remove the want.
 
 The desk groups ebook and audiobook offers separately. You choose each offer yourself. If you want both and the EPUB arrives first, the desk shows **Needs audiobook**. **Search again** then looks only for the audiobook. A PDF does not take the place of the EPUB for synced reading.
 
 Use **Change format** to update which editions you want at any time. **Fulfilled** means all the editions you asked for are on the shelf. You can still follow the progress of syncing on the shelf.
 
-If you already have the ebook or audiobook, choose **Want audiobook** or **Want ebook** on your shelf. That keeps both editions together even if another book has the same title.
+If you already have the ebook or audiobook, you can also choose **Want audiobook** or **Want ebook** on your shelf.
 
 The desk can also be configured to fetch books through external services you run yourself. That integration is optional and disabled by default. See [`docs/acquiring/README.md`](https://github.com/oscabriel/prosody/blob/main/docs/acquiring/README.md) if you want to enable it.

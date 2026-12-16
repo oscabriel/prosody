@@ -54,3 +54,5 @@ export const oidcScopesOnHost = onHost(
 );
 
 export const localAuthOnHost = onHost("PROSODY_LOCAL_AUTH", "true");
+
+export const hardcoverApiKeyOnHost = onHost("HARDCOVER_API_KEY", "");

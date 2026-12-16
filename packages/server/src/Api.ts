@@ -14,10 +14,13 @@ import {
 import { AuthRoutes } from "./AuthRoutes.ts";
 import { AuthSettings } from "./AuthSettings.ts";
 import { AuthDatabase, AuthStore } from "./AuthStore.ts";
+import { Catalogue } from "./Catalogue.ts";
+import { CatalogueRoutes } from "./CatalogueRoutes.ts";
 import { COPIES, serveCopy } from "./Copies.ts";
 import { API_ALIAS, Front } from "./Front.ts";
 import {
 	copiesOnHost,
+	hardcoverApiKeyOnHost,
 	localAuthOnHost,
 	oidcAdminGroupOnHost,
 	oidcClientIdOnHost,
@@ -59,6 +62,12 @@ const AuthLive = AuthRoutes.layer.pipe(
 	])
 );
 
+const RoutesLive = CatalogueRoutes.layer.pipe(
+	Layer.provide(Catalogue.layer),
+	Layer.provide(FetchHttpClient.layer),
+	Layer.provideMerge(AuthLive)
+);
+
 export default class Api extends Docker.Service<Api>()(
 	"Api",
 	Effect.gen(function* () {
@@ -66,6 +75,7 @@ export default class Api extends Docker.Service<Api>()(
 		const front = yield* Front;
 		const page = yield* PageImage;
 		const secret = yield* oidcClientSecretOnHost;
+		const hardcoverKey = yield* hardcoverApiKeyOnHost;
 
 		const clusterNetworks =
 			database.network?.kind === "docker"
@@ -89,6 +99,7 @@ export default class Api extends Docker.Service<Api>()(
 				OIDC_DISPLAY_NAME: yield* oidcDisplayNameOnHost,
 				OIDC_ADMIN_GROUP: yield* oidcAdminGroupOnHost,
 				OIDC_SCOPES: yield* oidcScopesOnHost,
+				HARDCOVER_API_KEY: Redacted.make(hardcoverKey),
 			},
 			volumes: [
 				{
@@ -113,6 +124,7 @@ export default class Api extends Docker.Service<Api>()(
 		const press = yield* PressApi;
 		const plain = yield* plainFetch;
 		const auth = yield* AuthRoutes;
+		const catalogue = yield* CatalogueRoutes;
 		const sessions = yield* Sessions;
 
 		return {
@@ -130,6 +142,10 @@ export default class Api extends Docker.Service<Api>()(
 
 				if (path === "/auth" || path.startsWith("/auth/")) {
 					return yield* auth.fetch;
+				}
+
+				if (path === "/catalogue" || path.startsWith("/catalogue/")) {
+					return yield* catalogue.fetch;
 				}
 
 				if (path.startsWith("/api")) {
@@ -171,5 +187,8 @@ export default class Api extends Docker.Service<Api>()(
 				])
 			),
 		};
-	}).pipe(Effect.provide([ProsodyLive, SessionLive]), Effect.provide(AuthLive))
+	}).pipe(
+		Effect.provide([ProsodyLive, SessionLive]),
+		Effect.provide(RoutesLive)
+	)
 ) {}

@@ -16,6 +16,7 @@ import {
 	DeskPageDef,
 	DeskPageMessage,
 	FocusOnDesk,
+	forgetAsked,
 	MintWork,
 	withProblem,
 } from "./DeskUpdate.ts";
@@ -39,6 +40,8 @@ export const EMPTY_SEARCH = "Enter a title, an author, or both.";
 export const WANT_TITLE_ID = "want-title";
 
 export const WANT_AUTHOR_ID = "want-author";
+
+export const wantHeadingOf = (work: string): string => `want-${work}`;
 
 export const clearProblem = (model: DeskPageModel): DeskPageModel =>
 	changeDesk(model, (desk) => ({ ...desk, problem: Option.none() }));
@@ -70,7 +73,7 @@ export const missingNoteOf = (missing: Missing): string =>
 const soughtOf = (format: WantedFormat): string =>
 	format === "both" ? "offers" : `the ${EDITION_LABEL[format].toLowerCase()}`;
 
-const addedOf = (named: Named, format: WantedFormat): string =>
+export const addedOf = (named: Named, format: WantedFormat): string =>
 	Option.match(missingOf(named), {
 		onNone: () =>
 			`Added “${nameOf(named)}” — searching for ${soughtOf(format)}`,
@@ -154,7 +157,7 @@ export const clickedSearchAgain = DeskPageDef.update(
 export const withdrawing = (work: string) =>
 	DeskPageDef.update(($) =>
 		$.reads.hub.isOnline
-			? $.set(clearProblem($.model))
+			? $.set(clearProblem(forgetAsked($.model)))
 					.run(
 						WithdrawWant.make({
 							input: { work: WorkId.make(work) },
@@ -229,7 +232,11 @@ export const receivedDeskOutcome = DeskPageDef.update(
 		Match.value(outcome).pipe(
 			Match.tagsExhaustive({
 				Succeeded: () => $.model,
-				Failed: ({ failure }) => $.combine(deskFailed(failure)),
+				Failed: ({ failure }) =>
+					$.combine(
+						DeskPageDef.update((step) => forgetAsked(step.model)),
+						deskFailed(failure)
+					),
 			})
 		)
 );

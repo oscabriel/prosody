@@ -636,6 +636,46 @@ describe("the desk", () => {
 				})
 				.expect(HtmlLocator.role("tablist", { name: "Desk sections" }))
 				.toExist()
+				.expect(HtmlLocator.role("search", { name: "Find a book" }))
+				.toHaveAttributes({ class: "desk-search", novalidate: "" })
+				.expect(byId("desk-search"))
+				.toHaveAttributes({
+					type: "search",
+					name: "q",
+					autocomplete: "off",
+					maxlength: "200",
+				})
+				.expect(byId("desk-manual-form"))
+				.toHaveAttributes({ hidden: "" })
+				.expect(byId("want-title"))
+				.toBeAbsent();
+		})
+	);
+
+	it.effect("keeps its two fields behind a button", () =>
+		Effect.gen(function* () {
+			const s = yield* HtmlScene.make(DeskPage, {});
+
+			s.given(
+				{
+					...INITIAL_DESK_PAGE,
+					search: { ...INITIAL_DESK_PAGE.search, isManualOpen: true },
+				},
+				undefined,
+				[[HubKey, atDesk]]
+			)
+				.expectMount(ConfirmBackdrop())
+				.expect(
+					HtmlLocator.role("button", {
+						name: "Enter title and author manually",
+					})
+				)
+				.toHaveAttributes({
+					"aria-expanded": "true",
+					"aria-controls": "desk-manual-form",
+				})
+				.expect(byId("desk-manual-form"))
+				.toHaveAttributes({ hidden: false })
 				.expect(HtmlLocator.role("form", { name: "Ask for a book" }))
 				.toHaveAttributes({ class: "desk-form", novalidate: "" })
 				.expect(byId("want-title"))

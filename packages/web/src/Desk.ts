@@ -20,6 +20,21 @@ import {
 	submittedCorrection,
 } from "./Correcting.ts";
 import {
+	changedDeskQuery,
+	clearedDeskQuery,
+	clickedAuthorHit,
+	clickedFindOffers,
+	clickedSearchCatalogueAgain,
+	clickedViewWant,
+	MANUAL_FORM_ID,
+	manualToggleView,
+	pickedSearchFormat,
+	searchFormView,
+	searchResultsView,
+	submittedDeskQuery,
+	toggledManualForm,
+} from "./DeskSearch.ts";
+import {
 	DESK_TAB_ID,
 	DeskPageDef,
 	DeskPageMessage,
@@ -66,6 +81,7 @@ import {
 	submittedWant,
 	WANT_AUTHOR_ID,
 	WANT_TITLE_ID,
+	wantHeadingOf,
 	withdrawing,
 } from "./Wants.ts";
 import type { Missing } from "./Wants.ts";
@@ -344,6 +360,7 @@ const standingOf = (
 
 const headingView = (
 	h: H,
+	work: string,
 	book: WantedBook,
 	catalogued: Option.Option<Catalogued>,
 	correcting: Option.Option<Correction>,
@@ -464,9 +481,19 @@ const wantView = (
 
 	return h.li
 		.key(work)
+		.id(wantHeadingOf(work))
 		.class("desk-item")
+		.attr("tabindex", "-1")
 		.children(
-			headingView(h, book, catalogued, correcting, hub.isOnline, standing),
+			headingView(
+				h,
+				work,
+				book,
+				catalogued,
+				correcting,
+				hub.isOnline,
+				standing
+			),
 			h.p
 				.class("desk-meta")
 				.children(formatNoteOf(standing.format, standing.owned)),
@@ -577,6 +604,18 @@ const formView = (h: H, hub: HubShared, model: DeskPageModel) => {
 		);
 };
 
+const manualView = (h: H, hub: HubShared, model: DeskPageModel) => {
+	const isOpen = model.search.isManualOpen;
+
+	return h.div.class("desk-manual").children(
+		manualToggleView(h, isOpen),
+		h.div
+			.id(MANUAL_FORM_ID)
+			.attr("hidden", isOpen ? undefined : "")
+			.children(isOpen && formView(h, hub, model))
+	);
+};
+
 const problemView = (h: H, model: DeskPageModel) =>
 	Option.getOrUndefined(
 		Option.map(model.desk.problem, (problem) =>
@@ -653,7 +692,7 @@ const wantsView = (h: H, hub: HubShared, model: DeskPageModel) =>
 				? emptyStateView(h, {
 						level: 2,
 						title: "Nothing wanted yet",
-						body: "Enter a title, an author, or both above to search for offers and follow them to the shelf.",
+						body: "Search for a title or an author above, then find offers for a book and follow it to the shelf.",
 						action: [],
 					})
 				: h.ol
@@ -719,7 +758,12 @@ const panelView = (h: H, active: DeskTab, tab: DeskTab, isOpening: boolean) =>
 		hidden: tab === active ? undefined : "",
 	});
 
-const adminDeskView = (h: H, hub: HubShared, model: DeskPageModel) => {
+const adminDeskView = (
+	h: H,
+	hub: HubShared,
+	model: DeskPageModel,
+	found: Parameters<typeof searchResultsView>[3]
+) => {
 	const { tab } = model.deskUi;
 	const isOpening = Option.isNone(hub.wanted) && hub.isOnline;
 
@@ -753,8 +797,10 @@ const adminDeskView = (h: H, hub: HubShared, model: DeskPageModel) => {
 							.children("Ask for a book and follow it to the shelf")
 					),
 				offlineView(h, hub),
-				formView(h, hub, model),
+				searchFormView(h, hub, model),
+				manualView(h, hub, model),
 				problemView(h, model),
+				searchResultsView(h, hub, model, found),
 				activityView(h, hub, model),
 				h.div.class("desk-tabs-row").children(
 					deskTabs
@@ -831,6 +877,15 @@ const searchProblem = (problem: Option.Option<string>, value: string) =>
 export const DeskPage = DeskPageDef.make({
 	init: () => INITIAL_DESK_PAGE,
 	update: {
+		ChangedDeskQuery: changedDeskQuery,
+		SubmittedDeskQuery: submittedDeskQuery,
+		ClearedDeskQuery: clearedDeskQuery,
+		PickedSearchFormat: pickedSearchFormat,
+		ClickedSearchCatalogueAgain: clickedSearchCatalogueAgain,
+		ClickedAuthorHit: clickedAuthorHit,
+		ClickedFindOffers: clickedFindOffers,
+		ClickedViewWant: clickedViewWant,
+		ToggledManualForm: toggledManualForm,
 		ChangedWantTitle: ($, { value }) =>
 			$.evolve({
 				desk: (desk) => ({
@@ -878,6 +933,6 @@ export const DeskPage = DeskPageDef.make({
 	head: () => [Head.title("The desk · Prosody")],
 	view: (h, model) =>
 		isAdminIn(h.reads.hub)
-			? adminDeskView(h, h.reads.hub, model)
+			? adminDeskView(h, h.reads.hub, model, h.queries.catalogue)
 			: adminsOnlyView(h),
 });

@@ -331,6 +331,24 @@ export const Desk = Schema.Struct({
 
 export type Desk = typeof Desk.Type;
 
+export const DeskSearch = Schema.Struct({
+	query: Schema.String,
+	submitted: Schema.String,
+	format: WantedFormat,
+	asked: Schema.Array(Schema.String),
+	isManualOpen: Schema.Boolean,
+});
+
+export type DeskSearch = typeof DeskSearch.Type;
+
+export const EMPTY_DESK_SEARCH: DeskSearch = DeskSearch.make({
+	query: "",
+	submitted: "",
+	format: "both",
+	asked: [],
+	isManualOpen: false,
+});
+
 export const GrabMove = Schema.Literals(["resume", "abandon", "release"]);
 
 export type GrabMove = typeof GrabMove.Type;

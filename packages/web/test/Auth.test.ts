@@ -274,7 +274,7 @@ describe("what a reader may see and do", () => {
 
 			s.shared(HubKey, hubSharedAs(adminAda, { route: DESK }))
 				.expectMount(ConfirmBackdrop())
-				.expect(Locator.text("Want it"))
+				.expect(HtmlLocator.role("search", { name: "Find a book" }))
 				.toExist()
 				.expect(Locator.text("The desk is for admins"))
 				.toBeAbsent();
@@ -291,7 +291,7 @@ describe("what a reader may see and do", () => {
 			s.shared(HubKey, hubShared({ ...model, route: DESK }))
 				.expect(Locator.text("The desk is for admins"))
 				.toExist()
-				.expect(Locator.text("Want it"))
+				.expect(HtmlLocator.role("search", { name: "Find a book" }))
 				.toBeAbsent();
 		})
 	);

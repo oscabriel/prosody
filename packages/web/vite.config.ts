@@ -89,6 +89,7 @@ export default defineConfig(({ mode }) => {
 			"/api": { target: api, ws: true },
 			"/auth": { target: api },
 			"/copies": { target: api },
+			"/catalogue": { target: api },
 		},
 	};
 

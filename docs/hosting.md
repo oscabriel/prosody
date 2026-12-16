@@ -52,6 +52,7 @@ Copy `.env.example` to `.env` at the repository root and fill it in. Git ignores
 | `OIDC_DISPLAY_NAME` | `Single sign-on` | Label shown on the OIDC sign-in button. |
 | `OIDC_ADMIN_GROUP` | `admins` | Group name in the OIDC `groups` claim that grants the `admin` role. |
 | `OIDC_SCOPES` | `openid profile email groups` | Space-separated OIDC scopes requested during sign-in. |
+| `HARDCOVER_API_KEY` | unset | Hardcover API key for the desk's book search. Without it, or when Hardcover fails, the desk searches Open Library and Audible, which need no account. |
 
 `.env.example` also lists optional settings for fetching books at the desk (covered in [`acquiring/README.md`](acquiring/README.md)) and `PROSODY_SITE_DOMAIN` (only used when deploying the public site in `packages/site`). Leave them unset if you do not need them.
 
@@ -122,6 +123,7 @@ For anything not covered by `.env`, change the source directly. Each assumption 
 | Role permissions in the model | `asAdmin` and `asReader` in `packages/domain/src/Session.middleware.ts`, each aggregate's `decide` and each view's validator | Change which commands or views require `admin` versus any signed-in `reader`. |
 | Fetching books at the desk | [`acquiring/README.md`](acquiring/README.md) | Lists its own settings and source files. |
 | External metadata (Open Library, Audible and Audnexus) | Port `packages/domain/src/Library/Metadata.external.ts` and adapter `packages/server/src/OpenLibraryMetadata.ts` | Write another adapter for the `Metadata` port and provide it in `packages/server/src/ProsodyLive.ts`. |
+| Book search at the desk (Hardcover, Open Library and Audible) | `packages/server/src/Catalogue.ts`, `Hardcover.ts`, `OpenLibraryCatalogue.ts` and `AudibleCatalogue.ts` | Add or reorder catalogues in `Catalogue.ts`. New cover image hosts also go in the list in `AudibleCatalogue.ts`. |
 | Speech models | `packages/press/image/Dockerfile`, `MODEL` in `packages/aligner/src/Acoustic.ts` and `CHECK_MODEL` in `packages/aligner/src/SpotCheck.ts` | Swap the model, then bump `IMAGE` in `packages/press/src/Press.ts` so the press image rebuilds. |
 | Single runner, single Postgres, swarm topology | `Database` and `Runners` in `packages/server/src/ProsodyLive.ts`, and `alchemy.run.ts` | Adjust replicas or declare different resources there. |
 | Dev server port (`3022`) | `packages/web/vite.config.ts` | Change `port` in `server`. |

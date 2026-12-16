@@ -10,6 +10,8 @@ import { AccountCommands, AccountQueries } from "../src/AccountQueries.ts";
 import { DEFAULT_APPEARANCE, DEFAULT_SHELF_LAYOUT } from "../src/Appearance.ts";
 import { AuthApi } from "../src/AuthApi.ts";
 import { AuthCommands, CheckInvite } from "../src/AuthCommands.ts";
+import { CatalogueApi } from "../src/CatalogueApi.ts";
+import { CatalogueSearchQuery } from "../src/CatalogueQueries.ts";
 import { CopyCommands, CopyFiles } from "../src/Copy.ts";
 import {
 	HardNavigation,
@@ -249,6 +251,19 @@ export const stubAuthApi = (overrides: Partial<AuthApiService> = {}) =>
 		})
 	);
 
+export type CatalogueApiService = Parameters<typeof CatalogueApi.of>[0];
+
+export const stubCatalogueApi = (
+	overrides: Partial<CatalogueApiService> = {}
+) =>
+	Layer.succeed(
+		CatalogueApi,
+		CatalogueApi.of({
+			search: () => Effect.die("CatalogueApi.search is not stubbed"),
+			...overrides,
+		})
+	);
+
 export type CopyFilesService = Parameters<typeof CopyFiles.of>[0];
 
 export const stubCopyFiles = (overrides: Partial<CopyFilesService> = {}) =>
@@ -350,6 +365,7 @@ export interface AppTestOptions {
 	readonly reader?: Partial<ReaderClientService>;
 	readonly readerLog?: ReaderLog;
 	readonly auth?: Partial<AuthApiService>;
+	readonly catalogue?: Partial<CatalogueApiService>;
 	readonly copies?: Partial<CopyFilesService>;
 	readonly navigation?: NavigationLog;
 	readonly http?: Answer;
@@ -359,6 +375,7 @@ export interface AppTestOptions {
 export const appServices = (options: AppTestOptions = {}) =>
 	Layer.mergeAll(
 		stubAuthApi(options.auth),
+		stubCatalogueApi(options.catalogue),
 		stubCopyFiles(options.copies),
 		stubHardNavigation(options.navigation),
 		stubHttpClient(options.http)
@@ -371,6 +388,7 @@ export const appCommands = (options: AppTestOptions = {}) =>
 		CheckInvite.layer,
 		AccountQueries,
 		AccountCommands,
+		CatalogueSearchQuery.layer,
 		CopyCommands,
 		HardNavigationCommands
 	).pipe(Layer.provideMerge(appServices(options)));

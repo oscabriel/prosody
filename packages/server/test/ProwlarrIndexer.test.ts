@@ -18,6 +18,8 @@ import {
 
 import type { Found } from "../src/ProwlarrIndexer.ts";
 import {
+	kindOf,
+	languageRankOf,
 	NO_INDEXERS,
 	noIndexersFor,
 	NOT_SET_UP,
@@ -90,6 +92,147 @@ describe("Prowlarr's results", () => {
 		expect(releases.filter(({ kind }) => kind === "text")).toHaveLength(10);
 		expect(releases.at(0)?.seeders).toBe(124);
 		expect(releases.at(-1)?.seeders).toBe(2);
+	});
+});
+
+describe("the kind of a release", () => {
+	it.each([
+		["Emma by Jane Austen.m4b", 7020, "audio"],
+		["Emma [Audiobook]", 7020, "audio"],
+		["Emma - Jane Austen - 64 kbps", 7000, "audio"],
+		["Emma [ENG/MP3]", 7020, "audio"],
+		["Emma [ENG / OPUS]", 7020, "audio"],
+		["Emma by Jane Austen.epub", 3030, "text"],
+		["Emma [ENG / AZW3]", 3030, "text"],
+		["Emma [Ebook]", 3030, "text"],
+	] as const)("is what %s says, though filed under %i", (title, id, kind) => {
+		expect(kindOf(found(title, [id], 1))).toBe(kind);
+	});
+
+	it.each([
+		["Emma [EPUB + M4B]", 3030, "audio"],
+		["Emma [EPUB + M4B]", 7020, "text"],
+		["Emma (Unabridged) [EPUB]", 7020, "text"],
+		["Emma (Unabridged)", 7020, "text"],
+		["Emma", 3030, "audio"],
+		["Magnum Opus by A Writer", 7020, "text"],
+		["Audiobookshelf Cookbook", 7020, "text"],
+	] as const)("stays as filed for %s under %i", (title, id, kind) => {
+		expect(kindOf(found(title, [id], 1))).toBe(kind);
+	});
+
+	it("is nothing for a release filed as neither, whatever its title says", () => {
+		expect(kindOf(found("Emma [EPUB]", [2000], 1))).toBeUndefined();
+	});
+
+	it("keeps a mislabelled audiobook out of the ebook offers", () => {
+		const results = [
+			found("Emma.m4b", [7020], 50),
+			found("Emma [EPUB]", [7020], 2),
+		];
+
+		expect(releasesOf(results, "text").map(({ title }) => title)).toStrictEqual(
+			["Emma [EPUB]"]
+		);
+		expect(
+			releasesOf(results, "audio").map(({ title }) => title)
+		).toStrictEqual(["Emma.m4b"]);
+	});
+});
+
+describe("the language of a release", () => {
+	it.each([
+		"Emma [Spanish]",
+		"Emma (French Edition)",
+		"Emma [FR]",
+		"Emma [SPA / EPUB]",
+		"Emma [German, MP3]",
+		"Emma {PT-BR}",
+		"Emma Español",
+		"Emma Čeština",
+		"Эмма - Джейн Остин [EPUB]",
+		"エマ",
+	])("counts against %s", (title) => {
+		expect(languageRankOf(title, "Emma Jane Austen")).toBe(1);
+	});
+
+	it.each([
+		"Emma",
+		"Emma [ENG / EPUB]",
+		"Emma [English]",
+		"Emma [ENG / SPA / EPUB]",
+		"Emma [ENG / Español]",
+		"Emma [EN / Deutsch]",
+		"Emma (UK Edition) [M4B]",
+		"Emma [UK]",
+		"It",
+		"It (Stephen King)",
+		"Stephen King (It, 1986)",
+		"The French Lieutenant's Woman [EPUB]",
+		"The Dutch House",
+		"The Italian Girl (Unabridged)",
+		"Spanish for Beginners",
+	])("says nothing against %s", (title) => {
+		expect(languageRankOf(title, "a book")).toBe(0);
+	});
+
+	it.each([
+		"Преступление и наказание",
+		"Don Quijote español",
+		"L'Étranger [French]",
+	])("is left alone when %s was asked for", (query) => {
+		expect(languageRankOf("Emma [FR]", query)).toBe(0);
+		expect(languageRankOf("Эмма", query)).toBe(0);
+	});
+
+	it("puts foreign releases after the rest, and ties broken by seeders", () => {
+		const releases = releasesOf(
+			[
+				found("Emma [Spanish]", [7020], 900),
+				found("Emma [ENG / EPUB]", [7020], 5),
+				found("Emma", [7020], 12),
+				found("Эмма", [7020], 400),
+			],
+			"both",
+			"Emma Jane Austen"
+		);
+
+		expect(releases.map(({ title }) => title)).toStrictEqual([
+			"Emma",
+			"Emma [ENG / EPUB]",
+			"Emma [Spanish]",
+			"Эмма",
+		]);
+	});
+
+	it("never crowds out ten in English, yet still offers a book found in no other", () => {
+		const foreign = Array.from({ length: 12 }, (_, n) =>
+			found(`Emma ${n} [French]`, [7020], 500 + n)
+		);
+
+		const english = Array.from({ length: 10 }, (_, n) =>
+			found(`Emma ${n}`, [7020], n)
+		);
+
+		expect(
+			releasesOf([...foreign, ...english], "text", "Emma").filter(({ title }) =>
+				title.endsWith("[French]")
+			)
+		).toHaveLength(0);
+		expect(releasesOf(foreign, "text", "Emma")).toHaveLength(10);
+	});
+
+	it("leaves the most seeded first when a foreign book was asked for", () => {
+		const releases = releasesOf(
+			[
+				found("L'Étranger", [7020], 3),
+				found("L'Étranger [French]", [7020], 30),
+			],
+			"text",
+			"L'Étranger français"
+		);
+
+		expect(releases[0]?.title).toBe("L'Étranger [French]");
 	});
 });
 
