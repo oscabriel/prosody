@@ -201,6 +201,18 @@ export default class Press extends Docker.Service<Press>()(
 			yield* Effect.log("walked the library", done);
 		});
 
+		const prepare = Effect.fn("Press.prepare")(function* (
+			request: AlignRequest
+		) {
+			const prepared = yield* copies.prepare(request);
+
+			yield* Effect.log("prepared", {
+				shelfmark: request.shelfmark,
+				attempt: request.attempt,
+				...prepared,
+			});
+		});
+
 		const align = Effect.fn("Press.align")(function* (request: AlignRequest) {
 			const press = yield* model;
 			const { work, attempt } = request;
@@ -336,6 +348,8 @@ export default class Press extends Docker.Service<Press>()(
 				freshConnections
 			)
 		);
+
+		yield* host.run(pending.prepareNext(prepare).pipe(Effect.forever));
 
 		yield* host.run(
 			pending.resume.pipe(

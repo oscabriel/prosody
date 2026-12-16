@@ -5,17 +5,18 @@ section: Read and listen
 order: 9
 ---
 
-When a work has both an `.epub` and an `.m4b` under the same `<Author>/<Title>`, the press aligns them automatically.
+When a work has both an `.epub` and an `.m4b` under the same `<Author>/<Title>`, the press aligns them automatically. You do not have to wait for it: the book opens to read or listen within seconds, before the alignment starts.
 
 ## The sync pipeline
 
-1. **Decode and check the audio.** The press probes the `.m4b` with `ffprobe` and decodes it with `ffmpeg`.
-2. **Listen once.** A speech model listens to the entire audiobook on the CPU. For a 21-hour book this takes roughly an hour on an 8-core CPU.
-3. **Align sentences.** The aligner matches every sentence in the book's narrated sections to its timestamps in the audio, leaving unread sentences unplaced.
-4. **Spot check.** A second speech model (Whisper) listens to up to 40 placed sentences between 3 and 15 seconds long, spread across the book, and compares what it hears against the text. Each clip passes if the words match with at least 80% likeness, and at least three in four checked sentences must pass.
-5. **Publish the reading copy.** Once the spot check passes, the press writes the reading copy and the shelf marks the book `Synced`.
+1. **Prepare the book.** The press writes a first reading copy with the text, the audio and the cover. From then on the book opens with a **Read** and **Listen** switch in the top bar, while the shelf still shows `Syncing…`.
+2. **Decode and check the audio.** The press probes the `.m4b` with `ffprobe` and decodes it with `ffmpeg`.
+3. **Listen once.** A speech model listens to the entire audiobook on the CPU. For a 21-hour book this takes roughly an hour on an 8-core CPU.
+4. **Align sentences.** The aligner matches every sentence in the book's narrated sections to its timestamps in the audio, leaving unread sentences unplaced.
+5. **Spot check.** A second speech model (Whisper) listens to up to 40 placed sentences between 3 and 15 seconds long, spread across the book, and compares what it hears against the text. Each clip passes if the words match with at least 80% likeness, and at least three in four checked sentences must pass.
+6. **Publish the synced copy.** Once the spot check passes, the press writes the synced reading copy and the shelf marks the book `Synced`. If you have the book open, a small **Synced** notice offers **Switch**, which keeps your place and does not interrupt the audio.
 
-Books are queued and processed one at a time in the order they arrive. Everything else on the shelf stays open while a book is syncing. Each alignment attempt has a six-hour deadline starting from when it is queued.
+Books are queued and aligned one at a time in the order they arrive. Preparing has its own queue, so a new book opens even while another is being aligned. Each alignment attempt has a six-hour deadline starting from when it is queued.
 
 For the technical details of each stage, see [How the aligner works](/docs/how-the-aligner-works).
 
@@ -29,7 +30,7 @@ Expect a novel to place almost all of its sentences (97% to 99% in testing). A t
 
 ## When a sync is refused
 
-Prosody refuses an alignment rather than showing a highlight that drifts from the voice. When a sync fails, the shelf marks the book `Not synced`. For admins, opening the book shows an **Align it again** button in the reading room with the refusal reason under **Technical details**.
+Prosody refuses an alignment rather than showing a highlight that drifts from the voice. When a sync fails, the shelf marks the book `Not synced`, and you can still read it or listen to it with the **Read** and **Listen** switch. For admins, the book menu (**···**) has a **Not synced** section with the reason and **Align it again…**. If the press could not prepare the book either, the room shows an **Align it again** button with the reason under **Technical details**.
 
 | Reason shown in the room | What it means |
 |---|---|
@@ -49,10 +50,11 @@ Prosody saves the speech model's output in `PROSODY_COPIES` beside each reading 
 
 As an admin, you can re-align a pair from its reading room while online:
 
-- **A synced book.** Open the book menu (**···**), expand **Synced**, click **Align it again…** and confirm. The book closes while the press rebuilds it, then reopens automatically.
-- **A `Not synced` book, or one whose reading copy predates the reading room format.** The room displays an **Align it again** button in place of the text.
+- **A synced book.** Open the book menu (**···**), expand **Synced**, click **Align it again…** and confirm. The book closes for a few seconds, then reopens to read or listen while the press aligns it.
+- **A `Not synced` book.** Open the book menu (**···**), expand **Not synced**, click **Align it again…** and confirm.
+- **A book with no reading copy, or one that predates the reading room format.** The room displays an **Align it again** button in place of the text.
 
-If a re-alignment fails, the previous reading copy is gone and the book stays `Not synced` until a later try succeeds.
+If a re-alignment fails, the book stays `Not synced` until a later try succeeds. You can still read it or listen to it, but the text no longer follows the audio.
 
 ## Making a reading copy again
 

@@ -5,7 +5,7 @@ import { Command } from "effect/ui";
 
 import { doing } from "./Connection.ts";
 import type { HubNext } from "./Connection.ts";
-import { bodyOf, copyUrl, filesOf, kindOf } from "./Copy.ts";
+import { bodyOf, copyUrl, filesOf, isUnsyncedPair, kindOf } from "./Copy.ts";
 import { HubMessage } from "./HubContract.ts";
 import type { HubModel } from "./HubContract.ts";
 import { DeviceCopy } from "./Model.ts";
@@ -62,14 +62,14 @@ const keepText = (cache: Cache, work: string) =>
 	Effect.gen(function* () {
 		const contentsUrl = copyUrl(work, "contents.json");
 
-		yield* attempt(async () => {
-			await cache.add(contentsUrl);
-		});
-
 		const json = yield* attempt(async () => {
-			const response = await cache.match(contentsUrl);
+			const response = await fetch(contentsUrl);
 
-			return (await response?.text()) ?? "";
+			if (!response.ok) {
+				throw new Error(`its contents answered ${response.status}`);
+			}
+
+			return await response.text();
 		});
 
 		const contents = Schema.decodeOption(ContentsJson)(json);
@@ -79,6 +79,19 @@ const keepText = (cache: Cache, work: string) =>
 				reason: "its contents could not be read",
 			});
 		}
+
+		if (isUnsyncedPair(contents.value)) {
+			return yield* new CopyFailed({
+				reason: "it is still syncing",
+			});
+		}
+
+		yield* attempt(async () => {
+			await cache.put(
+				contentsUrl,
+				new Response(json, { headers: { "content-type": "application/json" } })
+			);
+		});
 
 		const { cover, sections: listed, pictures, assets } = contents.value;
 

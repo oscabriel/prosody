@@ -224,7 +224,7 @@ describe("the books on the shelf", () => {
 
 		expect(states).toStrictEqual({
 			"w-carl": "synced ready opens",
-			"w-syncing": "synced syncing inert",
+			"w-syncing": "synced syncing opens",
 			"w-unsynced": "synced failed opens",
 			"w-unpaired": "synced unpaired inert",
 			"w-earthsea": "text ready opens",

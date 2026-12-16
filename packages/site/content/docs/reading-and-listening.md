@@ -27,7 +27,7 @@ Each book shows its cover, title and author, plus status cues:
 
 ## The reading room
 
-Click a book on the shelf to open its reading room. Books still marked `Syncing…` or `Copying…` open once the press finishes. For admins, `Not synced` and `Not copied` books open to a retry button with the underlying error under **Technical details**; other readers see a notice that the book is not ready yet.
+Click a book on the shelf to open its reading room. Books marked `Syncing…` or `Not synced` open to [read or listen](#books-that-are-not-synced-yet). Books marked `Copying…` open once the press finishes. For admins, a book without a reading copy opens to a retry button with the underlying error under **Technical details**; other readers see a notice that the book is not ready yet.
 
 The book fills the viewport beneath a top bar:
 
@@ -35,7 +35,7 @@ The book fills the viewport beneath a top bar:
 - **Contents.** Opens the chapter list for books with text and PDFs with outline headings. (In audio-alone books, **Contents** sits below the player controls instead.)
 - **Search.** Searches across the whole book (press `/` in books with text), works offline on loaded or kept chapters, ignores straight vs curly quotes, and jumps to any matching sentence with a **Back to \<chapter\>** return button when paused.
 - **Aa** (or **Page** in a PDF). Opens display and appearance settings. Audio alone shows a theme button instead.
-- **···** (book menu). Lets you finish the book, set it aside, or keep a copy on this device. While online, synced books also show a **Synced** status note. Admins see options to [align a synced book again](/docs/syncing-a-book) or [make a single-edition reading copy again](/docs/syncing-a-book#making-a-reading-copy-again).
+- **···** (book menu). Lets you finish the book, set it aside, or keep a copy on this device. While online, books with both text and audio also show whether they are **Synced**, **Syncing** or **Not synced**. Admins see options to [align a synced book again](/docs/syncing-a-book) or [make a single-edition reading copy again](/docs/syncing-a-book#making-a-reading-copy-again).
 
 Books with text open page by page by default (you can switch to continuous scrolling in **Aa**):
 
@@ -56,6 +56,19 @@ A compact player stays docked at the bottom of the screen while listening, and t
 - **Contents.** Lists every section with its spoken duration so you can jump between chapters. Opening contents from the full player sheet seeks playback to the chosen chapter. Peeking at another chapter while paused from the reading room shows **Back to \<chapter\>** without overwriting your saved place.
 - **Appearance (Aa).** Choose layout (`Pages` or `Scroll`), theme (`Auto`, `Paper`, `Sepia` or `Ink`), font (`Serif` or `Sans`), alignment (`Left` or `Justify`), text size, line spacing, column width (on wider screens), **Focus while listening** (dims surrounding text during playback) and **Reset** to restore defaults. Preferences stay on the device where you set them.
 - **Finishing.** Reaching the end of the book shows a **Mark as finished** card on the final section, and finishing the audio shows a **You have heard the end of this book.** banner with **Mark as finished**.
+
+### Books that are not synced yet
+
+A book with both an EPUB and an audiobook opens within seconds of arriving, before its text follows the audio. Until then, the top bar has a **Read** and **Listen** switch:
+
+- **Read** works like [text alone](#text-alone).
+- **Listen** works like [audio alone](#audio-alone). Going back to **Read** pauses the audio.
+
+Each side stays where you left it while the book is open. When you open the book again, it opens on the side you used last.
+
+When the press finishes, a small **Synced** notice appears with **Switch**. Nothing changes until you press it. If you are listening, the audio carries on and the page moves to the sentence being spoken. If you dismiss the notice, you can still switch from the book menu (**···**).
+
+You can keep the book on your device once it is synced.
 
 ### Text alone
 
@@ -102,6 +115,7 @@ Your place is saved as a page number once you stay on a page for a second.
 Your place in each book lives on your host, not on a single device. Stop listening on your phone and the book opens at the same sentence on your laptop.
 
 - Reading and listening share one place in a synced book.
+- In a book that is not synced yet, your saved place is the sentence or the time you reached last.
 - If you start a book as **Audio alone** and later pair it with its EPUB, opening the synced book lands on the sentence spoken at your saved timestamp.
 - If two devices report different places, the newer timestamp wins.
 - If another device moves ahead while a book is already open in front of you, a banner at the top of the page shows `Further on <device>` with a **Jump there** button.

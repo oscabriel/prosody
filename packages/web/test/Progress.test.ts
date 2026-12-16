@@ -25,6 +25,7 @@ const contents = (change: Partial<Contents> = {}): Contents => ({
 	pictures: [],
 	headings: [],
 	assets: [],
+	synced: true,
 	...change,
 });
 

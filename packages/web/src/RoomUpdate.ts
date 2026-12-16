@@ -10,7 +10,7 @@ import {
 	stepTextSize,
 } from "./Appearance.ts";
 import type { Appearance } from "./Appearance.ts";
-import { kindOf } from "./Copy.ts";
+import { activeKindIn, OpenCopy } from "./Copy.ts";
 import type { Kind } from "./Copy.ts";
 import { FocusPage, FocusPageIfLost, ScrollToTop } from "./Dom.ts";
 import { HubRequest } from "./HubContract.ts";
@@ -30,7 +30,7 @@ import {
 } from "./Player.ts";
 import { RoomMessage } from "./RoomContract.ts";
 import type { Room } from "./RoomContract.ts";
-import { closed, opened } from "./RoomPanels.ts";
+import { closed, opened, withoutPanels } from "./RoomPanels.ts";
 import {
 	answeredRoom,
 	backToPlaying,
@@ -41,6 +41,7 @@ import {
 	measuredPages,
 	mediaChapter,
 	openAgain,
+	openedAfresh,
 	played,
 	playFrom,
 	readTo,
@@ -54,6 +55,8 @@ import {
 	skip,
 	stampIn,
 	stepChapter,
+	switchedCopy,
+	switchTo,
 	toChapter,
 	turnPage,
 	turnTextPage,
@@ -90,6 +93,7 @@ import {
 	spotOf,
 	toast,
 	turnTo,
+	unsyncedIn,
 	withRoom,
 } from "./Steps.ts";
 import type { Kept, Order, Step } from "./Steps.ts";
@@ -196,7 +200,7 @@ const heardTo = (room: Room, time: number): Room =>
 	Book.match(room.book, {
 		Open: ({ contents, timeline }) => {
 			const sentence =
-				kindOf(contents) === "synced" && time > 0
+				activeKindIn(room, contents) === "synced" && time > 0
 					? sentenceAt(alignedOf(timeline), time)
 					: undefined;
 
@@ -363,7 +367,7 @@ const receivedPlace = (
 	return [next, [...learns, ...orders]];
 };
 
-const openedCopy = (
+const openedFresh = (
 	room: Room,
 	contents: Contents,
 	timeline: Timeline
@@ -385,6 +389,67 @@ const openedCopy = (
 
 	return [turned, [...fetches, ...stamps, FocusPageIfLost.make()]];
 };
+
+const openedCopy = (
+	hub: HubShared,
+	room: Room,
+	contents: Contents,
+	timeline: Timeline
+): Step =>
+	Book.match(room.book, {
+		Opening: () => openedFresh(room, contents, timeline),
+		Failed: () => openedFresh(room, contents, timeline),
+		Unmade: ({ phase }): Step =>
+			contents.synced && phase !== "idle"
+				? [room, []]
+				: openedFresh(openedAfresh(hub, room), contents, timeline),
+		Open: (): Step =>
+			room.isSwitching && contents.synced
+				? switchedCopy(room, contents, timeline)
+				: [{ ...room, isSwitching: false }, []],
+	});
+
+const failedOpenCopy = (room: Room, reason: string): Step =>
+	Book.match(room.book, {
+		Opening: (): Step => [{ ...room, book: Book.Failed({ reason }) }, []],
+		Failed: (): Step => [{ ...room, book: Book.Failed({ reason }) }, []],
+		Unmade: (): Step => [room, []],
+		Open: (): Step => [
+			{ ...room, isSwitching: false },
+			room.isSwitching
+				? [toast("The synced copy could not be opened. You can try again.")]
+				: [],
+		],
+	});
+
+const leftAudio = (
+	hub: HubShared,
+	room: Room,
+	time: number,
+	at: number
+): Step =>
+	andThen(
+		room.knowsPlace
+			? keep({ ...room, time }, { sentence: null, time, page: null }, at)
+			: [{ ...room, time }, []],
+		(next) => [next, hub.socketStale ? [HubRequest.StoppedListening()] : []]
+	);
+
+const HEARD = [
+	"Played",
+	"Paused",
+	"Ticked",
+	"AudioWaiting",
+	"AudioReady",
+	"AudioFailed",
+	"AudioEnded",
+	"PressedMediaChapter",
+] as const;
+
+const isHeard = RoomMessage.isAnyOf(HEARD);
+
+const isDeaf = (room: Room): boolean =>
+	unsyncedIn(room) && room.unsyncedMode === "text";
 
 const resize = (hub: HubShared, room: Room, size: number): Step => {
 	const appearance = { ...hub.appearance, size: clampTextSize(size) };
@@ -440,7 +505,7 @@ const jumpToPage = (room: Room, page: number): Step =>
 	Book.match(room.book, {
 		Open: ({ contents }): Step => {
 			if (
-				kindOf(contents) !== "pages" ||
+				activeKindIn(room, contents) !== "pages" ||
 				page < 1 ||
 				page > contents.pictures.length
 			) {
@@ -460,7 +525,7 @@ const jumpToPage = (room: Room, page: number): Step =>
 const hasContents = (room: Room): boolean =>
 	Book.match(room.book, {
 		Open: ({ contents }) =>
-			kindOf(contents) !== "pages" || contents.headings.length > 0,
+			activeKindIn(room, contents) !== "pages" || contents.headings.length > 0,
 		Opening: () => false,
 		Unmade: () => false,
 		Failed: () => false,
@@ -636,11 +701,7 @@ const reasonOfWatch = (reason: string): HubRequest =>
 		? HubRequest.RequestedRecheck()
 		: HubRequest.LostConnection();
 
-export const updateRoom = (
-	hub: HubShared,
-	room: Room,
-	message: RoomMessage
-): Step =>
+const answeredBy = (hub: HubShared, room: Room, message: RoomMessage): Step =>
 	RoomMessage.match(message, {
 		Played: (): Step =>
 			andThen(played(room), (next) => [next, announceNow(hub, next)]),
@@ -675,7 +736,7 @@ export const updateRoom = (
 		],
 		CommittedScrub: ({ time, at }) => scrubbed(room, time, at),
 		PressedSentence: ({ id, at }) => pressedSentence(room, id, at),
-		ReadTo: ({ id, at }) => readTo(room, id, at),
+		ReadTo: ({ id, at, byHand }) => readTo(room, id, at, byHand),
 		MeasuredPages: ({ count, page }) => measuredPages(room, count, page),
 		CountedPages: ({ count }) => countedPages(room, count),
 		TurnedTextPage: ({ by }) => turnTextPage(room, by),
@@ -699,14 +760,11 @@ export const updateRoom = (
 		SleepTimerFired: () => fallAsleep(room),
 		OpenedCopy: ({ work, contents, timeline }) =>
 			withRoom(room, work, (current) =>
-				openedCopy(current, contents, timeline)
+				openedCopy(hub, current, contents, timeline)
 			),
 		FoundUnmade: ({ work }) => unmade(hub, room, work),
 		FailedOpenCopy: ({ work, reason }) =>
-			withRoom(room, work, (current): Step => [
-				{ ...current, book: Book.Failed({ reason }) },
-				[],
-			]),
+			withRoom(room, work, (current) => failedOpenCopy(current, reason)),
 		FetchedSection: ({ work, path, html }) =>
 			withRoom(room, work, (current) => fetchedSection(current, path, html)),
 		FailedFetchSection: ({ work, path, reason }) =>
@@ -722,6 +780,20 @@ export const updateRoom = (
 			]),
 		FetchedSections: ({ work, sections }) => fetchedBook(room, work, sections),
 		Seated: (): Step => [room, []],
+		SwitchedUnsyncedMode: ({ mode }) => switchTo(hub, room, mode),
+		LeftAudio: ({ time, at }) => leftAudio(hub, room, time, at),
+		ClickedSwitchToSynced: (): Step =>
+			unsyncedIn(room) && !room.isSwitching
+				? [
+						{ ...withoutPanels(room), isSwitching: true },
+						[OpenCopy.make({ work: room.work })],
+					]
+				: [room, []],
+		DismissedSyncCue: (): Step => [{ ...room, isSyncCueHidden: true }, []],
+		CheckedCopy: (): Step => [
+			room,
+			Book.guards.Unmade(room.book) ? [OpenCopy.make({ work: room.work })] : [],
+		],
 		ChangedHub: (): Step => [room, []],
 		ReceivedPlace: ({ work, state }) =>
 			withRoom(room, work, (current) =>
@@ -759,6 +831,10 @@ export const updateRoom = (
 		DismissedElsewhere: (): Step => [{ ...room, elsewhere: Option.none() }, []],
 		ClickedOpenAgain: () => openAgain(room),
 		ClickedKeepCopy: (): Step => {
+			if (unsyncedIn(room)) {
+				return [room, []];
+			}
+
 			const entry = Option.getOrUndefined(entryOf(hub, room.work));
 
 			return [
@@ -806,3 +882,12 @@ export const updateRoom = (
 			}),
 		CancelledConfirm: (): Step => [{ ...room, confirm: Option.none() }, []],
 	});
+
+export const updateRoom = (
+	hub: HubShared,
+	room: Room,
+	message: RoomMessage
+): Step =>
+	isDeaf(room) && isHeard(message)
+		? [room, []]
+		: answeredBy(hub, room, message);

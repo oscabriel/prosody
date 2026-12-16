@@ -339,6 +339,10 @@ export const Move = Schema.Literals(["open", "finish", "setAside"]);
 
 export type Move = typeof Move.Type;
 
+export const UnsyncedMode = Schema.Literals(["text", "audio"]);
+
+export type UnsyncedMode = typeof UnsyncedMode.Type;
+
 export const Book = UiSchema.TaggedEnum({
 	Opening: {},
 	Open: { contents: Contents, timeline: Timeline },

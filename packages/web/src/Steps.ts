@@ -9,16 +9,17 @@ import { Option } from "effect";
 import { Command } from "effect/ui";
 import type { Component, Router } from "effect/ui";
 
-import { FetchSection, kindOf } from "./Copy.ts";
-import type { FetchBook, Kind, OpenCopy } from "./Copy.ts";
+import { activeKindIn, FetchSection, isUnsyncedPair } from "./Copy.ts";
+import type { FetchBook, Kind, OpenCopy, UnsyncedMode } from "./Copy.ts";
 import { HubRequest } from "./HubContract.ts";
 import type { HubShared } from "./HubContract.ts";
 import { Book, Section } from "./Model.ts";
-import type { DevicePlace, ToastAction } from "./Model.ts";
-import { Seek } from "./Player.ts";
+import type { DevicePlace, RoomPanel, ToastAction } from "./Model.ts";
+import { LeaveAudio, Pause, Seek } from "./Player.ts";
 import { progressOf } from "./Progress.ts";
 import { Room } from "./RoomContract.ts";
 import type { RoomMessage, Spot } from "./RoomContract.ts";
+import { withoutPanels } from "./RoomPanels.ts";
 import { Show } from "./Text.ts";
 import {
 	alignedOf,
@@ -118,6 +119,10 @@ export const fetchIfNeeded = (room: Room, path: string): Step =>
 export const turnTo = (room: Room, index: number): Step =>
 	Book.match(room.book, {
 		Open: ({ contents }): Step => {
+			if (activeKindIn(room, contents) === "audio") {
+				return [room, []];
+			}
+
 			const path = contents.sections[index]?.path ?? "";
 			const next = contents.sections[index + 1]?.path ?? "";
 
@@ -186,14 +191,72 @@ export const listenFrom = (room: Room, time: number): Step => [
 	[Seek.make({ time, play: room.isPlaying })],
 ];
 
-export const goToPlace = (room: Room, place: PlaceAt): Step =>
+export const unsyncedIn = (room: Room): boolean =>
+	Book.match(room.book, {
+		Open: ({ contents }) => isUnsyncedPair(contents),
+		Opening: () => false,
+		Unmade: () => false,
+		Failed: () => false,
+	});
+
+const CLOSES: Readonly<Record<UnsyncedMode, ReadonlySet<RoomPanel>>> = {
+	text: new Set<RoomPanel>(["player", "speed", "sleep"]),
+	audio: new Set<RoomPanel>(["search", "aa"]),
+};
+
+export const facing = (
+	room: Room,
+	mode: UnsyncedMode,
+	keepAudio = true
+): Step => {
+	if (room.unsyncedMode === mode) {
+		return [room, []];
+	}
+
+	const isShut = Option.exists(room.openPanel, (panel) =>
+		CLOSES[mode].has(panel)
+	);
+
+	const left = isShut ? withoutPanels(room) : room;
+
+	const stop = keepAudio
+		? [LeaveAudio.make({ time: room.time })]
+		: [Pause.make()];
+
+	return [
+		{
+			...left,
+			unsyncedMode: mode,
+			isPlaying: false,
+			audioStatus: "idle",
+			pausedAt: Option.none(),
+			returnChapter: Option.none(),
+			scrubbingTime: Option.none(),
+			chromeHidden: false,
+		},
+		room.isPlaying ? stop : [],
+	];
+};
+
+const modeOf = (room: Room, place: PlaceAt): UnsyncedMode => {
+	if (place.sentence !== null) {
+		return "text";
+	}
+
+	return place.time === null ? room.unsyncedMode : "audio";
+};
+
+const facingPlace = (room: Room, place: PlaceAt): Step =>
+	unsyncedIn(room) ? facing(room, modeOf(room, place), false) : [room, []];
+
+const placedAt = (room: Room, place: PlaceAt): Step =>
 	Book.match(room.book, {
 		Open: ({ contents, timeline }): Step => {
-			if (kindOf(contents) === "audio") {
+			if (activeKindIn(room, contents) === "audio") {
 				return place.time === null ? [room, []] : listenFrom(room, place.time);
 			}
 
-			if (kindOf(contents) === "pages") {
+			if (activeKindIn(room, contents) === "pages") {
 				return place.page === null
 					? [room, []]
 					: turnTo(room, Math.min(place.page, contents.pictures.length) - 1);
@@ -211,6 +274,9 @@ export const goToPlace = (room: Room, place: PlaceAt): Step =>
 		Unmade: (): Step => [room, []],
 		Failed: (): Step => [room, []],
 	});
+
+export const goToPlace = (room: Room, place: PlaceAt): Step =>
+	andThen(facingPlace(room, place), (faced) => placedAt(faced, place));
 
 export const settle = (room: Room): Step => {
 	if (!room.knowsPlace || Option.isSome(room.sentence)) {
@@ -237,11 +303,11 @@ export const settle = (room: Room): Step => {
 export const spotOf = (room: Room): Option.Option<Spot> =>
 	Book.match(room.book, {
 		Open: ({ contents }): Option.Option<Spot> => {
-			if (kindOf(contents) === "audio") {
+			if (activeKindIn(room, contents) === "audio") {
 				return Option.some({ sentence: null, time: room.time, page: null });
 			}
 
-			if (kindOf(contents) === "pages") {
+			if (activeKindIn(room, contents) === "pages") {
 				return Option.some({
 					sentence: null,
 					time: null,
@@ -288,28 +354,29 @@ export const entryOf = (hub: HubShared, work: string): Option.Option<Entry> =>
 
 export const kindIn = (room: Room): Option.Option<Kind> =>
 	Book.match(room.book, {
-		Open: ({ contents }) => Option.some(kindOf(contents)),
+		Open: ({ contents }) => Option.some(activeKindIn(room, contents)),
 		Opening: () => Option.none(),
 		Unmade: () => Option.none(),
 		Failed: () => Option.none(),
 	});
 
 export const chaptersIn = (
-	contents: Contents
+	contents: Contents,
+	kind: Kind
 ): ReadonlyArray<{ readonly title: string }> => {
-	if (kindOf(contents) === "audio") {
+	if (kind === "audio") {
 		return contents.chapters;
 	}
 
-	return kindOf(contents) === "pages" ? contents.headings : contents.sections;
+	return kind === "pages" ? contents.headings : contents.sections;
 };
 
 export const chapterOf = (room: Room, contents: Contents): number => {
-	if (kindOf(contents) === "audio") {
+	if (activeKindIn(room, contents) === "audio") {
 		return chapterAt(contents.chapters, room.time);
 	}
 
-	if (kindOf(contents) === "pages") {
+	if (activeKindIn(room, contents) === "pages") {
 		return Math.max(
 			0,
 			contents.headings.findLastIndex(({ page }) => page <= room.shown + 1)
@@ -322,16 +389,18 @@ export const chapterOf = (room: Room, contents: Contents): number => {
 	});
 };
 
-export const titleOf = (contents: Contents, index: number): string => {
-	const title = chaptersIn(contents)[index]?.title ?? "";
+export const titleOf = (
+	contents: Contents,
+	index: number,
+	kind: Kind
+): string => {
+	const title = chaptersIn(contents, kind)[index]?.title ?? "";
 
 	if (title !== "") {
 		return title;
 	}
 
-	return kindOf(contents) === "audio"
-		? `Chapter ${index + 1}`
-		: `Section ${index + 1}`;
+	return kind === "audio" ? `Chapter ${index + 1}` : `Section ${index + 1}`;
 };
 
 const placeAtOf = ({

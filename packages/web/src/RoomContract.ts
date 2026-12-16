@@ -17,6 +17,7 @@ import {
 	RoomPanel,
 	SearchHit,
 	Section,
+	UnsyncedMode,
 } from "./Model.ts";
 
 export { Book, Section } from "./Model.ts";
@@ -38,6 +39,15 @@ export const Room = Schema.Struct({
 	hasOpened: Schema.Boolean,
 	time: Schema.Finite,
 	isPlaying: Schema.Boolean,
+	unsyncedMode: UnsyncedMode.pipe(
+		Schema.withConstructorDefault(Effect.succeed<UnsyncedMode>("text"))
+	),
+	isSwitching: Schema.Boolean.pipe(
+		Schema.withConstructorDefault(Effect.succeed(false))
+	),
+	isSyncCueHidden: Schema.Boolean.pipe(
+		Schema.withConstructorDefault(Effect.succeed(false))
+	),
 	rate: Schema.Finite,
 	kept: Schema.Option(PlaceAt),
 	isKeptHere: Schema.Boolean,
@@ -123,7 +133,11 @@ export const ScrubMessages = {
 
 export const ReadMessages = {
 	PressedSentence: { id: Schema.String, at: Schema.Int },
-	ReadTo: { id: Schema.String, at: Schema.Int },
+	ReadTo: {
+		id: Schema.String,
+		at: Schema.Int,
+		byHand: Schema.optionalKey(Schema.Boolean),
+	},
 } as const;
 
 export const PaginateMessages = {
@@ -185,6 +199,11 @@ export const RoomMessage = UiSchema.TaggedEnum({
 	...RoomSubscriptionMessages,
 	...CopyMessages,
 	Seated: {},
+	SwitchedUnsyncedMode: { mode: UnsyncedMode },
+	LeftAudio: { time: Schema.Finite, at: Schema.Int },
+	ClickedSwitchToSynced: {},
+	DismissedSyncCue: {},
+	CheckedCopy: {},
 	ChangedHub: {},
 	ReceivedPlace: {
 		work: WorkId,

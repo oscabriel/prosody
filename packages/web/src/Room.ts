@@ -23,8 +23,8 @@ import type {
 	ReaderFont,
 	ReadingMode,
 } from "./Appearance.ts";
-import { kindOf } from "./Copy.ts";
-import type { Kind } from "./Copy.ts";
+import { activeKindIn, isUnsyncedPair } from "./Copy.ts";
+import type { Kind, UnsyncedMode } from "./Copy.ts";
 import { HubKey, HubShared } from "./HubContract.ts";
 import {
 	backIcon,
@@ -69,7 +69,13 @@ import {
 	sheetHeadView,
 	themeRowView,
 } from "./RoomParts.ts";
-import { copyFailureOf, isAlone, opening } from "./Rooms.ts";
+import {
+	copyFailureOf,
+	hasSyncCue,
+	isAlone,
+	isPreparing,
+	opening,
+} from "./Rooms.ts";
 import { searchButtonView, searchView } from "./RoomSearch.ts";
 import { roomSubscriptions } from "./RoomSubscriptions.ts";
 import { hubChanged, seat, updateRoom } from "./RoomUpdate.ts";
@@ -82,6 +88,7 @@ import {
 	requestsIn,
 	spotOf,
 	titleOf,
+	unsyncedIn,
 } from "./Steps.ts";
 import type { Step } from "./Steps.ts";
 import { Read } from "./Text.ts";
@@ -116,6 +123,8 @@ type H = Html.H<RoomMessage>;
 const MAIN = "room-main";
 
 const PLACE_WAIT = Duration.seconds(3);
+
+const COPY_CHECK = Duration.seconds(3);
 
 const isWatching = (hub: HubShared): boolean =>
 	hub.isOnline && AuthState.guards.SignedIn(hub.auth);
@@ -156,10 +165,16 @@ const placeWait = (room: Room) =>
 		)
 	);
 
+const copyChecks: Stream.Stream<RoomMessage> = Stream.tick(COPY_CHECK).pipe(
+	Stream.drop(1),
+	Stream.map(() => RoomMessage.CheckedCopy())
+);
+
 const hubSubscriptions = (hub: HubShared, room: Room) => [
 	...roomSubscriptions(room, { appearance: hub.appearance }),
 	placeWatch(hub, room),
 	placeAwaited(hub, room) && placeWait(room),
+	isPreparing(hub, room) && Subscription.make("copyWait", copyChecks),
 ];
 
 const stepped = (
@@ -228,6 +243,27 @@ const displayButtonView = (h: H, room: Room, label: string, name: string) =>
 const chromeShown = (): RoomMessage =>
 	RoomMessage.SetChromeHidden({ hidden: false });
 
+const MODES: ReadonlyArray<readonly [UnsyncedMode, string]> = [
+	["text", "Read"],
+	["audio", "Listen"],
+];
+
+const modesView = (h: H, room: Room) =>
+	h.div
+		.key("modes")
+		.class("segmented room-modes")
+		.attrs({ role: "group", "aria-label": "Read or listen" })
+		.children(
+			MODES.map(([mode, label]) =>
+				segmentView(
+					h,
+					label,
+					room.unsyncedMode === mode,
+					RoomMessage.SwitchedUnsyncedMode({ mode })
+				)
+			)
+		);
+
 interface Bar<L, R> {
 	readonly sub: string;
 	readonly left: L;
@@ -262,13 +298,18 @@ const barView = <
 						bar.left
 					),
 				h.div
-					.class("room-bar-center")
+					.class("room-bar-center", unsyncedIn(room) && "has-modes")
 					.children(
-						h.p
-							.class("room-bar-title")
-							.attr("dir", "auto")
-							.children(titleIn(hub, room)),
-						h.p.class("room-bar-sub").attr("dir", "auto").children(bar.sub)
+						h.div
+							.class("room-bar-titles")
+							.children(
+								h.p
+									.class("room-bar-title")
+									.attr("dir", "auto")
+									.children(titleIn(hub, room)),
+								h.p.class("room-bar-sub").attr("dir", "auto").children(bar.sub)
+							),
+						unsyncedIn(room) && modesView(h, room)
 					),
 				h.div.class("room-bar-group").children(
 					bar.right,
@@ -336,8 +377,35 @@ const elsewhereView = (h: H, room: Room) =>
 		)
 	);
 
+const hasEnded = (room: Room): boolean =>
+	room.audioEnded && !(unsyncedIn(room) && room.unsyncedMode === "text");
+
+const syncCueView = (h: H, hub: HubShared, room: Room) =>
+	hasSyncCue(hub, room) &&
+	h.div
+		.key("pill-sync")
+		.class("floating-pill no-player sync-cue")
+		.attr("role", "status")
+		.children(
+			h.span.children("Synced"),
+			h.button
+				.class("sync-cue-switch")
+				.attrs({
+					type: "button",
+					"aria-label": "Switch to the synced book",
+				})
+				.disabled(room.isSwitching)
+				.on("click", () => RoomMessage.ClickedSwitchToSynced())
+				.children(room.isSwitching ? "Switching…" : "Switch"),
+			h.button
+				.class("sync-cue-dismiss")
+				.attrs({ type: "button", "aria-label": "Dismiss" })
+				.on("click", () => RoomMessage.DismissedSyncCue())
+				.children(closeIcon(h))
+		);
+
 const endedView = (h: H, hub: HubShared, room: Room) =>
-	room.audioEnded &&
+	hasEnded(room) &&
 	h.div
 		.class("banner ended-banner")
 		.attr("role", "status")
@@ -363,7 +431,7 @@ const bannersView = (h: H, hub: HubShared, room: Room) => [
 			"Offline — your place is kept on this device and sent when you are back.",
 			[]
 		),
-	(Option.isSome(room.elsewhere) || room.audioEnded) &&
+	(Option.isSome(room.elsewhere) || hasEnded(room)) &&
 		h.div
 			.class(room.chromeHidden ? "room-banners is-raised" : "room-banners")
 			.children(elsewhereView(h, room), endedView(h, hub, room)),
@@ -506,13 +574,17 @@ const turnsView = (h: H, room: Room, contents: Contents) => {
 						.class("btn btn-ghost")
 						.attr("type", "button")
 						.on("click", () => RoomMessage.ClickedChapter({ index: previous }))
-						.children(`← ${titleOf(contents, previous)}`),
+						.children(
+							`← ${titleOf(contents, previous, activeKindIn(room, contents))}`
+						),
 				hasNext &&
 					h.button
 						.class("btn btn-secondary is-next")
 						.attr("type", "button")
 						.on("click", () => RoomMessage.ClickedChapter({ index: next }))
-						.children(`${titleOf(contents, next)} →`)
+						.children(
+							`${titleOf(contents, next, activeKindIn(room, contents))} →`
+						)
 			)
 	);
 };
@@ -520,7 +592,7 @@ const turnsView = (h: H, room: Room, contents: Contents) => {
 const textView = (h: H, hub: HubShared, room: Room, contents: Contents) => {
 	const path = contents.sections[room.shown]?.path ?? "";
 	const section = room.sections[path] ?? Section.Fetching();
-	const isAligned = contents.audio !== null;
+	const isAligned = activeKindIn(room, contents) === "synced";
 
 	return Section.match(section, {
 		Fetching: () => [skeletonView(h, "Turning the page")],
@@ -536,7 +608,7 @@ const textView = (h: H, hub: HubShared, room: Room, contents: Contents) => {
 const pagedView = (h: H, hub: HubShared, room: Room, contents: Contents) => {
 	const path = contents.sections[room.shown]?.path ?? "";
 	const section = room.sections[path] ?? Section.Fetching();
-	const isAligned = contents.audio !== null;
+	const isAligned = activeKindIn(room, contents) === "synced";
 
 	return h.div
 		.key("viewport")
@@ -579,14 +651,18 @@ const pillsView = (h: H, room: Room, contents: Contents) =>
 				.key("pill-return")
 				.attr("type", "button")
 				.class(
-					contents.audio === null ? "floating-pill no-player" : "floating-pill"
+					activeKindIn(room, contents) === "synced"
+						? "floating-pill"
+						: "floating-pill no-player"
 				)
 				.on("click", () => RoomMessage.ClickedReturnChapter())
 				.children(
 					returnBackIcon(h),
 					h.span
 						.attr("dir", "auto")
-						.children(`Back to ${titleOf(contents, index)}`)
+						.children(
+							`Back to ${titleOf(contents, index, activeKindIn(room, contents))}`
+						)
 				)
 		)
 	);
@@ -617,10 +693,9 @@ const tocRowView = (h: H, row: TocRow) =>
 const tocMetaOf = (
 	contents: Contents,
 	timeline: Timeline,
-	index: number
+	index: number,
+	kind: Kind
 ): string => {
-	const kind = kindOf(contents);
-
 	if (kind === "audio") {
 		const chapter = contents.chapters[index];
 
@@ -642,7 +717,7 @@ const tocMetaOf = (
 };
 
 const tocView = (h: H, room: Room, contents: Contents, timeline: Timeline) => {
-	const kind = kindOf(contents);
+	const kind = activeKindIn(room, contents);
 
 	const current =
 		kind === "pages"
@@ -675,8 +750,8 @@ const tocView = (h: H, room: Room, contents: Contents, timeline: Timeline) => {
 					Array.from({ length: count }, (_, index) =>
 						tocRowView(h, {
 							index,
-							title: titleOf(contents, index),
-							meta: tocMetaOf(contents, timeline, index),
+							title: titleOf(contents, index, activeKindIn(room, contents)),
+							meta: tocMetaOf(contents, timeline, index, kind),
 							marks: marksOf(index),
 							isCurrent: index === current,
 						})
@@ -849,7 +924,7 @@ const panelView = (
 	{ contents, timeline }: Opened,
 	panel: RoomPanel
 ) => {
-	const kind = kindOf(contents);
+	const kind = activeKindIn(room, contents);
 	const isCentered = kind === "audio" || room.returnToPlayerSheet;
 
 	return Match.value(panel).pipe(
@@ -912,7 +987,9 @@ const subOf = (
 	kind: Kind
 ): string => {
 	if (kind === "audio") {
-		return "Audio alone";
+		return isUnsyncedPair(contents)
+			? titleOf(contents, chapterOf(room, contents), kind)
+			: "Audio alone";
 	}
 
 	if (kind === "pages") {
@@ -924,8 +1001,8 @@ const subOf = (
 	}
 
 	return kind === "synced" && isPaged(hub.appearance)
-		? `${textPageOf(room)} · ${titleOf(contents, room.shown)}`
-		: titleOf(contents, room.shown);
+		? `${textPageOf(room)} · ${titleOf(contents, room.shown, kind)}`
+		: titleOf(contents, room.shown, kind);
 };
 
 const overlaysView = (h: H, hub: HubShared, room: Room, opened: Opened) =>
@@ -955,6 +1032,7 @@ const audioStageView = (h: H, hub: HubShared, room: Room, opened: Opened) => [
 		...bannersView(h, hub, room),
 		...listeningView(h, hub, room, opened.contents, opened.timeline),
 	]),
+	syncCueView(h, hub, room),
 	...overlaysView(h, hub, room, opened),
 ];
 
@@ -1047,7 +1125,7 @@ const belowView = (
 };
 
 const textStageView = (h: H, hub: HubShared, room: Room, opened: Opened) => {
-	const kind = kindOf(opened.contents);
+	const kind = activeKindIn(room, opened.contents);
 	const isSynced = kind === "synced";
 
 	return [
@@ -1063,13 +1141,14 @@ const textStageView = (h: H, hub: HubShared, room: Room, opened: Opened) => {
 		}),
 		readingView(h, hub, room, opened.contents, isSynced),
 		pillsView(h, room, opened.contents),
+		syncCueView(h, hub, room),
 		...belowView(h, hub, room, opened, isSynced),
 		...overlaysView(h, hub, room, opened),
 	];
 };
 
 const openView = (h: H, hub: HubShared, room: Room, opened: Opened) =>
-	Match.value(kindOf(opened.contents)).pipe(
+	Match.value(activeKindIn(room, opened.contents)).pipe(
 		Match.when("audio", () => audioStageView(h, hub, room, opened)),
 		Match.when("pages", () => pagesStageView(h, hub, room, opened)),
 		Match.orElse(() => textStageView(h, hub, room, opened))
@@ -1150,8 +1229,8 @@ const unmadeWords = (alone: boolean, hasFailed: boolean) =>
 				button: "Align it again",
 				asked: "Asked the press to align it again.",
 				aligning:
-					"The press is aligning it. The book opens here when it is done.",
-				busy: "Aligning it…",
+					"The press is preparing it. The book opens here as soon as it is ready to read or listen to.",
+				busy: "Preparing…",
 			};
 
 const unmadeView = (
@@ -1309,7 +1388,10 @@ export const RoomPage = Html.component({
 			owner: HubKey,
 			report: (model: RoomPageModel) => ({
 				isListening: model.room.isPlaying,
-				toastOver: beneathToast(model.room),
+				toastOver: beneathToast(
+					model.room,
+					Option.exists(model.seen, (hub) => hasSyncCue(hub, model.room))
+				),
 				panelBeside: panelBesideToast(model.room),
 			}),
 			onChange: () => RoomMessage.ChangedHub(),

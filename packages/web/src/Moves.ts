@@ -10,17 +10,20 @@ import { sizeIn } from "./OnDevice.ts";
 import { RoomMessage } from "./RoomContract.ts";
 import type { Room } from "./RoomContract.ts";
 import { panelId } from "./RoomPanels.ts";
-import { isAlone } from "./Rooms.ts";
-import { entryOf } from "./Steps.ts";
+import { isAlone, offersSwitch } from "./Rooms.ts";
+import { entryOf, unsyncedIn } from "./Steps.ts";
 import { badgeView, coverView, isAdminIn, KEEP_BUTTON } from "./Ui.ts";
 
 type H = Html.H<RoomMessage>;
+
+export const KEPT_ONCE_SYNCED = "Available to keep once synced";
 
 export interface Keeping {
 	readonly kept: DeviceCopy | undefined;
 	readonly copying: Option.Option<Copying>;
 	readonly problem: Option.Option<string>;
 	readonly isBusy: boolean;
+	readonly isUnsynced: boolean;
 	readonly canKeep: boolean;
 }
 
@@ -42,7 +45,12 @@ export const keepingOf = (hub: HubShared, room: Room): Keeping => {
 			Option.fromNullishOr(copying.problem)
 		),
 		isBusy,
-		canKeep: hub.isOnline && Book.guards.Open(room.book) && !isBusy,
+		isUnsynced: unsyncedIn(room),
+		canKeep:
+			hub.isOnline &&
+			Book.guards.Open(room.book) &&
+			!unsyncedIn(room) &&
+			!isBusy,
 	};
 };
 
@@ -198,6 +206,10 @@ const keepView = (h: H, hub: HubShared, room: Room) => {
 		return [copyingView(h, keeping.copying.value)];
 	}
 
+	if (keeping.isUnsynced) {
+		return [keepNote(h, KEPT_ONCE_SYNCED)];
+	}
+
 	const retry = keeping.canKeep ? [keepButton(h)] : [];
 
 	if (Option.isSome(keeping.problem)) {
@@ -219,7 +231,7 @@ const keepView = (h: H, hub: HubShared, room: Room) => {
 
 const realignView = (h: H, hub: HubShared, room: Room) => [
 	h.p.children(
-		"Aligning it again takes a minute or two for a book the press has heard before. The book closes here until it is done."
+		"Aligning it again takes a minute or two for a book the press has heard before. You can read or listen meanwhile, but the text does not follow the audio until it is done."
 	),
 	h.button
 		.attr("type", "button")
@@ -261,6 +273,41 @@ const copiedView = (h: H, hub: HubShared, room: Room) =>
 		)
 	);
 
+type SyncStanding = "syncing" | "failed" | "synced";
+
+const syncStandingOf = (hub: HubShared, room: Room): SyncStanding =>
+	Option.match(
+		Option.flatMap(hub.shelf, ({ syncs }) =>
+			Option.fromUndefinedOr(syncs[room.work])
+		),
+		{
+			onNone: () => (unsyncedIn(room) ? "failed" : "synced"),
+			onSome: ({ state }) => state,
+		}
+	);
+
+const SYNC_LABEL: Readonly<Record<SyncStanding, string>> = {
+	syncing: "Syncing",
+	failed: "Not synced",
+	synced: "Synced",
+};
+
+const syncWordsOf = (standing: SyncStanding, room: Room): string => {
+	if (standing === "syncing") {
+		return "The press is aligning the audio with the text. You can read or listen meanwhile.";
+	}
+
+	if (standing === "failed") {
+		return unsyncedIn(room)
+			? "The press could not align the audio with the text. You can still read or listen."
+			: "The press could not align this book again. You have the copy it made before.";
+	}
+
+	return unsyncedIn(room)
+		? "The press has finished. Switch to read while you listen."
+		: "";
+};
+
 const syncedView = (h: H, hub: HubShared, room: Room) => {
 	if (
 		!hub.isOnline ||
@@ -270,24 +317,33 @@ const syncedView = (h: H, hub: HubShared, room: Room) => {
 		return false;
 	}
 
+	const standing = syncStandingOf(hub, room);
+	const words = syncWordsOf(standing, room);
+
 	const note = Option.filter(
 		Option.flatMap(hub.shelf, ({ syncs }) =>
 			Option.fromUndefinedOr(syncs[room.work]?.note)
 		),
-		(text) => text !== ""
+		(text) =>
+			text !== "" &&
+			(standing === "synced" || (standing === "failed" && isAdminIn(hub)))
 	);
 
-	return h.div
-		.class("menu-section")
-		.children(
-			h.details
-				.class("sync-details")
-				.children(
-					h.summary.children("Synced"),
-					Option.getOrUndefined(Option.map(note, (text) => h.p.children(text))),
-					isAdminIn(hub) && realignView(h, hub, room)
-				)
-		);
+	return h.div.class("menu-section").children(
+		h.details.class("sync-details").children(
+			h.summary.children(SYNC_LABEL[standing]),
+			words !== "" && h.p.children(words),
+			Option.getOrUndefined(Option.map(note, (text) => h.p.children(text))),
+			offersSwitch(hub, room) &&
+				h.button
+					.attr("type", "button")
+					.class("btn btn-primary btn-sm")
+					.disabled(room.isSwitching)
+					.on("click", () => RoomMessage.ClickedSwitchToSynced())
+					.children("Switch to the synced book"),
+			isAdminIn(hub) && standing !== "syncing" && realignView(h, hub, room)
+		)
+	);
 };
 
 export const bookMenuView = (h: H, hub: HubShared, room: Room) =>

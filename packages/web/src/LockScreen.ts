@@ -1,7 +1,7 @@
 import { Effect, Option, Schema } from "effect";
 import { Command, Component } from "effect/ui";
 
-import { copyUrl } from "./Copy.ts";
+import { activeKindIn, copyUrl } from "./Copy.ts";
 import type { HubShared } from "./HubContract.ts";
 import { Book } from "./Model.ts";
 import type { Room } from "./RoomContract.ts";
@@ -27,7 +27,9 @@ export const nowPlaying = (
 ): Option.Option<NowPlaying> =>
 	Book.match(room.book, {
 		Open: ({ contents }): Option.Option<NowPlaying> => {
-			if (contents.audio === null) {
+			const kind = activeKindIn(room, contents);
+
+			if (contents.audio === null || kind === "text") {
 				return Option.none();
 			}
 
@@ -36,7 +38,7 @@ export const nowPlaying = (
 			return Option.some({
 				title: entry?.title ?? "",
 				author: entry?.author ?? "",
-				chapter: titleOf(contents, chapterOf(room, contents)),
+				chapter: titleOf(contents, chapterOf(room, contents), kind),
 				artwork:
 					contents.cover === null ? ICON : copyUrl(room.work, contents.cover),
 			});

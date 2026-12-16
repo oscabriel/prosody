@@ -84,7 +84,7 @@ interface Readiness {
 }
 
 const PAIR_STATE = {
-	syncing: { state: "syncing", opens: false },
+	syncing: { state: "syncing", opens: true },
 	synced: { state: "ready", opens: true },
 	failed: { state: "failed", opens: true },
 } as const;

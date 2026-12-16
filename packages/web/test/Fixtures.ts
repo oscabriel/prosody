@@ -142,6 +142,7 @@ export const audioContents = (overrides: Partial<Contents> = {}): Contents => ({
 	pictures: [],
 	headings: [],
 	assets: [],
+	synced: true,
 	...overrides,
 });
 

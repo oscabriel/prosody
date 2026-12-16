@@ -4,14 +4,14 @@
 
 Each work's reading copy lives in `/copies/<work>/` (`packages/press/src/ReadingCopies.ts`): unpacked `text/`, `audio/<file>`, `pictures/`, optional `cover.jpg`, and for pairs `timeline.json`, `<work>.epub` and `heard-<size>.emissions`. `contents.json` is always written last.
 
-When a new alignment or copy starts, `freshFolder` empties `/copies/<work>/` except for the cached `heard-*.emissions` file.
+When a new copy of an edition alone starts, `freshFolder` empties `/copies/<work>/` except for cached `heard-*.emissions` files. A pair is built aside and moved in instead, first unsynced and then synced, so `contents.json` can appear twice ([ADR 0059](0059-read-and-listen-while-syncing.md)).
 
 `serveCopy` (`packages/server/src/Copies.ts`) mounts `/copies` read-only in `Api` and serves only `contents.json`, `timeline.json`, `cover.jpg`, `text/*`, `pictures/*` and `audio/*` (`SERVED`), keeping `<work>.epub` and `heard-*.emissions` private. Single byte-range requests (`Range: bytes=...`) are answered with HTTP `206` and `content-range`.
 
 ## Why
 
 - Writing `contents.json` last makes its presence a reliable atomic marker that the copy is complete; a reader opening a work without `contents.json` treats it as unmade rather than reading half-written files.
-- Emptying the folder on each try prevents stale sections, covers or pictures from an earlier edition from leaking into the new copy, while preserving `heard-*.emissions` avoids re-running the speech model.
+- Clearing what an earlier edition left prevents its stale sections, covers or pictures from leaking into the new copy, while preserving `heard-*.emissions` avoids re-running the speech model.
 - Restricting `SERVED` in `Copies.ts` avoids exposing internal cache files or the bundled EPUB archive over HTTP, and supporting single byte ranges matches what browser `<audio>` elements and the offline piece-fetcher send.
 
 ## What breaks if you change this

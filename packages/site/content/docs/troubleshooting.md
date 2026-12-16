@@ -47,8 +47,10 @@ Every library scan logs how many works it found and any folders it could not rea
 
 | Problem | Cause and fix |
 |---|---|
-| A book stays `Syncing…` for an hour | Normal for a long audiobook on CPU. Check the press logs to confirm it is progressing. Each attempt has a six-hour timeout starting when queued. |
-| A book is marked `Not synced` | As an admin, open the book, read the reason under **Technical details**, and look it up in [Syncing a book](/docs/syncing-a-book). Once the cause is fixed, click **Align it again**. |
+| A book stays `Syncing…` for an hour | Normal for a long audiobook on CPU. You can read the book or listen to it meanwhile. Check the press logs to confirm it is progressing. Each attempt has a six-hour timeout starting when queued. |
+| A book is marked `Not synced` | You can still read the book or listen to it. As an admin, open the book menu (**···**), expand **Not synced**, read the reason, and look it up in [Syncing a book](/docs/syncing-a-book). Once the cause is fixed, click **Align it again…**. |
+| A book opens with **Read** and **Listen** instead of highlighted sentences | It is not synced yet. When the press finishes, press **Switch** on the **Synced** notice, or open the book again. |
+| A book says `Preparing…` | It has only just arrived. It opens by itself in a few seconds. If it does not, check the press logs. |
 | Many sentences are never highlighted | Expected in technical books where code listings, tables and captions are skipped by the narrator. |
 | The highlight drifts from the voice | [Open an issue on GitHub](https://github.com/oscabriel/prosody/issues) noting the book and where the drift starts. |
 

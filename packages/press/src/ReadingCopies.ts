@@ -1,9 +1,9 @@
 import { Aligner } from "@prosody/aligner/Aligner";
-import type { AlignFailed } from "@prosody/aligner/Aligner";
+import type { AlignFailed, UnreadableEpub } from "@prosody/aligner/Aligner";
 import { Audio } from "@prosody/aligner/Audio";
 import type { AlignRequest } from "@prosody/domain/Narration/Aligner.external";
 import type { CopyRequest } from "@prosody/domain/Reading/Copier.external";
-import { Contents } from "@prosody/domain/Reading/Copy";
+import { Contents, COVER } from "@prosody/domain/Reading/Copy";
 import {
 	Array,
 	Context,
@@ -13,8 +13,11 @@ import {
 	Match,
 	Option,
 	Path,
+	RcMap,
 	Schema,
+	Semaphore,
 } from "effect";
+import type { PlatformError } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { Covers } from "./Covers.ts";
@@ -24,9 +27,41 @@ export const LIBRARY = "/library";
 
 export const COPIES = "/copies";
 
+export const LibraryFolder = Context.Reference<string>(
+	"@prosody/press/LibraryFolder",
+	{ defaultValue: () => LIBRARY }
+);
+
+export const CopiesFolder = Context.Reference<string>(
+	"@prosody/press/CopiesFolder",
+	{ defaultValue: () => COPIES }
+);
+
+const CONTENTS = "contents.json";
+
+const TIMELINE = "timeline.json";
+
+const PREPARING = ".preparing";
+
+const ALIGNING = ".aligning";
+
+const PAIRED = new Set([
+	"audio",
+	"text",
+	COVER,
+	CONTENTS,
+	TIMELINE,
+	PREPARING,
+	ALIGNING,
+]);
+
 const MP4 = new Set(["m4b", "m4a", "mp4"]);
 
-const encodeContents = Schema.encodeEffect(Schema.fromJsonString(Contents));
+const ContentsJson = Schema.fromJsonString(Contents);
+
+const encodeContents = Schema.encodeEffect(ContentsJson);
+
+const decodeContents = Schema.decodeEffect(ContentsJson);
 
 export class Unmade extends Schema.TaggedError<Unmade>()("Unmade", {
 	reason: Schema.String,
@@ -42,6 +77,17 @@ export interface Aligned {
 export interface Copied {
 	readonly chapters: number;
 }
+
+export interface Prepared {
+	readonly sections: number;
+	readonly chapters: number;
+}
+
+const isPair = (contents: Contents): boolean =>
+	contents.audio !== null && contents.sections.length > 0;
+
+const secondsOf = (modified: Date): number =>
+	Math.floor(modified.getTime() / 1000);
 
 const reasonOf = (error: AlignFailed | Schema.SchemaError): string =>
 	Match.valueTags(error, {
@@ -61,9 +107,18 @@ const reasonOf = (error: AlignFailed | Schema.SchemaError): string =>
 		SchemaError: () => "its chapters could not be read",
 	});
 
+const unmadeBy = (error: PlatformError.PlatformError) =>
+	Effect.fail(new Unmade({ reason: error.message }));
+
+const unreadable = (error: UnreadableEpub | Schema.SchemaError) =>
+	Effect.fail(new Unmade({ reason: reasonOf(error) }));
+
 export class ReadingCopies extends Context.Service<
 	ReadingCopies,
 	{
+		readonly prepare: (
+			request: AlignRequest
+		) => Effect.Effect<Prepared, Unmade>;
 		readonly make: (request: AlignRequest) => Effect.Effect<Aligned, Unmade>;
 		readonly copy: (request: CopyRequest) => Effect.Effect<Copied, Unmade>;
 	}
@@ -76,6 +131,21 @@ export class ReadingCopies extends Context.Service<
 		const covers = yield* Covers;
 		const pdfs = yield* Pages;
 		const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+		const library = yield* LibraryFolder;
+		const copies = yield* CopiesFolder;
+
+		const turns = yield* RcMap.make({
+			lookup: (_work: string) => Semaphore.make(1),
+		});
+
+		const inTurn =
+			(work: string) =>
+			<A, E, R>(effect: Effect.Effect<A, E, R>) =>
+				Effect.scoped(
+					Effect.flatMap(RcMap.get(turns, work), (turn) =>
+						turn.withPermit(effect)
+					)
+				);
 
 		const remuxed = (source: string, audio: string) =>
 			spawner
@@ -116,14 +186,59 @@ export class ReadingCopies extends Context.Service<
 			yield* fs.copyFile(source, audio);
 		});
 
-		const freshFolder = Effect.fnUntraced(function* (
-			work: string,
+		const editionsOf = (request: AlignRequest) => ({
+			audio: path.join(library, "audiobooks", request.shelfmark, request.audio),
+			text: path.join(library, "ebooks", request.shelfmark, request.text),
+		});
+
+		const staged = (folder: string, name: string) => {
+			const staging = path.join(folder, name);
+
+			const clear = fs.remove(staging, { recursive: true, force: true });
+
+			return Effect.acquireRelease(
+				Effect.andThen(
+					clear,
+					Effect.as(fs.makeDirectory(staging, { recursive: true }), staging)
+				),
+				() => Effect.ignore(clear)
+			);
+		};
+
+		const replace = Effect.fnUntraced(function* (
+			staging: string,
+			folder: string,
+			name: string
+		) {
+			const made = path.join(staging, name);
+			const live = path.join(folder, name);
+
+			if (!(yield* fs.exists(made))) {
+				return;
+			}
+
+			const backup = path.join(staging, `.old-${name}`);
+
+			const moved =
+				(yield* fs.exists(live)) && (yield* fs.stat(live)).type === "Directory";
+
+			if (moved) {
+				yield* fs.rename(live, backup);
+			}
+
+			yield* fs
+				.rename(made, live)
+				.pipe(
+					Effect.onError(() =>
+						moved ? Effect.ignore(fs.rename(backup, live)) : Effect.void
+					)
+				);
+		});
+
+		const prune = Effect.fnUntraced(function* (
+			folder: string,
 			keep: (name: string) => boolean
 		) {
-			const folder = path.join(COPIES, work);
-
-			yield* fs.makeDirectory(folder, { recursive: true });
-
 			for (const name of yield* fs.readDirectory(folder)) {
 				if (!keep(name)) {
 					yield* fs.remove(path.join(folder, name), {
@@ -132,6 +247,52 @@ export class ReadingCopies extends Context.Service<
 					});
 				}
 			}
+		});
+
+		const audioCopied = Effect.fnUntraced(function* (
+			folder: string,
+			staging: string,
+			source: string,
+			file: string
+		) {
+			const audio = path.join(folder, "audio", file);
+			const { mtime } = yield* fs.stat(source);
+			const changed = Option.map(mtime, secondsOf);
+
+			const held = Option.flatMap(
+				yield* Effect.option(fs.stat(audio)),
+				(found) => Option.map(found.mtime, secondsOf)
+			);
+
+			if (
+				Option.isSome(changed) &&
+				Option.exists(held, (seconds) => seconds === changed.value)
+			) {
+				return audio;
+			}
+
+			const made = path.join(staging, file);
+
+			yield* copyAudioFile(source, made);
+
+			if (Option.isSome(changed)) {
+				yield* fs.utimes(made, changed.value, changed.value);
+			}
+
+			yield* fs.makeDirectory(path.dirname(audio), { recursive: true });
+			yield* fs.rename(made, audio);
+
+			return audio;
+		});
+
+		const freshFolder = Effect.fnUntraced(function* (
+			work: string,
+			keep: (name: string) => boolean
+		) {
+			const folder = path.join(copies, work);
+
+			yield* fs.makeDirectory(folder, { recursive: true });
+			yield* prune(folder, keep);
 
 			return folder;
 		});
@@ -153,58 +314,145 @@ export class ReadingCopies extends Context.Service<
 			return yield* covers.make(audio, folder);
 		});
 
-		const finish = (folder: string, contents: Contents) =>
-			encodeContents(Contents.make(contents)).pipe(
+		const finish = Effect.fnUntraced(function* (
+			folder: string,
+			contents: Contents,
+			staging: string = folder
+		) {
+			const json = yield* encodeContents(Contents.make(contents)).pipe(
 				Effect.mapError(
 					(failed) =>
 						new Unmade({
 							reason: `its contents could not be written: ${failed.message}`,
 						})
-				),
-				Effect.flatMap((json) =>
-					fs.writeFileString(path.join(folder, "contents.json"), json)
 				)
 			);
 
-		const make = Effect.fn("ReadingCopies.make")(
-			function* (request: AlignRequest) {
-				const folder = path.join(COPIES, request.work);
-				const audioFolder = path.join(folder, "audio");
+			const draft = path.join(staging, `.${CONTENTS}.tmp`);
 
-				const source = path.join(
-					LIBRARY,
-					"audiobooks",
-					request.shelfmark,
+			yield* fs.writeFileString(draft, json);
+			yield* fs.rename(draft, path.join(folder, CONTENTS));
+		});
+
+		const chaptersOf = Effect.fnUntraced(function* (audio: string) {
+			const marked = yield* audioFiles.chapters(audio);
+
+			return marked.length > 0
+				? marked
+				: [
+						{
+							title: "",
+							start: 0,
+							end: (yield* audioFiles.probe(audio)).seconds,
+						},
+					];
+		});
+
+		const preparePair = Effect.fnUntraced(
+			function* (request: AlignRequest) {
+				const folder = path.join(copies, request.work);
+				const editions = editionsOf(request);
+				const staging = yield* staged(folder, PREPARING);
+				const epub = path.join(staging, "source.epub");
+
+				yield* fs.copyFile(editions.text, epub);
+
+				const marked = yield* aligner.mark(epub, path.join(staging, "text"));
+
+				if (marked.sections.length === 0) {
+					return yield* new Unmade({
+						reason: "its text has no sentences to read",
+					});
+				}
+
+				const audio = yield* audioCopied(
+					folder,
+					staging,
+					editions.audio,
 					request.audio
 				);
 
-				const audio = path.join(audioFolder, request.audio);
-				const text = path.join(folder, "source.epub");
-				const { size } = yield* fs.stat(source);
-				const heard = `heard-${size}.emissions`;
+				const chapters = yield* chaptersOf(audio);
+				const cover = yield* coverOf(staging, marked.cover, audio);
 
-				yield* freshFolder(request.work, (name) => name === heard);
-				yield* fs.makeDirectory(audioFolder, { recursive: true });
-				yield* copyAudioFile(source, audio);
-				yield* fs.copyFile(
-					path.join(LIBRARY, "ebooks", request.shelfmark, request.text),
-					text
+				for (const name of ["text", ...Option.toArray(cover)]) {
+					yield* replace(staging, folder, name);
+				}
+
+				yield* finish(
+					folder,
+					{
+						audio: request.audio,
+						sections: marked.sections,
+						chapters,
+						cover: Option.getOrNull(cover),
+						pictures: [],
+						headings: [],
+						assets: marked.assets,
+						synced: false,
+					},
+					staging
 				);
+				yield* prune(
+					folder,
+					(name) =>
+						PAIRED.has(name) ||
+						name.startsWith("heard-") ||
+						name === `${request.work}.epub`
+				);
+				yield* prune(
+					path.join(folder, "audio"),
+					(name) => name === request.audio
+				);
+
+				return {
+					sections: marked.sections.length,
+					chapters: chapters.length,
+				};
+			},
+			Effect.scoped,
+			Effect.catchTags({
+				PlatformError: unmadeBy,
+				UnreadableEpub: unreadable,
+				SchemaError: unreadable,
+			})
+		);
+
+		const prepare = Effect.fn("ReadingCopies.prepare")(
+			(request: AlignRequest) => preparePair(request).pipe(inTurn(request.work))
+		);
+
+		const make = Effect.fn("ReadingCopies.make")(
+			function* (request: AlignRequest) {
+				const folder = path.join(copies, request.work);
+				const editions = editionsOf(request);
+				const { size } = yield* fs.stat(editions.audio);
+				const heard = `heard-${size}.emissions`;
+				const epub = `${request.work}.epub`;
+				const staging = yield* staged(folder, ALIGNING);
+				const text = path.join(staging, "source.epub");
+
+				const audio = yield* audioCopied(
+					folder,
+					staging,
+					editions.audio,
+					request.audio
+				);
+
+				yield* fs.copyFile(editions.text, text);
 
 				const aligned = yield* aligner
 					.align({
 						audio: [audio],
 						epub: text,
-						copy: path.join(folder, `${request.work}.epub`),
-						timeline: path.join(folder, "timeline.json"),
+						copy: path.join(staging, epub),
+						timeline: path.join(staging, TIMELINE),
 						emissions: path.join(folder, heard),
-						text: path.join(folder, "text"),
+						text: path.join(staging, "text"),
 					})
 					.pipe(
 						Effect.mapError((error) => new Unmade({ reason: reasonOf(error) }))
 					);
-
-				yield* fs.remove(text, { force: true });
 
 				if (aligned.checked === 0 || 4 * aligned.heard < 3 * aligned.checked) {
 					return yield* new Unmade({
@@ -215,17 +463,41 @@ export class ReadingCopies extends Context.Service<
 					});
 				}
 
-				const cover = yield* coverOf(folder, aligned.cover, audio);
+				const cover = yield* coverOf(staging, aligned.cover, audio);
 
-				yield* finish(folder, {
-					audio: request.audio,
-					sections: aligned.sections,
-					chapters: [],
-					cover: Option.getOrNull(cover),
-					pictures: [],
-					headings: [],
-					assets: aligned.assets,
-				});
+				yield* Effect.gen(function* () {
+					for (const name of [
+						"text",
+						...Option.toArray(cover),
+						epub,
+						TIMELINE,
+					]) {
+						yield* replace(staging, folder, name);
+					}
+
+					yield* finish(
+						folder,
+						{
+							audio: request.audio,
+							sections: aligned.sections,
+							chapters: [],
+							cover: Option.getOrNull(cover),
+							pictures: [],
+							headings: [],
+							assets: aligned.assets,
+							synced: true,
+						},
+						staging
+					);
+					yield* prune(
+						folder,
+						(name) => PAIRED.has(name) || name === heard || name === epub
+					);
+					yield* prune(
+						path.join(folder, "audio"),
+						(name) => name === request.audio
+					);
+				}).pipe(inTurn(request.work));
 
 				return {
 					sentences: aligned.sentences,
@@ -234,11 +506,17 @@ export class ReadingCopies extends Context.Service<
 					heard: aligned.heard,
 				};
 			},
-			Effect.catchTags({
-				PlatformError: (error) =>
-					Effect.fail(new Unmade({ reason: error.message })),
-			})
+			Effect.scoped,
+			Effect.catchTags({ PlatformError: unmadeBy })
 		);
+
+		const heldPair = Effect.fnUntraced(function* (work: string) {
+			const held = yield* fs
+				.readFileString(path.join(copies, work, CONTENTS))
+				.pipe(Effect.flatMap(decodeContents), Effect.option);
+
+			return Option.filter(held, isPair);
+		});
 
 		const copyText = Effect.fnUntraced(function* (
 			folder: string,
@@ -268,6 +546,7 @@ export class ReadingCopies extends Context.Service<
 				pictures: [],
 				headings: [],
 				assets: marked.assets,
+				synced: true,
 			});
 
 			return { chapters: marked.sections.length };
@@ -283,19 +562,7 @@ export class ReadingCopies extends Context.Service<
 			yield* fs.makeDirectory(path.dirname(audio), { recursive: true });
 			yield* copyAudioFile(source, audio);
 
-			const marked = yield* audioFiles.chapters(audio);
-
-			const chapters =
-				marked.length > 0
-					? marked
-					: [
-							{
-								title: "",
-								start: 0,
-								end: (yield* audioFiles.probe(audio)).seconds,
-							},
-						];
-
+			const chapters = yield* chaptersOf(audio);
 			const cover = yield* covers.make(audio, folder);
 
 			yield* finish(folder, {
@@ -306,6 +573,7 @@ export class ReadingCopies extends Context.Service<
 				pictures: [],
 				headings: [],
 				assets: [],
+				synced: true,
 			});
 
 			return { chapters: chapters.length };
@@ -338,17 +606,24 @@ export class ReadingCopies extends Context.Service<
 				pictures,
 				headings,
 				assets: [],
+				synced: true,
 			});
 
 			return { chapters: headings.length };
 		});
 
-		const copy = Effect.fn("ReadingCopies.copy")(
+		const copyAlone = Effect.fnUntraced(
 			function* (request: CopyRequest) {
+				const pair = yield* heldPair(request.work);
+
+				if (Option.isSome(pair)) {
+					return { chapters: pair.value.sections.length };
+				}
+
 				const half = request.kind === "audio" ? "audiobooks" : "ebooks";
 
 				const source = path.join(
-					LIBRARY,
+					library,
 					half,
 					request.shelfmark,
 					request.file
@@ -366,12 +641,9 @@ export class ReadingCopies extends Context.Service<
 				);
 			},
 			Effect.catchTags({
-				PlatformError: (error) =>
-					Effect.fail(new Unmade({ reason: error.message })),
-				UnreadableEpub: (error) =>
-					Effect.fail(new Unmade({ reason: reasonOf(error) })),
-				SchemaError: (error) =>
-					Effect.fail(new Unmade({ reason: reasonOf(error) })),
+				PlatformError: unmadeBy,
+				UnreadableEpub: unreadable,
+				SchemaError: unreadable,
 				Undrawable: ({ reason }) =>
 					Effect.fail(
 						new Unmade({ reason: `its pages could not be drawn: ${reason}` })
@@ -379,7 +651,11 @@ export class ReadingCopies extends Context.Service<
 			})
 		);
 
-		return { make, copy };
+		const copy = Effect.fn("ReadingCopies.copy")((request: CopyRequest) =>
+			copyAlone(request).pipe(inTurn(request.work))
+		);
+
+		return { prepare, make, copy };
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make).pipe(

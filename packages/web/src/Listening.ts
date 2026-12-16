@@ -3,7 +3,7 @@ import { Option } from "effect";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
-import { copyUrl, kindOf } from "./Copy.ts";
+import { activeKindIn, copyUrl } from "./Copy.ts";
 import type { HubShared } from "./HubContract.ts";
 import {
 	arrowDownIcon,
@@ -20,7 +20,7 @@ import {
 	skipBackIcon,
 } from "./Icons.ts";
 import type { RoomPanel } from "./Model.ts";
-import { keepingOf } from "./Moves.ts";
+import { keepingOf, KEPT_ONCE_SYNCED } from "./Moves.ts";
 import { percentOf, sizeIn } from "./OnDevice.ts";
 import { Listen, PLAYER, Scrub, SKIP_AHEAD, SKIP_BACK } from "./Player.ts";
 import { RoomMessage } from "./RoomContract.ts";
@@ -80,7 +80,7 @@ const stretchOf = (
 ): Stretch | undefined => {
 	const chapter = chapterOf(room, contents);
 
-	return kindOf(contents) === "audio"
+	return activeKindIn(room, contents) === "audio"
 		? contents.chapters[chapter]
 		: sectionBounds(
 				alignedOf(timeline),
@@ -102,12 +102,16 @@ export const hearingOf = (
 
 	return {
 		chapter,
-		title: titleOf(contents, chapter),
+		title: titleOf(contents, chapter, activeKindIn(room, contents)),
 		stretch,
 		within,
 		length,
 		leftInChapter: Math.max(0, length - within) / rate,
-		leftInBook: Math.max(0, bookEnd(contents, timeline) - time) / rate,
+		leftInBook:
+			Math.max(
+				0,
+				bookEnd(contents, timeline, activeKindIn(room, contents)) - time
+			) / rate,
 	};
 };
 
@@ -118,6 +122,7 @@ export const audioView = (
 	timeline: Timeline
 ) =>
 	contents.audio !== null &&
+	activeKindIn(room, contents) !== "text" &&
 	h.audio
 		.key(PLAYER)
 		.id(PLAYER)
@@ -227,7 +232,13 @@ const transportView = (
 		.children(
 			chapterButtonView(
 				h,
-				chapterBeside(contents, timeline, chapter, -1),
+				chapterBeside(
+					contents,
+					timeline,
+					chapter,
+					-1,
+					activeKindIn(room, contents)
+				),
 				"Previous chapter",
 				prevChapIcon(h)
 			),
@@ -236,7 +247,13 @@ const transportView = (
 			skipAheadView(h),
 			chapterButtonView(
 				h,
-				chapterBeside(contents, timeline, chapter, 1),
+				chapterBeside(
+					contents,
+					timeline,
+					chapter,
+					1,
+					activeKindIn(room, contents)
+				),
 				"Next chapter",
 				nextChapIcon(h)
 			)
@@ -285,7 +302,11 @@ const keepUtilityView = (
 	return h.button
 		.id(id)
 		.class("util-btn")
-		.attrs({ type: "button", "aria-label": "Keep on this device" })
+		.attrs({
+			type: "button",
+			"aria-label": "Keep on this device",
+			title: keeping.isUnsynced ? KEPT_ONCE_SYNCED : undefined,
+		})
 		.disabled(!keeping.canKeep && !keeping.isBusy)
 		.on("click", () =>
 			keeping.isBusy ? toMenu : RoomMessage.ClickedKeepCopy()

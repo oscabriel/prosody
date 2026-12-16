@@ -33,6 +33,8 @@ A service worker caches the app itself so Prosody opens even when your device is
 
 To read or listen offline, open a book while online and click **Keep on this device** in the book menu (**···**), or **Keep** in the full player. Prosody downloads the book's entire reading copy into browser cache storage: its text, timeline, cover, rendered PDF pages and audio (fetched in 8 MB pieces).
 
+A book that is still `Syncing…` or `Not synced` cannot be kept yet. The book menu says `Available to keep once synced`.
+
 While downloading, the book menu displays progress and a **Stop** button, and the top bar across the app tracks progress as well. Once stored, the book shows `Kept` on the shelf (and its size badge in list view), and the **On this device** filter chip shows how many books are kept and how much space they occupy.
 
 | Edition type | Typical size on device |

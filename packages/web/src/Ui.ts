@@ -7,7 +7,7 @@ import type { Html } from "effect/ui/html";
 
 import { effectiveTheme, nextToggleTheme } from "./Appearance.ts";
 import type { Appearance } from "./Appearance.ts";
-import { copyUrl, kindOf } from "./Copy.ts";
+import { activeKindIn, copyUrl } from "./Copy.ts";
 import type { Kind } from "./Copy.ts";
 import type {
 	HubModel,
@@ -84,22 +84,23 @@ export const showToast = (
 
 const kindIn = (room: Room): Option.Option<Kind> =>
 	Book.match(room.book, {
-		Open: ({ contents }) => Option.some(kindOf(contents)),
+		Open: ({ contents }) => Option.some(activeKindIn(room, contents)),
 		Opening: () => Option.none(),
 		Unmade: () => Option.none(),
 		Failed: () => Option.none(),
 	});
 
-const beneathKind = (room: Room, kind: Kind): ToastOver => {
+const beneathKind = (room: Room, kind: Kind, hasCue: boolean): ToastOver => {
 	if (kind === "audio") {
-		return "stage";
+		return hasCue ? "footer-pill" : "stage";
 	}
 
 	if (kind === "pages") {
 		return room.chromeHidden ? "nothing" : "pages";
 	}
 
-	const hasPill = !room.isPlaying && Option.isSome(room.returnChapter);
+	const hasPill =
+		hasCue || (!room.isPlaying && Option.isSome(room.returnChapter));
 
 	if (kind === "synced") {
 		if (!room.isPlaying && room.chromeHidden) {
@@ -112,10 +113,10 @@ const beneathKind = (room: Room, kind: Kind): ToastOver => {
 	return hasPill ? "footer-pill" : "footer";
 };
 
-export const beneathToast = (room: Room): ToastOver =>
+export const beneathToast = (room: Room, hasCue = false): ToastOver =>
 	Option.match(kindIn(room), {
 		onNone: () => "nothing",
-		onSome: (kind) => beneathKind(room, kind),
+		onSome: (kind) => beneathKind(room, kind, hasCue),
 	});
 
 export const panelBesideToast = (room: Room): PanelBeside =>
@@ -124,14 +125,40 @@ export const panelBesideToast = (room: Room): PanelBeside =>
 		onSome: (panel) => (panel === "player" ? "sheet" : "panel"),
 	});
 
+const COVER_TRIES = 5;
+
+const COVER_WAIT = 4000;
+
 export const HideBrokenCover = Mount.makeStream(
 	"HideBrokenCover",
 	{},
 	(node: HTMLElement) =>
 		Stream.callback<Component.Noop>(() =>
 			Effect.gen(function* () {
+				const tries = { count: 0, timer: 0 };
+
+				const again = () => {
+					const src = node.getAttribute("src") ?? "";
+
+					node.removeAttribute("src");
+					node.setAttribute("src", src);
+				};
+
+				const show = () => {
+					node.hidden = false;
+				};
+
 				const hide = () => {
 					node.hidden = true;
+					clearTimeout(tries.timer);
+
+					if (tries.count < COVER_TRIES) {
+						tries.timer = window.setTimeout(
+							again,
+							COVER_WAIT * 2 ** tries.count
+						);
+						tries.count += 1;
+					}
 				};
 
 				if (
@@ -144,11 +171,14 @@ export const HideBrokenCover = Mount.makeStream(
 
 				yield* Effect.acquireRelease(
 					Effect.sync(() => {
-						node.addEventListener("error", hide, { once: true });
+						node.addEventListener("error", hide);
+						node.addEventListener("load", show);
 					}),
 					() =>
 						Effect.sync(() => {
+							clearTimeout(tries.timer);
 							node.removeEventListener("error", hide);
+							node.removeEventListener("load", show);
 						})
 				);
 			})
@@ -204,7 +234,7 @@ export const confirmCopyOf = (action: ConfirmAction): ConfirmCopy =>
 	ConfirmAction.match(action, {
 		Realign: ({ title }) => ({
 			title: `Align ${title} again?`,
-			body: "This removes the current reading copy until the press finishes aligning it again (usually a minute or two if it has already heard this audio).",
+			body: "You can keep reading or listening meanwhile, but the text does not follow the audio until the press finishes (usually a minute or two if it has already heard this audio).",
 			confirmLabel: "Align again",
 		}),
 		Remake: ({ title }) => ({

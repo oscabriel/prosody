@@ -50,6 +50,7 @@ const alice = {
 	pictures: [],
 	headings: [],
 	assets: [],
+	synced: true,
 };
 
 describe("what a room with audio alone is hearing", () => {
@@ -87,8 +88,8 @@ describe("what a room with audio alone is hearing", () => {
 	});
 
 	it("knows the chapters either side", () => {
-		expect(chapterBeside(alice, [], 1, -1)).toBe(0);
-		expect(chapterBeside(alice, [], 1, 1)).toBeUndefined();
+		expect(chapterBeside(alice, [], 1, -1, "audio")).toBe(0);
+		expect(chapterBeside(alice, [], 1, 1, "audio")).toBeUndefined();
 	});
 });
 
@@ -108,6 +109,7 @@ const carl = {
 	pictures: [],
 	headings: [],
 	assets: [],
+	synced: true,
 };
 
 const carlTimeline: Timeline = [
@@ -169,9 +171,9 @@ describe("what a paired room is hearing", () => {
 	});
 
 	it("steps over sections nobody read aloud", () => {
-		expect(chapterBeside(carl, carlTimeline, 1, 1)).toBe(3);
-		expect(chapterBeside(carl, carlTimeline, 3, -1)).toBe(1);
-		expect(chapterBeside(carl, carlTimeline, 1, -1)).toBeUndefined();
-		expect(chapterBeside(carl, carlTimeline, 3, 1)).toBeUndefined();
+		expect(chapterBeside(carl, carlTimeline, 1, 1, "synced")).toBe(3);
+		expect(chapterBeside(carl, carlTimeline, 3, -1, "synced")).toBe(1);
+		expect(chapterBeside(carl, carlTimeline, 1, -1, "synced")).toBeUndefined();
+		expect(chapterBeside(carl, carlTimeline, 3, 1, "synced")).toBeUndefined();
 	});
 });

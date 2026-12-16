@@ -43,7 +43,7 @@ The filenames inside each title folder do not matter. If a folder holds more tha
 
 The press scans the entire library when it starts and every five minutes after that. Any new folder appears on the shelf on the next pass:
 
-- A **pair** (EPUB and M4B) starts syncing automatically. On the shelf it shows `Syncing…` until the press finishes. See [Syncing a book](/docs/syncing-a-book).
+- A **pair** (EPUB and M4B) opens to read or listen within seconds, and starts syncing automatically. On the shelf it shows `Syncing…` until the press finishes. See [Syncing a book](/docs/syncing-a-book).
 - A **single-edition book** (called an edition alone in the [Glossary](/docs/words)) is built into a reading copy automatically. On the shelf it shows `Copying…` until the copy is ready, then opens to read (EPUB or PDF) or listen (M4B).
 
 ## Your files stay untouched

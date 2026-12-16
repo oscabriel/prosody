@@ -383,7 +383,7 @@ const hitView = (h: Html.H<RoomMessage>, contents: Contents, hit: SearchHit) =>
 				h.span
 					.class("search-hit-chapter")
 					.attr("dir", "auto")
-					.children(titleOf(contents, hit.section)),
+					.children(titleOf(contents, hit.section, "text")),
 				h.span
 					.class("search-hit-text")
 					.attr("dir", "auto")

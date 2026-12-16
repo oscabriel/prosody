@@ -88,6 +88,14 @@ _Avoid_: Sync (for the process), matching, transcription
 The shelf's label for a paired work whose alignment succeeded (`Sync.state` `"synced"` in `packages/domain/src/Library/Shelf.view.ts`, rendered as `Synced` by `packages/web/src/ShelfBooks.ts`). While alignment is running, the shelf shows `Syncing…`; if it fails, `Not synced`.
 _Avoid_: Aligned (in the app's own text), matched
 
+**Unsynced pair**:
+A pair whose reading copy has both its text and its audio but no alignment yet (`synced: false` in `Contents`, `packages/domain/src/Reading/Copy.ts`; `isUnsyncedPair` in `packages/web/src/Copy.ts`). The reading room shows one side at a time, chosen with **Read** and **Listen**.
+_Avoid_: Partial copy, draft
+
+**Prepare**:
+To make the reading copy of an unsynced pair before aligning it (`ReadingCopies.prepare` in `packages/press/src/ReadingCopies.ts`).
+_Avoid_: Stage, preprocess
+
 **Try**:
 One attempt to align a pair or make a reading copy for an edition alone. Both `Narration` and `Copy` number each try with `attempt` (`Schema.Int`) and ignore any result whose `attempt` does not match the running one.
 _Avoid_: Job, run, retry

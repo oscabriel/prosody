@@ -298,7 +298,9 @@ const readScrolls = (article: HTMLElement): Stream.Stream<RoomMessage> =>
 
 				return id === undefined
 					? Stream.empty
-					: Stream.succeed(RoomMessage.ReadTo({ id, at: Date.now() }));
+					: Stream.succeed(
+							RoomMessage.ReadTo({ id, at: Date.now(), byHand: true })
+						);
 			})
 		);
 

@@ -1,28 +1,19 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Shelfmark } from "@prosody/domain/Library/Shelfmark";
-import { WorkId } from "@prosody/domain/Library/Work.id";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
 import { Effect, Option, Predicate, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { Router } from "effect/ui";
 import type { MessageLog } from "effect/ui";
-import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
-import {
-	HUB_RECEIVES,
-	HubKey,
-	HubRequest,
-	HubShared,
-	RoomReport,
-} from "../src/HubContract.ts";
+import { HubRequest } from "../src/HubContract.ts";
 import { App } from "../src/Main.ts";
 import type { DevicePlace } from "../src/Model.ts";
 import { Paginate } from "../src/Paginate.ts";
 import { Listen } from "../src/Player.ts";
-import { RoomPage } from "../src/Room.ts";
 import { RoomMessage } from "../src/RoomContract.ts";
 import { AppRoute } from "../src/Route.ts";
 import { Read } from "../src/Text.ts";
@@ -37,6 +28,7 @@ import {
 } from "./Fixtures.ts";
 import type { AppTestOptions, CopyFilesService } from "./Fixtures.ts";
 import { adminAda } from "./Readers.ts";
+import { RoomAlone } from "./RoomAlone.ts";
 
 const me = {
 	user: Option.some(adminAda),
@@ -293,49 +285,6 @@ describe("pressing a sentence in a pair", () => {
 				);
 			}).pipe(withPressed)
 	);
-});
-
-const HubAloneProps = Schema.Struct({ hub: HubShared });
-
-const HubAlone = Html.component({
-	name: "Hub",
-	props: HubAloneProps,
-	model: Schema.Null,
-	message: HubRequest,
-	restore: false,
-	shares: {
-		key: HubKey,
-		value: ({ props }) => props.hub,
-		schema: HubShared,
-		receives: HUB_RECEIVES,
-		collects: { schema: RoomReport },
-	},
-}).make({
-	init: () => null,
-	update: ($) => $.model,
-});
-
-const RoomAloneProps = Schema.Struct({ hub: HubShared, work: WorkId });
-
-const RoomAlone = Html.component({
-	name: "Prosody",
-	props: RoomAloneProps,
-	model: Schema.Null,
-	message: Schema.Never,
-	restore: false,
-}).make({
-	init: () => null,
-	update: ($) => $.model,
-	view: (h) =>
-		HubAlone(h, {
-			key: "hub",
-			props: { hub: h.props.hub },
-			view: () =>
-				RoomPage(h, {
-					key: `room-${h.props.work}`,
-					props: { work: h.props.work },
-				}),
-		}),
 });
 
 const reading = hubSharedAs(adminAda, {

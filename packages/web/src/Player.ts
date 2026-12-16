@@ -555,6 +555,24 @@ export const Pause = Command.make(
 		}).pipe(Effect.andThen(done))
 );
 
+export const LeaveAudio = Command.make(
+	"LeaveAudio",
+	{ args: { time: Schema.Finite } },
+	({ time }): Effect.Effect<PlayerResult> =>
+		Effect.map(Clock.currentTimeMillis, (at) => {
+			const audio = player();
+
+			const heardTo =
+				audio === undefined || seeking.isPending || audio.currentTime <= 0
+					? time
+					: audio.currentTime;
+
+			audio?.pause();
+
+			return RoomMessage.LeftAudio({ time: heardTo, at });
+		})
+);
+
 const playerOnPage: Effect.Effect<Option.Option<HTMLAudioElement>> =
 	Effect.suspend(() => {
 		const audio = player();

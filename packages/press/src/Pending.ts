@@ -50,11 +50,15 @@ export const PendingFolder = Context.Reference<string>(
 export class Pending extends Context.Service<
 	Pending,
 	{
+		readonly preparing: Queue.Queue<AlignRequest>;
 		readonly waiting: Queue.Queue<AlignRequest | CopyRequest>;
 		readonly shelving: Queue.Queue<ShelveRequest>;
 		readonly enqueue: (
 			request: PressRequest
 		) => Effect.Effect<void, PlatformError.PlatformError | Schema.SchemaError>;
+		readonly prepareNext: <A, E, R>(
+			prepare: (request: AlignRequest) => Effect.Effect<A, E, R>
+		) => Effect.Effect<void, never, R>;
 		readonly resume: Effect.Effect<void, PlatformError.PlatformError>;
 		readonly done: (
 			request: PressRequest
@@ -65,9 +69,20 @@ export class Pending extends Context.Service<
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
 		const folder = yield* PendingFolder;
+		const preparing = yield* Queue.unbounded<AlignRequest>();
 		const waiting = yield* Queue.unbounded<AlignRequest | CopyRequest>();
 		const shelving = yield* Queue.unbounded<ShelveRequest>();
 		const asked = yield* Ref.make(HashSet.empty<string>());
+
+		const queued = (request: PressRequest) => {
+			if (isShelve(request)) {
+				return Queue.offer(shelving, request);
+			}
+
+			return isCopy(request)
+				? Queue.offer(waiting, request)
+				: Queue.offer(preparing, request);
+		};
 
 		const enqueue = Effect.fn("Pending.enqueue")(function* (
 			request: PressRequest
@@ -84,10 +99,17 @@ export class Pending extends Context.Service<
 					path.join(folder, key),
 					yield* encodeRequest(request)
 				);
-				yield* isShelve(request)
-					? Queue.offer(shelving, request)
-					: Queue.offer(waiting, request);
+				yield* queued(request);
 			}
+		});
+
+		const prepareNext = Effect.fn("Pending.prepareNext")(function* <A, E, R>(
+			prepare: (request: AlignRequest) => Effect.Effect<A, E, R>
+		) {
+			const request = yield* Queue.take(preparing);
+
+			yield* prepare(request).pipe(Effect.catchCause(Effect.logWarning));
+			yield* Queue.offer(waiting, request);
 		});
 
 		const resumeFile = Effect.fn("Pending.resumeFile")(function* (
@@ -119,7 +141,15 @@ export class Pending extends Context.Service<
 			yield* Ref.update(asked, HashSet.remove(key));
 		});
 
-		return { waiting, shelving, enqueue, resume, done };
+		return {
+			preparing,
+			waiting,
+			shelving,
+			enqueue,
+			prepareNext,
+			resume,
+			done,
+		};
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make);

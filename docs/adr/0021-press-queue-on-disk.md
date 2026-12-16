@@ -4,8 +4,9 @@
 
 `Pending` (`packages/press/src/Pending.ts`) writes every incoming `/align`, `/copy` and `/shelve` request to `/copies/.pending/` before queueing it in memory, removing the file only after reporting the outcome (`pending.done`). Filenames deduplicate repeat requests and control startup order (`toSorted()`): `<work>.<attempt>.copy.json` sorts before `<work>.json`, so a work's copy runs before an alignment that replaces it; shelve requests use `<grab>.shelve.json`.
 
-Two loops run in `packages/press/src/Press.ts`:
+Three loops run in `packages/press/src/Press.ts`:
 
+- `pending.preparing` makes each pair readable and playable before it joins `pending.waiting` to be aligned ([ADR 0059](0059-read-and-listen-while-syncing.md)).
 - `pending.waiting` runs alignments and edition-alone copies one at a time.
 - `pending.shelving` runs shelving in its own loop, re-queueing after `"5 minutes"` on `StacksUnavailable`.
 

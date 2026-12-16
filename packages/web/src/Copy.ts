@@ -5,11 +5,25 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import type { HttpClientError } from "effect/http";
 import { Command } from "effect/ui";
 
+import type { UnsyncedMode } from "./Model.ts";
 import { RoomMessage } from "./RoomContract.ts";
+import type { Room } from "./RoomContract.ts";
+
+export type { UnsyncedMode } from "./Model.ts";
 
 export type Kind = "synced" | "text" | "audio" | "pages";
 
-export const kindOf = (contents: Contents): Kind => {
+export const isUnsyncedPair = (contents: Contents): boolean =>
+	!contents.synced &&
+	contents.audio !== null &&
+	contents.sections.length > 0 &&
+	contents.pictures.length === 0;
+
+export const activeKindOf = (contents: Contents, mode: UnsyncedMode): Kind => {
+	if (isUnsyncedPair(contents)) {
+		return mode;
+	}
+
 	if (contents.pictures.length > 0) {
 		return "pages";
 	}
@@ -20,6 +34,14 @@ export const kindOf = (contents: Contents): Kind => {
 
 	return contents.sections.length === 0 ? "audio" : "synced";
 };
+
+export const kindOf = (contents: Contents): Kind =>
+	activeKindOf(contents, "text");
+
+export const activeKindIn = (
+	room: Pick<Room, "unsyncedMode">,
+	contents: Contents
+): Kind => activeKindOf(contents, room.unsyncedMode);
 
 export const copyUrl = (work: string, file: string): string =>
 	`/copies/${work}/${file}`;

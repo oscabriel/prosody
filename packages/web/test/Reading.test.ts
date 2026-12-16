@@ -53,6 +53,7 @@ const textContents: Contents = {
 	pictures: [],
 	headings: [],
 	assets: [],
+	synced: true,
 };
 
 const pairContents: Contents = { ...textContents, audio: "pair.m4b" };
