@@ -1,8 +1,11 @@
-import { describe, expect, it } from "@effect/vitest";
-import { Option } from "effect";
+import { assert, describe, expect, it } from "@effect/vitest";
+import { GrabId } from "@prosody/domain/Acquisition/Grab.id";
+import { Effect, Option } from "effect";
+import { FetchHttpClient } from "effect/http";
 
 import type { Torrent } from "../src/QBittorrent.ts";
-import { grabOf, progressOf } from "../src/QBittorrent.ts";
+import { grabOf, progressOf, signIn } from "../src/QBittorrent.ts";
+import { fakeQBittorrent, torrentNamed } from "./FakeQBittorrent.ts";
 
 const NOW = 1_800_000_000;
 
@@ -68,5 +71,66 @@ describe("a torrent", () => {
 			progressOf({ ...come, content_path: "/data/elsewhere/x.m4b" }, NOW)
 				.payload
 		).toStrictEqual(Option.some(""));
+	});
+});
+
+describe("the downloads client", () => {
+	it.effect("is given a torrent under its category, with no tag", () => {
+		const standIn = fakeQBittorrent({});
+
+		return Effect.gen(function* () {
+			const qbittorrent = yield* signIn();
+
+			yield* qbittorrent.add(
+				new Uint8Array([1]),
+				GrabId.make("w-c0ffee000001.1")
+			);
+
+			assert.deepStrictEqual(standIn.received, [
+				{
+					path: "torrents/add",
+					fields: {
+						torrents: "w-c0ffee000001.1.torrent",
+						category: "books",
+					},
+				},
+			]);
+		}).pipe(Effect.provide([FetchHttpClient.layer, standIn.layer]));
+	});
+
+	it.effect("lists only the torrents whose hashes were asked for", () => {
+		const standIn = fakeQBittorrent({
+			torrents: [torrentNamed("a"), torrentNamed("b"), torrentNamed("c")],
+		});
+
+		return Effect.gen(function* () {
+			const qbittorrent = yield* signIn();
+			const listed = yield* qbittorrent.torrents({ hashes: "a|c" });
+
+			assert.deepStrictEqual(
+				listed.map(({ hash }) => hash),
+				["a", "c"]
+			);
+			assert.deepStrictEqual(standIn.received, [
+				{ path: "torrents/info", fields: { hashes: "a|c" } },
+			]);
+		}).pipe(Effect.provide([FetchHttpClient.layer, standIn.layer]));
+	});
+
+	it.effect("is told which tags to delete", () => {
+		const standIn = fakeQBittorrent({});
+
+		return Effect.gen(function* () {
+			const qbittorrent = yield* signIn();
+
+			yield* qbittorrent.deleteTags("w-c0ffee000001.1");
+
+			assert.deepStrictEqual(standIn.received, [
+				{
+					path: "torrents/deleteTags",
+					fields: { tags: "w-c0ffee000001.1" },
+				},
+			]);
+		}).pipe(Effect.provide([FetchHttpClient.layer, standIn.layer]));
 	});
 });

@@ -72,7 +72,7 @@ The external system that searches trackers for releases and fetches `.torrent` f
 _Avoid_: Tracker, search provider
 
 **Downloads**:
-The external system that downloads a grab's torrent and seeds its payload, matching each torrent by its grab id tag.
+The external system that downloads a grab's torrent and seeds its payload, matching each torrent by its infohash.
 _Avoid_: Client, torrent client
 
 **Tracker**:
@@ -80,5 +80,5 @@ An external site that lists releases and sets the seeding obligation. Prosody ne
 _Avoid_: Indexer, source
 
 **Torrent**:
-Downloads' own record for a grab's transfer. Prosody identifies it only by the grab id tag attached when it was added.
+Downloads' own record for a grab's transfer. Prosody identifies it by its infohash, or by the grab id tag on torrents added before hashes were remembered.
 _Avoid_: Using it for a release, a grab or a payload

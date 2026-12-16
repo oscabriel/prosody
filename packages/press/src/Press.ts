@@ -8,6 +8,7 @@ import { PressApi } from "@prosody/domain/PressApi.api";
 import { CopyRequest } from "@prosody/domain/Reading/Copier.external";
 import { editionToCopy } from "@prosody/domain/Reading/CopyEdition.command";
 import { API_ALIAS, Front, PRESS_ALIAS } from "@prosody/server/Front";
+import { GrabTorrents } from "@prosody/server/GrabTorrents";
 import {
 	copiesOnHost,
 	downloadsOnHost,
@@ -67,7 +68,8 @@ interface Report {
 const PressLive = Layer.mergeAll(
 	Stacks.layer,
 	ReadingCopies.layer,
-	Pending.layer
+	Pending.layer,
+	GrabTorrents.layer
 ).pipe(Layer.provide(Digest.layerWebCrypto));
 
 const freshConnections = Effect.provideService(FetchHttpClient.RequestInit, {
@@ -100,6 +102,7 @@ export default class Press extends Docker.Service<Press>()(
 			build: { input: { external: ["@huggingface/transformers"] } },
 			environment: {
 				PROSODY_SOURCE: yield* sourceFingerprint,
+				PROSODY_DATABASE_URL: database.url,
 				PROSODY_ALIGNER_MODELS: "/models",
 			},
 			networks: [{ name: front.name }, ...clusterNetworks],

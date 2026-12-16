@@ -25,6 +25,7 @@ const STALL_TIME = 30 * 60;
 
 export const Torrent = Schema.Struct({
 	hash: Schema.String,
+	infohash_v1: Schema.optionalKey(Schema.String),
 	state: Schema.String,
 	progress: Schema.Finite,
 	tags: Schema.String,
@@ -174,6 +175,7 @@ export const signIn = Effect.fn("QBittorrent.signIn")(function* () {
 		torrents: Effect.fn("QBittorrent.torrents")(function* (filter: {
 			readonly category?: string;
 			readonly tag?: string;
+			readonly hashes?: string;
 		}) {
 			const response = yield* answerTo(
 				signed(
@@ -200,7 +202,6 @@ export const signIn = Effect.fn("QBittorrent.signIn")(function* () {
 
 			form.append("torrents", new Blob([torrent]), `${grab}.torrent`);
 			form.append("category", category);
-			form.append("tags", grab);
 
 			const response = yield* answerTo(
 				signed(
@@ -218,6 +219,10 @@ export const signIn = Effect.fn("QBittorrent.signIn")(function* () {
 						"The downloads client would not add it: it may have this download already"
 					);
 		}),
+
+		deleteTags: Effect.fn("QBittorrent.deleteTags")((tags: string) =>
+			send("/api/v2/torrents/deleteTags", { tags })
+		),
 
 		send,
 	};

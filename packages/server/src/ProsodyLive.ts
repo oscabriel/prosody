@@ -4,6 +4,7 @@ import * as ClusterDocker from "@alchemy.run/effect-cluster/Docker";
 import { Prosody, ProsodyHandlers } from "@prosody/domain/Prosody.model";
 import { Effect, Layer } from "effect";
 
+import { GrabTorrents } from "./GrabTorrents.ts";
 import { OpenLibraryMetadata } from "./OpenLibraryMetadata.ts";
 import { PressAligner } from "./PressAligner.ts";
 import { PressCopier } from "./PressCopier.ts";
@@ -29,7 +30,7 @@ export default Prosody.layer(ProsodyHandlers).pipe(
 	Layer.provide(
 		Layer.mergeAll(
 			ProwlarrIndexer,
-			QBittorrentDownloads,
+			QBittorrentDownloads.pipe(Layer.provide(GrabTorrents.layer)),
 			OpenLibraryMetadata,
 			PressStacks,
 			PressAligner,

@@ -86,11 +86,14 @@ Each search checks the work and any known holder. Withdrawing and wanting the sa
 [`packages/server/src/QBittorrent.ts`](../../packages/server/src/QBittorrent.ts) and [`packages/server/src/QBittorrentDownloads.ts`](../../packages/server/src/QBittorrentDownloads.ts) talk to qBittorrent's Web API:
 
 - Every operation signs in afresh with `DOWNLOADS_URL`, `DOWNLOADS_USERNAME` and `DOWNLOADS_PASSWORD` (15-second timeout per request, `Origin` and `Referer` set to `DOWNLOADS_URL` for qBittorrent 5 CSRF checks, forwarding whatever session cookie qBittorrent sets).
-- `Downloads.download`: looks up torrents by tag `grab`.
-  - If a torrent already exists, sends `POST /api/v2/torrents/start` and `POST /api/v2/torrents/reannounce`.
-  - Otherwise, fetches `.torrent` bytes from Prowlarr via `torrentOf(release.link)` and uploads them to `POST /api/v2/torrents/add` with `category = DOWNLOADS_CATEGORY` (default `"books"`) and `tags = grab`.
+- `GrabTorrents` ([`packages/server/src/GrabTorrents.ts`](../../packages/server/src/GrabTorrents.ts)) keeps each grab's infohash in the `prosody_grab_torrents` table of the cluster's Postgres database, connecting on first use ([ADR 0058](../adr/0058-track-grabs-by-infohash.md)). The runner reaches it through `CLUSTER_DATABASE_URL` and the press through `PROSODY_DATABASE_URL`.
+- `Downloads.download`: looks up the torrent in `DOWNLOADS_CATEGORY` by the grab's remembered infohash, falling back to the legacy `grab` tag for older torrents.
+  - If a torrent already exists, sends `POST /api/v2/torrents/start` and `POST /api/v2/torrents/reannounce` (recording its hash if matched by tag).
+  - Otherwise, fetches `.torrent` bytes from Prowlarr via `torrentOf(release.link)` and computes the infohash with `infoHashOf` ([`packages/server/src/TorrentInfoHash.ts`](../../packages/server/src/TorrentInfoHash.ts)). If that torrent is already in `DOWNLOADS_CATEGORY`, remembers its hash and resumes it.
+  - Failing that, remembers the hash and uploads the bytes to `POST /api/v2/torrents/add` with `category = DOWNLOADS_CATEGORY` (default `"books"`) and no tags. The row is retained if the upload fails so a lost reply cannot orphan an accepted torrent; category-scoped lookups keep unmatched rows inert.
   - Any failure becomes `DownloadsFailed`, which `Downloading` records as a stall via `RecordStall`.
-- `watchDownloads` ([`packages/press/src/Watch.ts`](../../packages/press/src/Watch.ts)) runs every minute (`Schedule.spaced("1 minute")` in [`packages/press/src/Press.ts`](../../packages/press/src/Press.ts)). If `DOWNLOADS_URL` is empty (`isSetUp` is false), it returns immediately. Otherwise it lists torrents in `DOWNLOADS_CATEGORY`, matches each by a `GrabId` tag (`grabOf`), and reports progress, stalls, arrival and seeding hours.
+- `watchDownloads` ([`packages/press/src/Watch.ts`](../../packages/press/src/Watch.ts)) runs every minute (`Schedule.spaced("1 minute")` in [`packages/press/src/Press.ts`](../../packages/press/src/Press.ts)). If `DOWNLOADS_URL` is empty (`isSetUp` is false), it returns immediately. Otherwise it lists torrents in `DOWNLOADS_CATEGORY`, matches each to its grab(s), and reports progress, stalls, arrival and seeding hours.
+- Matching loads remembered hashes once per watch and checks each torrent's `hash`, then its `infohash_v1` (for hybrid torrents listed under a v2 hash on libtorrent 2), then a legacy `GrabId` tag (`grabOf`). Matches via `infohash_v1` or tag save the torrent's live `hash` for future checks, and every grab mapped to a shared hash receives updates.
 - Stall conditions (`stallOf` in `QBittorrent.ts`):
   - `error` -> `"qBittorrent reports an error with it"`
   - `missingFiles` -> `"qBittorrent can't find its files"`
@@ -102,7 +105,7 @@ Each search checks the work and any known holder. Withdrawing and wanting the sa
 
 - `OBLIGATION` (`{ hours: 72, days: 30 }`) lives in [`packages/domain/src/Acquisition/ReleasePayload.command.ts`](../../packages/domain/src/Acquisition/ReleasePayload.command.ts) so the domain aggregate and the web desk share one constant.
 - `ReleasePayload` rejects with `NotArrived({ status })` while the grab is `"downloading"` or `"stalled"`, with `StillObligated({ hours })` until `grab.seeded >= OBLIGATION.hours`, and with `NotDownloading` for `"none"` / `"abandoned"`.
-- On `PayloadReleased`, `Releasing` ([`packages/domain/src/Acquisition/Releasing.policy.ts`](../../packages/domain/src/Acquisition/Releasing.policy.ts)) calls `Downloads.remove`, which deletes every torrent tagged with `grab` using `deleteFiles: "false"`.
+- On `PayloadReleased`, `Releasing` ([`packages/domain/src/Acquisition/Releasing.policy.ts`](../../packages/domain/src/Acquisition/Releasing.policy.ts)) calls `Downloads.remove`, which deletes the torrents matching the grab's remembered infohash or its older tag using `deleteFiles: "false"`. If the grab had a tag or no remembered hash, it also sends `POST /api/v2/torrents/deleteTags` to clear the tag from qBittorrent's sidebar, logging a warning if that fails. It then forgets the hash.
 
 ## Shelving
 
