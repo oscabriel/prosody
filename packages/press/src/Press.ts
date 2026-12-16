@@ -119,6 +119,7 @@ export default class Press extends Docker.Service<Press>()(
 		const copies = yield* ReadingCopies;
 		const last = yield* Ref.make(Option.none<Report>());
 		const pending = yield* Pending;
+		const grabTorrents = yield* GrabTorrents;
 
 		yield* Effect.orDie(QBittorrentSettings);
 
@@ -321,7 +322,9 @@ export default class Press extends Docker.Service<Press>()(
 		);
 
 		yield* host.run(
-			Effect.scoped(Effect.flatMap(model, watchDownloads)).pipe(
+			Effect.scoped(
+				Effect.flatMap(model, (press) => watchDownloads(press, grabTorrents))
+			).pipe(
 				Effect.catchCause(Effect.logWarning),
 				Effect.repeat(Schedule.spaced("1 minute")),
 				Effect.asVoid,

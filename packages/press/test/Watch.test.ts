@@ -63,7 +63,7 @@ describe("watching the downloads", () => {
 			const grabTorrents = yield* GrabTorrents;
 
 			yield* grabTorrents.remember(GRAB, "abc1");
-			yield* watchDownloads(press);
+			yield* watchDownloads(press, grabTorrents);
 
 			assert.deepStrictEqual(reports, [
 				["progress", { grab: GRAB, percent: 42 }],
@@ -89,7 +89,7 @@ describe("watching the downloads", () => {
 			const grabTorrents = yield* GrabTorrents;
 
 			yield* grabTorrents.remember(GRAB, "abc1");
-			yield* watchDownloads(press);
+			yield* watchDownloads(press, grabTorrents);
 
 			assert.deepStrictEqual(reports, [
 				["progress", { grab: GRAB, percent: 42 }],
@@ -114,7 +114,7 @@ describe("watching the downloads", () => {
 		return Effect.gen(function* () {
 			const grabTorrents = yield* GrabTorrents;
 
-			yield* watchDownloads(press);
+			yield* watchDownloads(press, grabTorrents);
 
 			assert.deepStrictEqual(reports, [
 				["arrived", { grab: OLDER, payload: "The Odyssey" }],
@@ -138,7 +138,7 @@ describe("watching the downloads", () => {
 			const grabTorrents = yield* GrabTorrents;
 
 			yield* grabTorrents.remember(GRAB, "v1");
-			yield* watchDownloads(press);
+			yield* watchDownloads(press, grabTorrents);
 
 			assert.deepStrictEqual(reports, [
 				["progress", { grab: GRAB, percent: 42 }],
@@ -163,7 +163,7 @@ describe("watching the downloads", () => {
 		});
 
 		return Effect.gen(function* () {
-			yield* watchDownloads(press);
+			yield* watchDownloads(press, yield* GrabTorrents);
 
 			assert.deepStrictEqual(reports, [
 				["progress", { grab: OLDER, percent: 42 }],
@@ -188,7 +188,7 @@ describe("watching the downloads", () => {
 
 			yield* grabTorrents.remember(GRAB, "abc1");
 			yield* grabTorrents.remember(OLDER, "abc1");
-			yield* watchDownloads(press);
+			yield* watchDownloads(press, grabTorrents);
 
 			assert.deepStrictEqual(reports, [
 				["arrived", { grab: GRAB, payload: "The Odyssey" }],
@@ -207,7 +207,7 @@ describe("watching the downloads", () => {
 		});
 
 		return Effect.gen(function* () {
-			yield* watchDownloads(press);
+			yield* watchDownloads(press, yield* GrabTorrents);
 
 			assert.deepStrictEqual(reports, []);
 			assert.deepStrictEqual(standIn.received, []);

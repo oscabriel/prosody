@@ -1,6 +1,6 @@
 import type { GrabId } from "@prosody/domain/Acquisition/Grab.id";
 import type { PressApi } from "@prosody/domain/PressApi.api";
-import { GrabTorrents } from "@prosody/server/GrabTorrents";
+import type { GrabTorrents } from "@prosody/server/GrabTorrents";
 import {
 	grabOf,
 	isSetUp,
@@ -16,11 +16,10 @@ type Model = Pick<
 >;
 
 const rememberGrabs = Effect.fn("Press.rememberGrabs")(function* (
+	grabTorrents: GrabTorrents["Service"],
 	grabs: ReadonlyArray<GrabId>,
 	hash: string
 ) {
-	const grabTorrents = yield* GrabTorrents;
-
 	for (const grab of grabs) {
 		yield* grabTorrents.remember(grab, hash).pipe(
 			Effect.catchTag("GrabTorrentsError", (cause) =>
@@ -34,6 +33,7 @@ const rememberGrabs = Effect.fn("Press.rememberGrabs")(function* (
 });
 
 const rememberedGrabsOf = Effect.fn("Press.rememberedGrabsOf")(function* (
+	grabTorrents: GrabTorrents["Service"],
 	torrent: Torrent,
 	byHash: ReadonlyMap<string, ReadonlyArray<GrabId>>
 ) {
@@ -51,14 +51,15 @@ const rememberedGrabsOf = Effect.fn("Press.rememberedGrabsOf")(function* (
 			: Option.toArray(grabOf(torrent));
 
 	if (found.length > 0) {
-		yield* rememberGrabs(found, torrent.hash);
+		yield* rememberGrabs(grabTorrents, found, torrent.hash);
 	}
 
 	return found;
 });
 
 export const watchDownloads = Effect.fn("Press.watch")(function* (
-	press: Model
+	press: Model,
+	grabTorrents: GrabTorrents["Service"]
 ) {
 	if (!(yield* isSetUp)) {
 		return;
@@ -68,11 +69,10 @@ export const watchDownloads = Effect.fn("Press.watch")(function* (
 	const now = DateTime.toEpochMillis(yield* DateTime.now) / 1000;
 
 	const { category } = qbittorrent;
-	const grabTorrents = yield* GrabTorrents;
 	const byHash = yield* grabTorrents.all;
 
 	for (const torrent of yield* qbittorrent.torrents({ category })) {
-		const grabs = yield* rememberedGrabsOf(torrent, byHash);
+		const grabs = yield* rememberedGrabsOf(grabTorrents, torrent, byHash);
 		const { percent, stall, payload, hours } = progressOf(torrent, now);
 
 		for (const grab of grabs) {
