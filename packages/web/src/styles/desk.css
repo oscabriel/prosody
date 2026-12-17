@@ -425,7 +425,7 @@
 	overflow-wrap: anywhere;
 }
 
-.author-hits .chip:disabled {
+.author-hits .chip.is-inert {
 	opacity: 0.45;
 	cursor: not-allowed;
 }

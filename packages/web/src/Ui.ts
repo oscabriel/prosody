@@ -411,6 +411,19 @@ export const emptyStateView = <M, C extends View.Children<M>>(
 			options.action
 		);
 
+export const adminsOnlyView = <M>(h: Html.H<M>) =>
+	emptyStateView(h, {
+		level: 1,
+		title: "The desk is for admins",
+		body: "Ask an admin if there is a book you would like added to the library.",
+		action: [
+			h.a
+				.class("btn btn-primary")
+				.attr("href", shelfPath)
+				.children("Go to the shelf"),
+		],
+	});
+
 export const notFoundView = <M>(h: Html.H<M>, path: string) =>
 	h.div
 		.class("empty-state")

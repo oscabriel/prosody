@@ -149,6 +149,7 @@ const roomToast = (report: RoomReport) =>
 						auth: () => [],
 						shelf: () => [],
 						desk: () => [],
+						author: () => [],
 						account: () => [],
 						room: () => [],
 					}),

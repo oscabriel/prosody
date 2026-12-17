@@ -3,7 +3,6 @@ import type {
 	CatalogueAuthorHit,
 	CatalogueBook,
 	CatalogueSearchResult,
-	SeriesPosition,
 } from "@prosody/domain/Library/Catalogue";
 import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -13,8 +12,16 @@ import type { Html } from "effect/ui/html";
 import {
 	CatalogueMatch,
 	catalogueMatcherOf,
+	isLibraryReady,
 	matchCatalogueBook,
 } from "./CatalogueMatch.ts";
+import {
+	bookActionsView,
+	booksSkeletonView,
+	countOf,
+	pictureView,
+	placeOf,
+} from "./CatalogueParts.ts";
 import { SearchCatalogueAgain } from "./CatalogueQueries.ts";
 import {
 	changeDesk,
@@ -32,8 +39,7 @@ import type { HubShared } from "./HubContract.ts";
 import { closeIcon, searchIcon } from "./Icons.ts";
 import type { DeskSearch } from "./Model.ts";
 import { WantBook } from "./Prosody.ts";
-import { roomHref } from "./Route.ts";
-import { badgeView, firstLetterOf, HideBrokenCover } from "./Ui.ts";
+import { authorHref } from "./Route.ts";
 import {
 	addedOf,
 	clearProblem,
@@ -42,8 +48,6 @@ import {
 	toOutcome,
 	wantHeadingOf,
 } from "./Wants.ts";
-import { EDITION_LABEL } from "./WantStatus.ts";
-import type { Edition } from "./WantStatus.ts";
 
 type H = Html.H<DeskPageMessage>;
 
@@ -131,16 +135,6 @@ export const clickedSearchCatalogueAgain = DeskPageDef.update(
 			: $.model
 );
 
-export const clickedAuthorHit = DeskPageDef.update(
-	"ClickedAuthorHit",
-	($, { name }) =>
-		$.reads.hub.isOnline
-			? $.set(searched($.model, name)).run(
-					FocusOnDesk.make({ id: DESK_SEARCH_ID })
-				)
-			: withProblem($.model, SEARCH_OFFLINE)
-);
-
 export const toggledManualForm = DeskPageDef.update("ToggledManualForm", ($) =>
 	changeSearch($.model, (search) => ({
 		...search,
@@ -157,9 +151,7 @@ export const clickedViewWant = DeskPageDef.update(
 );
 
 const isReady = (hub: HubShared): boolean =>
-	hub.isOnline &&
-	Option.isSome(hub.wanted) &&
-	(Option.isSome(hub.shelf) || (hub.hasAnswered && Option.isNone(hub.error)));
+	hub.isOnline && isLibraryReady(hub);
 
 export const clickedFindOffers = DeskPageDef.update(
 	"ClickedFindOffers",
@@ -275,9 +267,6 @@ export const searchFormView = (h: H, hub: HubShared, model: DeskPageModel) =>
 			})
 		);
 
-const countOf = (count: number, one: string, many: string): string =>
-	count === 1 ? `1 ${one}` : `${count} ${many}`;
-
 const distinctAuthors = (
 	authors: ReadonlyArray<CatalogueAuthorHit>
 ): ReadonlyArray<CatalogueAuthorHit> => {
@@ -288,38 +277,27 @@ const distinctAuthors = (
 	);
 };
 
-const authorView = (
-	h: H,
-	author: CatalogueAuthorHit,
-	submitted: string,
-	isOnline: boolean
-) =>
-	h.li.key(author.id).children(
-		h.button
-			.attrs({
-				type: "button",
-				"aria-pressed":
-					comparableName(author.name) === comparableName(submitted)
-						? "true"
-						: "false",
-				title: `Search for books by ${author.name}`,
-			})
-			.class("chip")
-			.disabled(!isOnline)
-			.on("click", DeskPageMessage.ClickedAuthorHit({ name: author.name }))
-			.children(
-				h.span.attr("dir", "auto").children(author.name),
-				author.bookCount !== null &&
-					h.span
-						.class("author-count")
-						.children(countOf(author.bookCount, "book", "books"))
-			)
-	);
+const authorView = (h: H, author: CatalogueAuthorHit, isOnline: boolean) => {
+	const inner = [
+		h.span.attr("dir", "auto").children(author.name),
+		author.bookCount !== null &&
+			h.span
+				.class("author-count")
+				.children(countOf(author.bookCount, "book", "books")),
+	];
+
+	return h.li
+		.key(author.id)
+		.children(
+			isOnline
+				? h.a.class("chip").attr("href", authorHref(author.id)).children(inner)
+				: h.span.class("chip is-inert").children(inner)
+		);
+};
 
 const authorsView = (
 	h: H,
 	authors: ReadonlyArray<CatalogueAuthorHit>,
-	submitted: string,
 	isOnline: boolean
 ) =>
 	authors.length > 0 &&
@@ -329,32 +307,9 @@ const authorsView = (
 			.class("author-hits")
 			.children(
 				distinctAuthors(authors).map((author) =>
-					authorView(h, author, submitted, isOnline)
+					authorView(h, author, isOnline)
 				)
 			)
-	);
-
-const seriesOf = ({ name, position }: SeriesPosition): string =>
-	position === null || position.trim() === "" ? name : `${name} #${position}`;
-
-const coverView = (h: H, book: CatalogueBook) =>
-	h.div.class("cover-frame").children(
-		h.span
-			.class("cover-initial")
-			.attr("aria-hidden", "true")
-			.children(firstLetterOf(book.title)),
-		book.cover !== null &&
-			h.img
-				.key(book.cover)
-				.class("cover-img")
-				.attrs({
-					src: book.cover,
-					alt: "",
-					loading: "lazy",
-					decoding: "async",
-					referrerpolicy: "no-referrer",
-				})
-				.onMount(HideBrokenCover())
 	);
 
 interface Offered {
@@ -364,68 +319,12 @@ interface Offered {
 	readonly isAsked: boolean;
 }
 
-const findView = (
-	h: H,
-	{ book, isReady: isOpen, isAsked }: Offered,
-	label: string
-) =>
+const viewWantView = (h: H, book: CatalogueBook, work: string) =>
 	h.button
-		.attrs({
-			type: "button",
-			"aria-label": `${isAsked ? "Adding" : label}: ${book.title}`,
-			"aria-disabled": isAsked ? "true" : undefined,
-		})
-		.class("btn btn-secondary btn-sm")
-		.disabled(!isOpen)
-		.on(
-			"click",
-			DeskPageMessage.ClickedFindOffers({
-				key: book.key,
-				title: book.title,
-				author: book.author,
-			})
-		)
-		.children(isAsked ? "Adding…" : label);
-
-const FIND_LABEL: Readonly<Record<Edition, string>> = {
-	text: "Find ebook",
-	audio: "Find audiobook",
-};
-
-const bookActionsView = (h: H, offered: Offered) => {
-	const { book } = offered;
-	const actions = h.div.class("catalogue-actions");
-
-	return CatalogueMatch.match(offered.match, {
-		OnShelfBoth: ({ work }) =>
-			actions.children(
-				badgeView(h, "On shelf", "ok", false),
-				h.a
-					.class("btn btn-ghost btn-sm")
-					.attrs({ href: roomHref(work), "aria-label": `Open: ${book.title}` })
-					.children("Open")
-			),
-		OnShelfOne: ({ owned, missing }) =>
-			actions.children(
-				badgeView(h, `${EDITION_LABEL[owned]} on shelf`, "ok", false),
-				findView(h, offered, FIND_LABEL[missing])
-			),
-		AlreadyWanted: ({ work }) =>
-			actions.children(
-				badgeView(h, "Wanted", "ink", false),
-				h.button
-					.attrs({
-						type: "button",
-						"aria-label": `View want: ${book.title}`,
-					})
-					.class("btn btn-ghost btn-sm")
-					.on("click", DeskPageMessage.ClickedViewWant({ work }))
-					.children("View want")
-			),
-		Available: () =>
-			actions.children(false, findView(h, offered, "Find offers")),
-	});
-};
+		.attrs({ type: "button", "aria-label": `View want: ${book.title}` })
+		.class("btn btn-ghost btn-sm")
+		.on("click", DeskPageMessage.ClickedViewWant({ work }))
+		.children("View want");
 
 const bookView = (h: H, offered: Offered) => {
 	const { book } = offered;
@@ -434,7 +333,7 @@ const bookView = (h: H, offered: Offered) => {
 		.key(book.key)
 		.class("catalogue-book")
 		.children(
-			coverView(h, book),
+			pictureView(h, { name: book.title, src: book.cover }),
 			h.div.class("catalogue-book-body").children(
 				h.h3
 					.class("catalogue-book-title")
@@ -450,8 +349,19 @@ const bookView = (h: H, offered: Offered) => {
 					h.span
 						.class("badge catalogue-series")
 						.attr("dir", "auto")
-						.children(seriesOf(book.series)),
-				bookActionsView(h, offered)
+						.children(`${book.series.name} ${placeOf(book.series)}`.trim()),
+				bookActionsView(h, {
+					title: book.title,
+					match: offered.match,
+					isReady: offered.isReady,
+					isAsked: offered.isAsked,
+					onFind: DeskPageMessage.ClickedFindOffers({
+						key: book.key,
+						title: book.title,
+						author: book.author,
+					}),
+					wantedView: (work) => [viewWantView(h, book, work)],
+				})
 			)
 		);
 };
@@ -481,26 +391,6 @@ const booksView = (
 		)
 	);
 };
-
-const skeletonView = (h: H) =>
-	h.div
-		.class("catalogue-books")
-		.attr("aria-hidden", "true")
-		.children(
-			["62%", "48%", "70%", "54%"].map((width) =>
-				h.div
-					.class("catalogue-book")
-					.children(
-						h.div.class("skeleton catalogue-skel-cover"),
-						h.div
-							.class("catalogue-book-body")
-							.children(
-								h.div.class("skeleton catalogue-skel-title").style({ width }),
-								h.div.class("skeleton catalogue-skel-meta")
-							)
-					)
-			)
-		);
 
 const failedView = (h: H, reason: string, isOnline: boolean) =>
 	h.div
@@ -561,9 +451,9 @@ const resultsBodyView = (
 	found: Found
 ) =>
 	isLoading(found)
-		? skeletonView(h)
+		? booksSkeletonView(h)
 		: AsyncResult.match(found, {
-				onInitial: () => skeletonView(h),
+				onInitial: () => booksSkeletonView(h),
 				onFailure: () =>
 					failedView(
 						h,
@@ -572,7 +462,7 @@ const resultsBodyView = (
 					),
 				onSuccess: ({ value }) =>
 					h.div.children(
-						authorsView(h, value.authors, search.submitted, hub.isOnline),
+						authorsView(h, value.authors, hub.isOnline),
 						booksView(h, hub, search, value.books)
 					),
 			});

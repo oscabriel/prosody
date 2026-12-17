@@ -22,7 +22,7 @@ import {
 	loginPathFor,
 	loginQueryOf,
 	Nav,
-	pathOf,
+	addressOf,
 	shelfPath,
 } from "./Route.ts";
 import { showToast } from "./Ui.ts";
@@ -56,6 +56,8 @@ const needsSignIn = (model: HubModel): boolean =>
 	AppRoute.match(model.route, {
 		Shelf: () => true,
 		Desk: () => true,
+		Author: () => true,
+		AuthorLookup: () => true,
 		Account: () => true,
 		Room: ({ params }) =>
 			model.isOnline || model.copies[params.work] === undefined,
@@ -68,7 +70,7 @@ const needsSignIn = (model: HubModel): boolean =>
 export const signInRedirect = (model: { readonly route: AppRoute }): string =>
 	AppRoute.guards.Login(model.route)
 		? loginQueryOf(model.route).redirect
-		: pathOf(model.route);
+		: addressOf(model.route);
 
 export const guard = (model: HubModel): HubNext =>
 	AuthState.match(model.auth, {
@@ -89,7 +91,7 @@ export const guard = (model: HubModel): HubNext =>
 			}
 
 			return needsSignIn(model)
-				? redirect(model, loginPathFor(pathOf(route)))
+				? redirect(model, loginPathFor(addressOf(route)))
 				: stay(model);
 		},
 		SignedIn: () =>
@@ -100,6 +102,8 @@ export const guard = (model: HubModel): HubNext =>
 				Shelf: () => stay(model),
 				Room: () => stay(model),
 				Desk: () => stay(model),
+				Author: () => stay(model),
+				AuthorLookup: () => stay(model),
 				Invite: () => stay(model),
 				NotFound: () => stay(model),
 			}),
@@ -111,7 +115,7 @@ const isSomeoneElse = (model: HubModel, user: AuthUser): boolean =>
 	);
 
 const reload = (model: HubModel, user: AuthUser): HubNext =>
-	doing(model, ReloadAs.make({ user, href: pathOf(model.route) }));
+	doing(model, ReloadAs.make({ user, href: addressOf(model.route) }));
 
 export const askWhoIsSignedIn = (model: HubModel): HubNext =>
 	doing(model, FetchMe.make());

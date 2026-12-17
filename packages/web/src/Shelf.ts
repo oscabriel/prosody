@@ -21,7 +21,7 @@ import { ShelfSort } from "./Model.ts";
 import { lastReadOf } from "./Nightstand.ts";
 import { sizeIn } from "./OnDevice.ts";
 import { isAdmin } from "./Readers.ts";
-import { deskPath, roomHref } from "./Route.ts";
+import { authorLookupHref, deskPath, roomHref } from "./Route.ts";
 import {
 	booksOf,
 	chipsOf,
@@ -189,8 +189,23 @@ const cardStatusView = (h: H, status: Option.Option<BookStatus>) =>
 		)
 	);
 
+const hasAuthorLink = (book: ShelfBook, asking: Asking): boolean =>
+	asking.canWant && book.author.trim() !== "";
+
+const authorLinkView = (h: H, book: ShelfBook, className: string) =>
+	h.a
+		.class(className, "author-link")
+		.attrs({
+			href: authorLookupHref(book.author),
+			dir: "auto",
+			title: book.author,
+		})
+		.children(book.author);
+
 const cardView = (h: H, book: ShelfBook, isOnline: boolean, asking: Asking) => {
 	const isOpenable = isAvailable(book, isOnline);
+	const isLinked = hasAuthorLink(book, asking);
+	const status = cardStatusView(h, statusOf(book, isOnline));
 
 	const inner = [
 		coverView(h, {
@@ -203,12 +218,13 @@ const cardView = (h: H, book: ShelfBook, isOnline: boolean, asking: Asking) => {
 			.class("book-card-title")
 			.attrs({ dir: "auto", title: book.title })
 			.children(book.title),
-		h.p
-			.class("book-card-author")
-			.attrs({ dir: "auto", title: book.author })
-			.children(book.author),
+		!isLinked &&
+			h.p
+				.class("book-card-author")
+				.attrs({ dir: "auto", title: book.author })
+				.children(book.author),
 		kindNoteView(h, book.kind),
-		cardStatusView(h, statusOf(book, isOnline)),
+		!isLinked && status,
 	];
 
 	return h.li
@@ -224,6 +240,8 @@ const cardView = (h: H, book: ShelfBook, isOnline: boolean, asking: Asking) => {
 						.class("book-card-link")
 						.attr("aria-disabled", "true")
 						.children(inner),
+			isLinked && authorLinkView(h, book, "book-card-author"),
+			isLinked && status,
 			wantView(h, book, asking)
 		);
 };
@@ -251,23 +269,46 @@ const rowBadgesView = (h: H, book: ShelfBook, isOnline: boolean) => {
 	];
 };
 
-const rowView = (h: H, book: ShelfBook, isOnline: boolean, asking: Asking) => {
-	const isOpenable = isAvailable(book, isOnline);
+const rowTitleView = (h: H, book: ShelfBook) =>
+	h.p
+		.class("book-row-title")
+		.attrs({ dir: "auto", title: book.title })
+		.children(book.title);
 
+const rowCoverView = (h: H, book: ShelfBook) =>
+	coverView(h, {
+		work: book.id,
+		title: book.title,
+		hasCopy: hasCover(book),
+		badges: [],
+	});
+
+const linkedRowView = (h: H, book: ShelfBook, isOnline: boolean) =>
+	h.div.class("book-row-inner is-linked").children(
+		rowCoverView(h, book),
+		h.div.class("book-row-main").children(
+			isAvailable(book, isOnline)
+				? h.a
+						.class("book-row-title book-row-open")
+						.attrs({
+							href: roomHrefOf(book),
+							dir: "auto",
+							title: book.title,
+						})
+						.children(book.title)
+				: rowTitleView(h, book),
+			authorLinkView(h, book, "book-row-author")
+		),
+		h.div.class("book-row-end").children(rowBadgesView(h, book, isOnline))
+	);
+
+const plainRowView = (h: H, book: ShelfBook, isOnline: boolean) => {
 	const inner = [
-		coverView(h, {
-			work: book.id,
-			title: book.title,
-			hasCopy: hasCover(book),
-			badges: [],
-		}),
+		rowCoverView(h, book),
 		h.div
 			.class("book-row-main")
 			.children(
-				h.p
-					.class("book-row-title")
-					.attrs({ dir: "auto", title: book.title })
-					.children(book.title),
+				rowTitleView(h, book),
 				h.p
 					.class("book-row-author")
 					.attrs({ dir: "auto", title: book.author })
@@ -276,22 +317,27 @@ const rowView = (h: H, book: ShelfBook, isOnline: boolean, asking: Asking) => {
 		h.div.class("book-row-end").children(rowBadgesView(h, book, isOnline)),
 	];
 
-	return h.li
+	return isAvailable(book, isOnline)
+		? h.a
+				.class("book-row-inner book-row-link")
+				.attr("href", roomHrefOf(book))
+				.children(inner)
+		: h.div
+				.class("book-row-inner")
+				.attr("aria-disabled", "true")
+				.children(inner);
+};
+
+const rowView = (h: H, book: ShelfBook, isOnline: boolean, asking: Asking) =>
+	h.li
 		.key(book.id)
-		.class(isOpenable ? "book-row" : "book-row is-inert")
+		.class(isAvailable(book, isOnline) ? "book-row" : "book-row is-inert")
 		.children(
-			isOpenable
-				? h.a
-						.class("book-row-inner book-row-link")
-						.attr("href", roomHrefOf(book))
-						.children(inner)
-				: h.div
-						.class("book-row-inner")
-						.attr("aria-disabled", "true")
-						.children(inner),
+			hasAuthorLink(book, asking)
+				? linkedRowView(h, book, isOnline)
+				: plainRowView(h, book, isOnline),
 			wantView(h, book, asking)
 		);
-};
 
 const readBarView = (h: H, book: ShelfBook, isMissing: boolean) =>
 	Option.getOrUndefined(

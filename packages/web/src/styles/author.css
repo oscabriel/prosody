@@ -1,0 +1,78 @@
+.author-back {
+	margin: 0 0 var(--space-3);
+	font-size: var(--text-sm);
+	color: var(--ink-soft);
+}
+
+.author-header {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-5);
+}
+
+.author-photo {
+	flex: none;
+	width: 112px;
+}
+
+.author-photo .cover-frame {
+	width: 100%;
+	aspect-ratio: 4 / 5;
+}
+
+.author-lead {
+	flex: 1;
+	min-width: 0;
+}
+
+.author-tally {
+	margin: var(--space-1) 0 0;
+}
+
+.author-bio {
+	max-width: 62ch;
+	margin: var(--space-3) 0 0;
+	font-size: var(--text-sm);
+	line-height: 1.55;
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+}
+
+.author-bio.is-clamped {
+	display: -webkit-box;
+	-webkit-line-clamp: 3;
+	line-clamp: 3;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.author-header .format-picker {
+	margin-top: var(--space-4);
+}
+
+.author-failed {
+	margin-top: var(--space-4);
+}
+
+.author-extras {
+	margin-top: var(--space-8);
+}
+
+.author-extras-heading {
+	margin: 0;
+	font-size: inherit;
+	font-weight: inherit;
+}
+
+.author-group .catalogue-book {
+	scroll-margin-top: calc(var(--topbar-h) + var(--space-4));
+}
+
+@media (max-width: 639px) {
+	.author-header {
+		gap: var(--space-4);
+	}
+	.author-photo {
+		width: 80px;
+	}
+}

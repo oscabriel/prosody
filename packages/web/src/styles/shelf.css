@@ -269,6 +269,22 @@ a.book-card-link:focus-visible {
 	text-overflow: ellipsis;
 }
 
+.author-link {
+	display: block;
+	align-self: flex-start;
+	max-width: 100%;
+	padding: 0.25rem 0;
+	margin-block: -0.25rem;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.author-link:hover {
+		color: var(--ink);
+		text-decoration: underline 1px;
+		text-underline-offset: 0.18em;
+	}
+}
+
 .book-card-state {
 	display: inline-flex;
 	align-items: center;
@@ -363,6 +379,44 @@ a.book-card-link:focus-visible {
 	.book-row-link:hover {
 		background: var(--surface);
 	}
+}
+
+.book-row-inner.is-linked {
+	position: relative;
+}
+
+.book-row-open {
+	display: block;
+}
+
+.book-row-open::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	border-radius: var(--radius-sm);
+}
+
+.book-row-open:focus-visible {
+	outline: none;
+}
+
+.book-row:has(.book-row-open:focus-visible) {
+	outline: 2px solid var(--ink);
+	outline-offset: -2px;
+	border-radius: var(--radius-sm);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.book-row-inner.is-linked:has(.book-row-open:hover) {
+		background: var(--surface);
+	}
+}
+
+.book-row .author-link {
+	position: relative;
+	z-index: 1;
+	width: fit-content;
+	margin-block: -0.15rem -0.25rem;
 }
 
 .book-row .cover-frame {
@@ -505,5 +559,9 @@ a.book-card-link:focus-visible {
 @media (pointer: coarse) {
 	.book-want {
 		min-height: var(--target-min);
+	}
+	.book-card .author-link {
+		padding: 0.45rem 0;
+		margin-block: -0.45rem;
 	}
 }

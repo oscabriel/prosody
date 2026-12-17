@@ -33,6 +33,7 @@ import {
 import { FocusIfLost, FocusPage } from "./Dom.ts";
 import {
 	AuthMode,
+	AuthorTarget,
 	HUB_RECEIVES,
 	HubKey,
 	HubMessage,
@@ -110,8 +111,13 @@ const rateOf = (rate: number): number =>
 export const isWatching = (model: HubShared): boolean =>
 	model.isOnline && isSignedIn(model);
 
+const isAtDesk = (route: AppRoute): boolean =>
+	AppRoute.guards.Desk(route) ||
+	AppRoute.guards.Author(route) ||
+	AppRoute.guards.AuthorLookup(route);
+
 export const canWatchWanted = (model: HubShared): boolean =>
-	model.isOnline && isAdmin(model) && AppRoute.guards.Desk(model.route);
+	model.isOnline && isAdmin(model) && isAtDesk(model.route);
 
 const readerKeyOf = (model: HubShared): ReaderId =>
 	Option.getOrElse(readerIn(model), () => NO_READER);
@@ -148,6 +154,10 @@ const routedScreen = (model: HubShared): Screen =>
 	AppRoute.match(model.route, {
 		Shelf: () => Screen.Shelf(),
 		Desk: () => Screen.Desk(),
+		Author: ({ params }) =>
+			Screen.Author({ target: AuthorTarget.ById({ id: params.author }) }),
+		AuthorLookup: ({ search }) =>
+			Screen.Author({ target: AuthorTarget.ByName({ name: search.name }) }),
 		Account: () => Screen.Account(),
 		NotFound: (route) => Screen.NotFound({ path: pathOf(route) }),
 		Login: () => Screen.Checking(),
@@ -182,6 +192,8 @@ const signedOutScreen = (model: HubShared, setupRequired: boolean): Screen =>
 				: loginMode(model, setupRequired),
 		Shelf: () => loginMode(model, setupRequired),
 		Desk: () => loginMode(model, setupRequired),
+		Author: () => loginMode(model, setupRequired),
+		AuthorLookup: () => loginMode(model, setupRequired),
 		Account: () => loginMode(model, setupRequired),
 	});
 
@@ -233,7 +245,7 @@ const isAuthRoute = (route: AppRoute): boolean =>
 
 const isPutAway = (route: AppRoute): boolean =>
 	AppRoute.guards.Shelf(route) ||
-	AppRoute.guards.Desk(route) ||
+	isAtDesk(route) ||
 	AppRoute.guards.Account(route);
 
 export const leavesRoom = (from: AppRoute, to: AppRoute): boolean =>
@@ -643,6 +655,7 @@ export const hubHead = (screen: Screen) =>
 		Auth: () => [],
 		Shelf: () => [],
 		Desk: () => [],
+		Author: () => [],
 		Account: () => [],
 		Room: () => [],
 	});
@@ -724,10 +737,11 @@ export const Hub = Html.component({
 	},
 });
 
-export interface AppPages<A, S, D, C, R> {
+export interface AppPages<A, S, D, W, C, R> {
 	readonly auth: (mode: AuthMode) => A;
 	readonly shelf: () => S;
 	readonly desk: () => D;
+	readonly author: (target: AuthorTarget) => W;
 	readonly account: () => C;
 	readonly room: (work: WorkId) => R;
 }
@@ -737,12 +751,13 @@ export const appView = <
 	A extends View.Children<M>,
 	S extends View.Children<M>,
 	D extends View.Children<M>,
+	W extends View.Children<M>,
 	C extends View.Children<M>,
 	R extends View.Children<M>,
 >(
 	h: Html.H<M>,
 	hub: HubParts,
-	pages: AppPages<A, S, D, C, R>
+	pages: AppPages<A, S, D, W, C, R>
 ) => {
 	const shell = <K extends View.Children<M>>(
 		active: "shelf" | "desk" | "account" | "none",
@@ -765,6 +780,8 @@ export const appView = <
 		Screen.guards.Auth(screen) && pages.auth(screen.mode),
 		Screen.guards.Shelf(screen) && shell("shelf", false, pages.shelf()),
 		Screen.guards.Desk(screen) && shell("desk", true, pages.desk()),
+		Screen.guards.Author(screen) &&
+			shell("desk", true, pages.author(screen.target)),
 		Screen.guards.Account(screen) && shell("account", true, pages.account()),
 		Screen.guards.NotFound(screen) &&
 			shell("none", false, [notFoundView(h, screen.path)]),

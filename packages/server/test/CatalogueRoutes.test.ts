@@ -1,5 +1,9 @@
 import { assert, layer } from "@effect/vitest";
-import type { CatalogueSearchResult } from "@prosody/domain/Library/Catalogue";
+import { AuthorId } from "@prosody/domain/Library/Author.id";
+import type {
+	AuthorBibliography,
+	CatalogueSearchResult,
+} from "@prosody/domain/Library/Catalogue";
 import { ReaderId } from "@prosody/domain/Reader.id";
 import { Effect, Layer } from "effect";
 import {
@@ -10,7 +14,11 @@ import {
 
 import type { Authenticated } from "../src/AuthStore.ts";
 import { AuthStoreError } from "../src/AuthStore.ts";
-import { Catalogue, CatalogueFailed } from "../src/Catalogue.ts";
+import {
+	AuthorNotFound,
+	Catalogue,
+	CatalogueFailed,
+} from "../src/Catalogue.ts";
 import { CatalogueRoutes } from "../src/CatalogueRoutes.ts";
 import { Sessions } from "../src/Session.ts";
 
@@ -62,17 +70,47 @@ const resultOf = (query: string): CatalogueSearchResult => ({
 	authors: [],
 });
 
+const WEIR = AuthorId.make("ol-OL7234434A");
+
+const bibliography: AuthorBibliography = {
+	id: WEIR,
+	name: "Andy Weir",
+	aliases: [],
+	bio: null,
+	image: null,
+	source: "openLibrary",
+	series: [],
+	standalone: [],
+	extras: [],
+};
+
+const BIBLIOGRAPHY =
+	'{"id":"ol-OL7234434A","name":"Andy Weir","aliases":[],"bio":null,"image":null,"source":"openLibrary","series":[],"standalone":[],"extras":[]}';
+
+const unanswered = new CatalogueFailed({
+	reason: "External catalogues did not answer",
+});
+
 const FakeCatalogue = Layer.succeed(
 	Catalogue,
 	Catalogue.of({
 		search: (query) =>
 			query === BUSY
-				? Effect.fail(
-						new CatalogueFailed({
-							reason: "External catalogues did not answer",
-						})
-					)
+				? Effect.fail(unanswered)
 				: Effect.succeed(resultOf(query)),
+		author: (id) =>
+			id === WEIR
+				? Effect.succeed(bibliography)
+				: Effect.fail(new AuthorNotFound({ author: id })),
+		resolveAuthor: (name) => {
+			if (name === BUSY) {
+				return Effect.fail(unanswered);
+			}
+
+			return name === "Andy Weir"
+				? Effect.succeed(bibliography)
+				: Effect.fail(new AuthorNotFound({ author: name }));
+		},
 	})
 );
 
@@ -189,6 +227,53 @@ layer(
 				status: 502,
 				text: '{"error":"External catalogues did not answer"}',
 			});
+		})
+	);
+
+	test.effect.each([
+		["its id", "/catalogue/authors/ol-OL7234434A"],
+		["a name", "/catalogue/authors/resolve?name=%20Andy+Weir%20"],
+	] as const)("reads an author's page by %s", ([, path]) =>
+		Effect.gen(function* () {
+			const answer = yield* call(path, { token: "admin" });
+
+			assert.strictEqual(answer.status, 200);
+			assert.strictEqual(answer.text, BIBLIOGRAPHY);
+		})
+	);
+
+	test.effect.each([
+		["an id nobody has", "/catalogue/authors/hc-1", 404],
+		["a name nobody has", "/catalogue/authors/resolve?name=nobody", 404],
+		["something that is no id", "/catalogue/authors/andy-weir", 400],
+		["an id with more after it", "/catalogue/authors/hc-1/books", 400],
+		["no name", "/catalogue/authors/resolve?name=%20", 400],
+		[
+			"a name of more than 160 letters",
+			`/catalogue/authors/resolve?name=${"a".repeat(161)}`,
+			400,
+		],
+		[
+			"a name while the catalogues are silent",
+			`/catalogue/authors/resolve?name=${BUSY}`,
+			502,
+		],
+	] as const)("has no page for %s", ([, path, status]) =>
+		Effect.gen(function* () {
+			const answer = yield* call(path, { token: "admin" });
+
+			assert.strictEqual(answer.status, status);
+		})
+	);
+
+	test.effect("keeps authors' pages for signed-in admins", () =>
+		Effect.gen(function* () {
+			const path = "/catalogue/authors/ol-OL7234434A";
+			const unknown = yield* call(path);
+			const reader = yield* call(path, { token: "reader" });
+
+			assert.strictEqual(unknown.status, 401);
+			assert.strictEqual(reader.status, 403);
 		})
 	);
 

@@ -63,6 +63,9 @@ const askedIn = (hub: HubShared): ReadonlyArray<Asked> =>
 			}),
 	});
 
+const isMatched = (match: CatalogueMatch): boolean =>
+	!CatalogueMatch.guards.Available(match) || match.work !== null;
+
 export const catalogueMatcherOf = (hub: HubShared) => {
 	const shelved = shelvedIn(hub);
 	const asked = askedIn(hub);
@@ -84,7 +87,7 @@ export const catalogueMatcherOf = (hub: HubShared) => {
 			.map(({ work, book }) => byWork.get(book.holder ?? work))
 			.find((held) => held !== undefined);
 
-	return (title: string, author: string): CatalogueMatch => {
+	const matchOne = (title: string, author: string): CatalogueMatch => {
 		const name = nameKeyOf(title, author);
 
 		if (name === "") {
@@ -132,10 +135,31 @@ export const catalogueMatcherOf = (hub: HubShared) => {
 			? CatalogueMatch.Available({ work })
 			: CatalogueMatch.OnShelfOne({ work, owned, missing });
 	};
+
+	return (
+		title: string,
+		author: string,
+		aliases: ReadonlyArray<string> = []
+	): CatalogueMatch => {
+		for (const each of [author, ...aliases]) {
+			const match = matchOne(title, each);
+
+			if (isMatched(match)) {
+				return match;
+			}
+		}
+
+		return CatalogueMatch.Available({ work: null });
+	};
 };
 
 export const matchCatalogueBook = (
 	hub: HubShared,
 	title: string,
-	author: string
-): CatalogueMatch => catalogueMatcherOf(hub)(title, author);
+	author: string,
+	aliases: ReadonlyArray<string> = []
+): CatalogueMatch => catalogueMatcherOf(hub)(title, author, aliases);
+
+export const isLibraryReady = (hub: HubShared): boolean =>
+	Option.isSome(hub.wanted) &&
+	(Option.isSome(hub.shelf) || (hub.hasAnswered && Option.isNone(hub.error)));

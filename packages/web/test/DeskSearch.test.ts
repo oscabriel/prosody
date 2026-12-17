@@ -141,25 +141,6 @@ describe("the search box", () => {
 			s.resolve(FocusOnDesk, Component.noop);
 		})
 	);
-
-	it.effect("searches for the books of an author it found", () =>
-		Effect.gen(function* () {
-			const s = yield* deskStory(
-				searching({ query: "weir", submitted: "weir" })
-			);
-
-			s.loaded("catalogue", found);
-
-			s.send(DeskPageMessage.ClickedAuthorHit({ name: AUTHOR })).expectExact(
-				toSearchBox
-			);
-
-			assert.strictEqual(s.model.search.query, AUTHOR);
-			assert.deepStrictEqual(askedOf(s.queryInfo), [{ q: AUTHOR }]);
-
-			s.resolve(FocusOnDesk, Component.noop).loaded("catalogue", found);
-		})
-	);
 });
 
 describe("finding offers for a book in the results", () => {

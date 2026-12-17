@@ -232,6 +232,10 @@ _Avoid_: Client, user, account
 The web view (`packages/web/src/Desk.ts`) backed by the `Wanted` view (`packages/domain/src/Acquisition/Wanted.view.ts`), where you record books you want, fetch them, and follow them to the shelf.
 _Avoid_: Requests, downloads page, queue
 
+**Author page**:
+The admin-only web view (`packages/web/src/Author.ts`) at `/desk/author/<id>` that lists one author's books by series, then standalone books, then compilations and extras. Each book shows whether it is wanted or on the shelf. Its books (`AuthorBibliography` in `packages/domain/src/Library/Catalogue.ts`) come from an outside catalogue and are never stored in the model.
+_Avoid_: Bibliography page, author profile
+
 **Want**:
 The `Want` aggregate (`packages/domain/src/Acquisition/Want.aggregate.ts`), keyed by the `WorkId` the book will have. A want can start with just a title or an author. A request with neither is an empty search (`EmptySearch`).
 _Avoid_: Request, wishlist item
@@ -280,7 +284,7 @@ The `Runners` container pool (`packages/server/src/ProsodyLive.ts`) that hosts t
 _Avoid_: Worker, node
 
 **Api**:
-The `Api` service (`packages/server/src/Api.ts`): serves the web app, `/auth/*` sign-in and account routes, the desk's book search at `/catalogue/*`, `ReaderApi` at `/api`, reading copy files at `/copies/` (mounted read-only), `/health`, and `PressApi` at `/press` (refused if relayed via `x-forwarded-for`).
+The `Api` service (`packages/server/src/Api.ts`): serves the web app, `/auth/*` sign-in and account routes, the desk's book search and author pages at `/catalogue/*`, `ReaderApi` at `/api`, reading copy files at `/copies/` (mounted read-only), `/health`, and `PressApi` at `/press` (refused if relayed via `x-forwarded-for`).
 _Avoid_: Backend, gateway
 
 **Session**:

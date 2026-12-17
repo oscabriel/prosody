@@ -27,6 +27,7 @@ import {
 	hubUpdate,
 	isWatching,
 	screenOf,
+	leavesRoom,
 } from "../src/Hub.ts";
 import {
 	AuthMode,
@@ -45,6 +46,7 @@ import { failureOf, KeepPlaceOutcome } from "../src/Prosody.ts";
 import { RoomMessage } from "../src/RoomContract.ts";
 import { hubChanged, updateRoom } from "../src/RoomUpdate.ts";
 import { AppRoute, loginQueryOf } from "../src/Route.ts";
+import { signInRedirect } from "../src/Session.ts";
 import { roomOf } from "../src/Steps.ts";
 import { ConfirmBackdrop, HideBrokenCover } from "../src/Ui.ts";
 import {
@@ -249,6 +251,25 @@ describe("what a reader may see and do", () => {
 	it("watch the desk only as an admin", () => {
 		expect(canWatchWanted(hubSharedAs(adminAda, { route: DESK }))).toBeTruthy();
 		expect(canWatchWanted(hubSharedAs(readerBea, { route: DESK }))).toBeFalsy();
+	});
+
+	it.each(["/desk/author/ol-OL1A", "/desk/author?name=Susanna+Clarke"])(
+		"watch the wants from %s as from the desk",
+		(path) => {
+			const route = routeAt(path);
+
+			expect(canWatchWanted(hubSharedAs(adminAda, { route }))).toBeTruthy();
+			expect(canWatchWanted(hubSharedAs(readerBea, { route }))).toBeFalsy();
+			expect(leavesRoom(routeAt("/read/w-carl"), route)).toBeTruthy();
+			expect(signInRedirect({ route })).toBe(path);
+		}
+	);
+
+	it("read no author from an address that names none", () => {
+		expect(AppRoute.guards.NotFound(routeAt("/desk/author"))).toBeTruthy();
+		expect(
+			AppRoute.guards.NotFound(routeAt("/desk/author/somebody"))
+		).toBeTruthy();
 	});
 
 	it("watch nothing until someone is signed in", () => {

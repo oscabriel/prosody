@@ -21,11 +21,17 @@ export interface Replies {
 	readonly audible?: Answer;
 	readonly audnexus?: Answer;
 	readonly hardcover?: Answer;
+	readonly author?: Answer;
+	readonly contributor?: Answer;
 }
 
 export const OPEN_LIBRARY = "openlibrary.org/search.json";
 
 export const OPEN_LIBRARY_AUTHORS = "openlibrary.org/search/authors.json";
+
+export const OPEN_LIBRARY_AUTHOR = "openlibrary.org/authors/";
+
+export const AUDIBLE_AUTHOR = "api.audible.com/1.0/catalog/contributors/";
 
 export const AUDIBLE = "api.audible.com/1.0/catalog/products";
 
@@ -41,12 +47,21 @@ const replyTo = (replies: Replies, asked: Asked): Reply => {
 		[HARDCOVER, replies.hardcover],
 	]);
 
-	const answer =
-		asked.host === "api.audnex.us"
-			? replies.audnexus
-			: answers.get(placeOf(asked));
+	const place = placeOf(asked);
 
-	return answer?.(asked) ?? 500;
+	if (asked.host === "api.audnex.us") {
+		return replies.audnexus?.(asked) ?? 500;
+	}
+
+	if (place.startsWith(OPEN_LIBRARY_AUTHOR)) {
+		return replies.author?.(asked) ?? 500;
+	}
+
+	if (place.startsWith(AUDIBLE_AUTHOR)) {
+		return replies.contributor?.(asked) ?? 500;
+	}
+
+	return answers.get(place)?.(asked) ?? 500;
 };
 
 const neverAnswered = async (signal: AbortSignal): Promise<Response> => {

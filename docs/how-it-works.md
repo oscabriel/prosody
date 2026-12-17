@@ -16,7 +16,7 @@ Prosody deploys to a Docker Swarm host with `pnpm run deploy --yes` (preview cha
 
 | Path | File served | `cache-control` |
 |---|---|---|
-| `/`, `/read/<work>`, `/desk`, `/account`, `/login`, `/setup`, `/invite/<token>` | `/page/index.html` | `no-cache` |
+| `/`, `/read/<work>`, `/desk`, `/desk/author`, `/desk/author/<id>`, `/account`, `/login`, `/setup`, `/invite/<token>` | `/page/index.html` | `no-cache` |
 | `/assets/<file>` | Hashed build assets | `public, max-age=31536000, immutable` ([ADR 0034](adr/0034-built-files-kept-a-year.md)) |
 | `/worker.js`, `/manifest.webmanifest`, top-level `.png` icons | File from `/page/` | `no-cache` |
 
@@ -49,7 +49,7 @@ Prosody identifies each reader by an account and a database-backed session ([ADR
 4. Sessions live in `prosody_users`, `prosody_sessions`, `prosody_invites`, `prosody_oidc_states` and `prosody_oidc_codes` inside the cluster's Postgres database (`AuthStore` in [`packages/server/src/AuthStore.ts`](../packages/server/src/AuthStore.ts)). `AuthDatabase` connects lazily on first use so `pnpm run plan` on the host never tries to reach Postgres. Only SHA-256 hashes of opaque 32-byte tokens and OIDC handoff codes are stored, with a 90-day sliding expiry on sessions and a 2-minute expiry on handoff codes.
 5. `Sessions.authenticate` ([`packages/server/src/Session.ts`](../packages/server/src/Session.ts)) accepts either `Authorization: Bearer <token>` or the `prosody_session` cookie (`HttpOnly; SameSite=Lax`, marked `Secure` over HTTPS). Cookie requests fail closed when `isCrossSite(headers)` is true ([ADR 0015](adr/0015-other-sites-pages-refused.md)).
 6. `SessionLive` refuses unauthenticated `/api` and plain HTTP (`ReaderHttp` in [`packages/server/src/Http.ts`](../packages/server/src/Http.ts), exposing commands, `.get`, `.watch` SSE streams and `/openapi.json`) calls with `SignedOut` (`401`) and provides `Actor` (`{ reader, role, device }`) to commands and view validators. `/copies/` accepts `GET` and `HEAD`, carries weak `ETag` and `Last-Modified` headers with `If-None-Match` (`304`), and returns `401` (`Signed out`) when unauthenticated or `503` if the auth store is unreachable.
-7. `/catalogue/search?q=` ([`packages/server/src/CatalogueRoutes.ts`](../packages/server/src/CatalogueRoutes.ts)) searches outside book catalogues for the desk. It accepts only `GET` from an admin, answers `401` when signed out and `403` for a reader, and returns `502` when no catalogue answered. Nothing it finds is stored in the model ([ADR 0060](adr/0060-catalogue-search-and-release-hygiene.md)).
+7. `/catalogue/search?q=` ([`packages/server/src/CatalogueRoutes.ts`](../packages/server/src/CatalogueRoutes.ts)) searches outside book catalogues for the desk. `/catalogue/authors/<id>` and `/catalogue/authors/resolve?name=` return one author and their books for the author page, or `404` when no catalogue knows them. All three accept only `GET` from an admin, answer `401` when signed out and `403` for a reader, and return `502` when no catalogue answered. Nothing they find is stored in the model ([ADR 0060](adr/0060-catalogue-search-and-release-hygiene.md), [ADR 0061](adr/0061-author-pages-from-one-source.md)).
 8. Every guarded command and view enforces `asAdmin` or `asReader` in `packages/domain` before any state check or no-op, returning `Forbidden` (`403`). Even admins cannot read or write another reader's `Reading`, `Place` or `Nightstand`.
 
 Keep two boundaries intact:
@@ -255,7 +255,7 @@ A work's `pages` edition is the first `.pdf` in its `ebooks/<Author>/<Title>/` f
 
 | Request | Strategy |
 |---|---|
-| Navigation to `/`, `/desk`, `/account`, `/read/<work>` | Network first with a 3-second timeout, then cached `/` |
+| Navigation to `/`, `/desk`, `/desk/author`, `/desk/author/<id>`, `/account`, `/read/<work>` | Network first with a 3-second timeout, then cached `/` |
 | URLs in `SHELL` | Cache first, then network |
 | `/copies/<work>/...` (excluding `/audio/`) | Network first with a 3-second timeout, then any matching cache entry |
 | `/copies/<work>/audio/...?kept` | Served from cached 8 MiB pieces (synthesising `200`/`206`/`416` byte ranges) |
@@ -270,7 +270,7 @@ Offline writes are queued intent ([ADR 0037](adr/0037-offline-is-queued-intent.m
 - When opening a book online, the `placeWait` subscription waits up to 3 seconds once signed in and watching the `Place` view (`placeWatch` in [`packages/web/src/Room.ts`](../packages/web/src/Room.ts)) before settling on the device's own saved place. The watch runs only while the room has a reading to key it by; there is no stand-in key.
 - `/copies/<work>/audio/...?kept` streams cached 8 MiB pieces lazily through a `ReadableStream`, honoring exact `200`/`206`/`416` byte ranges without buffering the whole audiobook in memory.
 
-Desk commands (wants, title corrections, grabs) are not queued offline. While the hub reports the app offline, the desk disables its form and action buttons, `submittedWant` ([`packages/web/src/Wants.ts`](../packages/web/src/Wants.ts)) and `submittedCorrection` ([`packages/web/src/Correcting.ts`](../packages/web/src/Correcting.ts)) refuse submission, and `clickedSearchAgain`, `withdrawing` (`Wants.ts`), `clickedGrab` and `movingGrab` ([`packages/web/src/Grabs.ts`](../packages/web/src/Grabs.ts)) send nothing, so a confirmation dialog left open when the connection dropped sends nothing ([issue 0011](issues/0011-desk-commands-lost-offline.md)).
+Desk commands (wants, title corrections, grabs) are not queued offline. While the hub reports the app offline, the desk disables its form and action buttons, `submittedWant` ([`packages/web/src/Wants.ts`](../packages/web/src/Wants.ts)) and `submittedCorrection` ([`packages/web/src/Correcting.ts`](../packages/web/src/Correcting.ts)) refuse submission, and `clickedSearchAgain`, `withdrawing` (`Wants.ts`), `clickedGrab` and `movingGrab` ([`packages/web/src/Grabs.ts`](../packages/web/src/Grabs.ts)) send nothing, so a confirmation dialog left open when the connection dropped sends nothing. The author page disables its buttons the same way, and `clickedFindOffers` ([`packages/web/src/AuthorUpdate.ts`](../packages/web/src/AuthorUpdate.ts)) sends nothing ([issue 0011](issues/0011-desk-commands-lost-offline.md)).
 
 ### The shelf offline
 

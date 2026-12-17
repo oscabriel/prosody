@@ -86,7 +86,6 @@ export const DeskPageMessage = UiSchema.TaggedEnum({
 	ClearedDeskQuery: {},
 	PickedSearchFormat: { format: WantedFormat },
 	ClickedSearchCatalogueAgain: {},
-	ClickedAuthorHit: { name: Schema.String },
 	ClickedFindOffers: {
 		key: Schema.String,
 		title: Schema.String,
@@ -132,6 +131,14 @@ export const FocusOnDesk = Command.make(
 	({ id }) => focusSelector(`[id="${id}"]`).pipe(Effect.as(Component.noop))
 );
 
+export const freshWorkId: Effect.Effect<string> = Effect.sync(() => {
+	const digits = Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) =>
+		byte.toString(16).padStart(2, "0")
+	).join("");
+
+	return `w-${digits}`;
+});
+
 export const MintWork = Command.make(
 	"MintWork",
 	{
@@ -142,19 +149,9 @@ export const MintWork = Command.make(
 		},
 	},
 	({ title, author, format }) =>
-		Effect.sync(() => {
-			const digits = Array.from(
-				crypto.getRandomValues(new Uint8Array(6)),
-				(byte) => byte.toString(16).padStart(2, "0")
-			).join("");
-
-			return DeskPageMessage.MintedWork({
-				work: `w-${digits}`,
-				title,
-				author,
-				format,
-			});
-		})
+		Effect.map(freshWorkId, (work) =>
+			DeskPageMessage.MintedWork({ work, title, author, format })
+		)
 );
 
 export const DeskPageDef = Html.component({

@@ -16,7 +16,7 @@ import {
 import { AuthApi, savedReader } from "./AuthApi.ts";
 import { AuthCommands, CheckInvite } from "./AuthCommands.ts";
 import { CatalogueApi } from "./CatalogueApi.ts";
-import { CatalogueSearchQuery } from "./CatalogueQueries.ts";
+import { CatalogueQueries } from "./CatalogueQueries.ts";
 import { CopyCommands, CopyFiles } from "./Copy.ts";
 import { savedCopies } from "./DeviceCopies.ts";
 import { HardNavigation, HardNavigationCommands } from "./HardNavigation.ts";
@@ -84,7 +84,7 @@ const Commands = Layer.mergeAll(
 	CheckInvite.layer,
 	AccountQueries,
 	AccountCommands,
-	CatalogueSearchQuery.layer,
+	CatalogueQueries,
 	CopyCommands,
 	HardNavigationCommands
 ).pipe(Layer.provideMerge(Services));

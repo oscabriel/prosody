@@ -34,16 +34,16 @@ const reformatNameOf = (work: string): string => `reformat-${work}`;
 export const formatOptionOf = (name: string, format: WantedFormat): string =>
 	`${name}-${format}`;
 
-interface Picker {
+interface Picker<M> {
 	readonly name: string;
 	readonly format: WantedFormat;
 	readonly isDisabled: boolean;
-	readonly onPick: (format: WantedFormat) => DeskPageMessage;
+	readonly onPick: (format: WantedFormat) => M;
 }
 
-export const formatPickerView = (
-	h: H,
-	{ name, format, isDisabled, onPick }: Picker
+export const formatPickerView = <M>(
+	h: Html.H<M>,
+	{ name, format, isDisabled, onPick }: Picker<M>
 ) =>
 	h.fieldset
 		.class("format-picker")
@@ -61,7 +61,7 @@ export const formatPickerView = (
 								.class("format-radio")
 								.attrs({ type: "radio", name, value: option })
 								.checked(option === format)
-								.on("change", onPick(option)),
+								.on("change", () => onPick(option)),
 							h.span.children(FORMAT_LABEL[option])
 						)
 				)

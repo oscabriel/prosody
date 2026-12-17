@@ -42,8 +42,9 @@ import {
 	SHELF_WANT_OFFLINE,
 	wantedOf,
 } from "../src/ShelfWant.ts";
+import { HideBrokenCover } from "../src/Ui.ts";
 import { hubModelAs, RECEIPT } from "./Fixtures.ts";
-import { adminAda, readerBea } from "./Readers.ts";
+import { adminAda, readerBea, signedInAs } from "./Readers.ts";
 
 interface Named {
 	readonly name: string;
@@ -1072,6 +1073,75 @@ describe("the want buttons on the shelf", () => {
 			});
 
 			s.expect(Locator.className("book-want")).toBeAbsent();
+		})
+	);
+});
+
+const readable = (change: Partial<HubModel> = {}): HubShared =>
+	coverless({
+		shelf: Option.some({
+			works: {
+				"w-alice": entry("Alice in Wonderland", "Lewis Carroll", ["audio"]),
+			},
+			syncs: {},
+			copies: { "w-alice": { state: "made", note: "12 chapters" } },
+		}),
+		...change,
+	});
+
+const opens = (name: string) =>
+	Locator.and(Locator.className(name), Locator.attr("href", "/read/w-alice"));
+
+describe("the authors on the shelf", () => {
+	const author = HtmlLocator.role("link", { name: "Lewis Carroll" });
+
+	const href = "/desk/author?name=Lewis+Carroll";
+
+	it.effect("link an admin to their page, beside the link to the book", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfScene(readable());
+
+			s.expectMount(HideBrokenCover())
+				.expect(author)
+				.toHaveAttributes({ href })
+				.expect(opens("book-card-link"))
+				.toExist()
+				.expect(Locator.inside(opens("book-card-link"), author))
+				.toBeAbsent();
+		})
+	);
+
+	it.effect("link from a row without standing inside its link", () =>
+		Effect.gen(function* () {
+			const s = yield* shelfScene(readable({ shelfLayout: "list" }));
+
+			s.expectMount(HideBrokenCover())
+				.expect(author)
+				.toHaveAttributes({ href })
+				.expect(opens("book-row-open"))
+				.toExist()
+				.expect(Locator.inside(opens("book-row-open"), author))
+				.toBeAbsent()
+				.expect(Locator.className("book-row-link"))
+				.toBeAbsent();
+		})
+	);
+
+	it.effect.each([
+		["an admin offline", readable({ isOnline: false })],
+		["a reader", readable(signedInAs(readerBea))],
+	] as const)("stay words for %s", ([, hub]) =>
+		Effect.gen(function* () {
+			const s = yield* shelfScene(hub, {
+				...INITIAL_SHELF_PAGE,
+				showAllOffline: true,
+			});
+
+			s.expectMount(HideBrokenCover())
+				.expect(author)
+				.toBeAbsent()
+				.expect(Locator.text("Lewis Carroll"))
+				.toExist();
 		})
 	);
 });

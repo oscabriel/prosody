@@ -220,6 +220,7 @@ const seededDeskOf = (
 						auth: () => [],
 						shelf: () => [],
 						desk: () => [DeskPage(h, { key: "desk", props: {} })],
+						author: () => [],
 						account: () => [],
 						room: () => [],
 					}),
@@ -832,27 +833,50 @@ it.layer(
 		})
 	);
 
-	test.effect("searches again for an author, and is then cleared", () =>
+	test.effect("links each author to their page, and is then cleared", () =>
 		Effect.gen(function* () {
 			const play = yield* HtmlPlay.make(SeededDesk, {});
-
-			searchedFor.length = 0;
 
 			yield* play.type(searchBox, "clarke");
 			yield* play.click(button("Search"));
 			yield* TestHost.settle;
-			yield* play.click(Locator.className("chip"));
-			yield* TestHost.settle;
-
-			assert.deepStrictEqual(searchedFor, ["clarke", "Susanna Clarke"]);
-
-			yield* play.expect(searchBox).toHaveValue("Susanna Clarke");
 			yield* play
 				.expect(Locator.className("chip"))
-				.toHaveAttribute("aria-pressed", "true");
+				.toHaveAttribute("href", "/desk/author/ol-OL1A");
 			yield* play.click(button("Clear search"));
 			yield* play.expect(searchBox).toHaveValue("");
 			yield* play.expect(Locator.className("catalogue-book")).toBeAbsent();
+		})
+	);
+
+	test.effect("links a want's author to their page", () =>
+		Effect.gen(function* () {
+			const play = yield* HtmlPlay.make(SeededDesk, {});
+
+			yield* play
+				.expect(HtmlLocator.role("link", { name: "Susanna Clarke" }))
+				.toHaveAttribute("href", "/desk/author?name=Susanna+Clarke");
+		})
+	);
+
+	test.effect("leaves a want's author as words offline", () =>
+		Effect.gen(function* () {
+			const play = yield* HtmlPlay.make(
+				seededDeskOf(wanted, { isOnline: false }),
+				{}
+			);
+
+			yield* play
+				.expect(
+					Locator.inside(
+						Locator.tag("li"),
+						Locator.and(Locator.className("desk-meta"), Locator.attr("dir"))
+					)
+				)
+				.toHaveText(/^Susanna Clarke, 2020 · Wanted /u);
+			yield* play
+				.expect(HtmlLocator.role("link", { name: "Susanna Clarke" }))
+				.toBeAbsent();
 		})
 	);
 

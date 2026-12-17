@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 import { AuthorId } from "./Author.id.ts";
 
@@ -80,6 +80,9 @@ export type AuthorSeriesGroup = typeof AuthorSeriesGroup.Type;
 export const AuthorBibliography = Schema.Struct({
 	id: AuthorId,
 	name: Schema.String,
+	aliases: Schema.Array(Schema.String).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed([]))
+	),
 	bio: Schema.NullOr(Schema.String),
 	image: Schema.NullOr(Schema.String),
 	source: CatalogueSource,

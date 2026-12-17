@@ -58,13 +58,15 @@ If the author or title folder is spelled differently under `ebooks/` and `audiob
 
 ## The desk (admins only)
 
-**The desk** (visible to admins next to **The shelf** in the top bar, or on the **Desk** tab at the bottom on a phone) lets you keep a list of books you want. Type a title or an author and press **Search**. Prosody searches Open Library and Audible, or Hardcover if your host has a key for it. Choose an author in the results to search for their books.
+**The desk** (visible to admins next to **The shelf** in the top bar, or on the **Desk** tab at the bottom on a phone) lets you keep a list of books you want. Type a title or an author and press **Search**. Prosody searches Open Library and Audible, or Hardcover if your host has a key for it.
 
 Each book in the results shows where it stands:
 
 - **Find offers** adds the book to your **Wants**. Choose **Ebook**, **Audiobook**, or **Both** (the default) beside the search box first.
 - **Find audiobook** or **Find ebook** appears when your shelf has only one edition. It asks for the other one and keeps the two together.
 - **Wanted** means the book is already on your list, and **On shelf** means you have both editions.
+
+Choose an author's name in the results, on a want or on your shelf to open their page. It lists their books by series, then the standalone books, then **Compilations & extras**. The buttons work as they do in the search results, and you stay on the page as you add books. Catalogues differ, so a page can miss a book or leave out its series.
 
 If the search does not list your book, choose **Enter title and author manually**, fill in a title, an author, or both, then click **Want it**.
 

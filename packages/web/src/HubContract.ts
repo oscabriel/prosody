@@ -1,3 +1,4 @@
+import { AuthorId } from "@prosody/domain/Library/Author.id";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { ReaderId } from "@prosody/domain/Reader.id";
 import { ReadingId } from "@prosody/domain/Reading/Reading.id";
@@ -170,11 +171,19 @@ export const AuthMode = UiSchema.TaggedEnum({
 
 export type AuthMode = typeof AuthMode.Type;
 
+export const AuthorTarget = UiSchema.TaggedEnum({
+	ById: { id: AuthorId },
+	ByName: { name: Schema.String },
+});
+
+export type AuthorTarget = typeof AuthorTarget.Type;
+
 export const Screen = UiSchema.TaggedEnum({
 	Checking: {},
 	Auth: { mode: AuthMode },
 	Shelf: {},
 	Desk: {},
+	Author: { target: AuthorTarget },
 	Account: {},
 	NotFound: { path: Schema.String },
 	Room: { work: WorkId },

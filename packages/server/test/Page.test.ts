@@ -11,6 +11,14 @@ describe("the web app's paths", () => {
 		expect(isPage("/assets/index-Cja7xpds.js")).toBeTruthy();
 	});
 
+	it("are the authors' pages under the desk", () => {
+		expect(isPage("/desk/author")).toBeTruthy();
+		expect(isPage("/desk/author/hc-123")).toBeTruthy();
+		expect(isPage("/desk/author/hc-123/books")).toBeFalsy();
+		expect(isPage("/desk/authors")).toBeFalsy();
+		expect(isPage("/desk/anything")).toBeFalsy();
+	});
+
 	it("are the account, sign-in, setup and invite pages", () => {
 		expect(isPage("/account")).toBeTruthy();
 		expect(isPage("/login")).toBeTruthy();

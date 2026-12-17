@@ -163,6 +163,7 @@ self.addEventListener("fetch", (event) => {
 		(url.pathname === "/" ||
 			url.pathname === "/desk" ||
 			url.pathname === "/account" ||
+			url.pathname.startsWith("/desk/") ||
 			url.pathname.startsWith("/read/"))
 	) {
 		event.respondWith(page(request));

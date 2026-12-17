@@ -22,7 +22,6 @@ import {
 import {
 	changedDeskQuery,
 	clearedDeskQuery,
-	clickedAuthorHit,
 	clickedFindOffers,
 	clickedSearchCatalogueAgain,
 	clickedViewWant,
@@ -61,8 +60,9 @@ import { ConfirmAction, DeskTab } from "./Model.ts";
 import type { Correction, FormatChange } from "./Model.ts";
 import { dayOf } from "./Nightstand.ts";
 import { sizeIn } from "./OnDevice.ts";
-import { shelfPath } from "./Route.ts";
+import { authorLookupHref } from "./Route.ts";
 import {
+	adminsOnlyView,
 	badgeView,
 	confirmDialogView,
 	emptyStateView,
@@ -142,10 +142,19 @@ const openLibraryView = (h: H, openLibrary: string | null) =>
 		),
 	];
 
+const authorView = (h: H, author: string, isOnline: boolean) =>
+	isOnline && author.trim() !== ""
+		? h.a
+				.class("desk-link")
+				.attr("href", authorLookupHref(author))
+				.children(author)
+		: author;
+
 const bylineView = (
 	h: H,
 	book: WantedBook,
-	catalogued: Option.Option<Catalogued>
+	catalogued: Option.Option<Catalogued>,
+	isOnline: boolean
 ) => {
 	const wanted = `Wanted ${dayOf(book.at)}`;
 	const missing = missingOf(book);
@@ -161,13 +170,14 @@ const bylineView = (
 			h.p
 				.class("desk-meta")
 				.attr("dir", "auto")
-				.children(`${book.author} · ${wanted}`),
+				.children(authorView(h, book.author, isOnline), ` · ${wanted}`),
 		onSome: ({ author, description: { year, openLibrary } }) =>
 			h.p
 				.class("desk-meta")
 				.attr("dir", "auto")
 				.children(
-					`${year === null ? author : `${author}, ${year}`} · ${wanted}`,
+					authorView(h, author, isOnline),
+					`${year === null ? "" : `, ${year}`} · ${wanted}`,
 					openLibraryView(h, openLibrary)
 				),
 	});
@@ -384,7 +394,7 @@ const headingView = (
 							searchStateView(h, book, standing.needed)
 						)
 				),
-			bylineView(h, book, catalogued),
+			bylineView(h, book, catalogued, isOnline),
 		],
 	});
 
@@ -735,19 +745,6 @@ const statusOf = (hub: HubShared, model: DeskPageModel): string =>
 				: countedOf(Object.keys(grabs).length, "grab", "grabs"),
 	});
 
-const adminsOnlyView = (h: H) =>
-	emptyStateView(h, {
-		level: 1,
-		title: "The desk is for admins",
-		body: "Ask an admin if there is a book you would like added to the library.",
-		action: [
-			h.a
-				.class("btn btn-primary")
-				.attr("href", shelfPath)
-				.children("Go to the shelf"),
-		],
-	});
-
 const busyOf = (isBusy: boolean) => (isBusy ? "true" : "false");
 
 const panelView = (h: H, active: DeskTab, tab: DeskTab, isOpening: boolean) =>
@@ -882,7 +879,6 @@ export const DeskPage = DeskPageDef.make({
 		ClearedDeskQuery: clearedDeskQuery,
 		PickedSearchFormat: pickedSearchFormat,
 		ClickedSearchCatalogueAgain: clickedSearchCatalogueAgain,
-		ClickedAuthorHit: clickedAuthorHit,
 		ClickedFindOffers: clickedFindOffers,
 		ClickedViewWant: clickedViewWant,
 		ToggledManualForm: toggledManualForm,
