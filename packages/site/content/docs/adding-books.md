@@ -79,3 +79,9 @@ Use **Change format** to update which editions you want at any time. **Fulfilled
 If you already have the ebook or audiobook, you can also choose **Want audiobook** or **Want ebook** on your shelf.
 
 The desk can also be configured to fetch books through external services you run yourself. That integration is optional and disabled by default. See [`docs/acquiring/README.md`](https://github.com/oscabriel/prosody/blob/main/docs/acquiring/README.md) if you want to enable it.
+
+### Watch an author
+
+Choose **Watch author** on an author's page to hear about their new books. Prosody checks the catalogue once a day and lists what it finds under **New releases** on the desk's **Watching** tab, marked **Out now** or **Upcoming**. Books already listed when you start watching do not count as new.
+
+**Find offers** adds a new release to your wants, and **Dismiss** takes it off the list for good. Prosody never adds a book by itself. To stop, choose **Watching** on the author's page or **Stop watching** on the desk, then confirm.

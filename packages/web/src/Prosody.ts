@@ -1,10 +1,13 @@
 import * as Domain from "@alchemy.run/domain";
 import { AbandonGrab as AbandonGrabCommand } from "@prosody/domain/Acquisition/AbandonGrab.command";
+import { DismissAuthorRelease as DismissAuthorReleaseCommand } from "@prosody/domain/Acquisition/DismissAuthorRelease.command";
 import { GrabRelease as GrabReleaseCommand } from "@prosody/domain/Acquisition/GrabRelease.command";
 import { ReleasePayload as ReleasePayloadCommand } from "@prosody/domain/Acquisition/ReleasePayload.command";
 import { ResumeGrab as ResumeGrabCommand } from "@prosody/domain/Acquisition/ResumeGrab.command";
 import { SearchAgain as SearchAgainCommand } from "@prosody/domain/Acquisition/SearchAgain.command";
+import { UnwatchAuthor as UnwatchAuthorCommand } from "@prosody/domain/Acquisition/UnwatchAuthor.command";
 import { WantBook as WantBookCommand } from "@prosody/domain/Acquisition/WantBook.command";
+import { WatchAuthor as WatchAuthorCommand } from "@prosody/domain/Acquisition/WatchAuthor.command";
 import { WithdrawWant as WithdrawWantCommand } from "@prosody/domain/Acquisition/WithdrawWant.command";
 import { CorrectTitle as CorrectTitleCommand } from "@prosody/domain/Library/CorrectTitle.command";
 import { RealignNarration as RealignNarrationCommand } from "@prosody/domain/Narration/RealignNarration.command";
@@ -400,6 +403,50 @@ export class ReleasePayload extends Command.Service<ReleasePayload>()(
 	);
 }
 
+export const WatchAuthorOutcome = outcomeOf(WatchAuthorCommand);
+
+export class WatchAuthor extends Command.Service<WatchAuthor>()("WatchAuthor", {
+	args: argsOf(WatchAuthorCommand.rpc.payloadSchema.fields.input),
+	success: WatchAuthorOutcome,
+}) {
+	static readonly layer = this.toLayer(
+		performWith(WatchAuthorCommand, (client) => client.WatchAuthor)
+	);
+}
+
+export const UnwatchAuthorOutcome = outcomeOf(UnwatchAuthorCommand);
+
+export class UnwatchAuthor extends Command.Service<UnwatchAuthor>()(
+	"UnwatchAuthor",
+	{
+		args: argsOf(UnwatchAuthorCommand.rpc.payloadSchema.fields.input),
+		success: UnwatchAuthorOutcome,
+	}
+) {
+	static readonly layer = this.toLayer(
+		performWith(UnwatchAuthorCommand, (client) => client.UnwatchAuthor)
+	);
+}
+
+export const DismissAuthorReleaseOutcome = outcomeOf(
+	DismissAuthorReleaseCommand
+);
+
+export class DismissAuthorRelease extends Command.Service<DismissAuthorRelease>()(
+	"DismissAuthorRelease",
+	{
+		args: argsOf(DismissAuthorReleaseCommand.rpc.payloadSchema.fields.input),
+		success: DismissAuthorReleaseOutcome,
+	}
+) {
+	static readonly layer = this.toLayer(
+		performWith(
+			DismissAuthorReleaseCommand,
+			(client) => client.DismissAuthorRelease
+		)
+	);
+}
+
 export const RealignNarrationOutcome = outcomeOf(RealignNarrationCommand);
 
 export class RealignNarration extends Command.Service<RealignNarration>()(
@@ -478,6 +525,9 @@ export const DomainCommands = Layer.mergeAll(
 	ResumeGrab.layer,
 	AbandonGrab.layer,
 	ReleasePayload.layer,
+	WatchAuthor.layer,
+	UnwatchAuthor.layer,
+	DismissAuthorRelease.layer,
 	RealignNarration.layer,
 	RemakeCopy.layer,
 	KeepPlace.layer,

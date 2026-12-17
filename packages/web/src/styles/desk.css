@@ -494,6 +494,49 @@
 	margin-top: var(--space-2);
 }
 
+.release-timing {
+	margin: var(--space-2) 0 0;
+}
+
+.release-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0 var(--space-2);
+}
+
+.release-actions > .btn {
+	margin-top: var(--space-2);
+}
+
+.watched-author {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	padding: var(--space-3) 0;
+	border-top: 1px solid var(--rule);
+}
+
+.watched-author-main {
+	flex: 1;
+	min-width: 0;
+}
+
+.watched-author-name {
+	margin: 0;
+	font-family: var(--font-serif);
+	font-size: 1.1875rem;
+	font-weight: 500;
+	line-height: 1.25;
+	overflow-wrap: anywhere;
+}
+
+.watched-author .btn {
+	flex: none;
+}
+
+.release-actions .btn[aria-disabled="true"],
 .catalogue-actions .btn[aria-disabled="true"] {
 	opacity: 0.45;
 	cursor: progress;
@@ -515,6 +558,8 @@
 
 @media (pointer: coarse), (max-width: 767px) {
 	.catalogue-actions .btn,
+	.release-actions .btn,
+	.watched-author .btn,
 	.author-hits .chip,
 	.desk-manual-toggle {
 		min-height: var(--target-min);

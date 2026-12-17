@@ -25,6 +25,7 @@ import {
 	AbandonGrab,
 	CommandLedger,
 	CorrectTitle,
+	DismissAuthorRelease,
 	FinishBook,
 	GrabRelease,
 	KeepPlace,
@@ -37,7 +38,9 @@ import {
 	ResumeGrab,
 	SearchAgain,
 	SetAside,
+	UnwatchAuthor,
 	WantBook,
+	WatchAuthor,
 	WithdrawWant,
 } from "../src/Prosody.ts";
 import type { RoomPageModel } from "../src/Room.ts";
@@ -215,6 +218,9 @@ export const domainCommandsWith = <E, R>(
 		ResumeGrab.layer,
 		AbandonGrab.layer,
 		ReleasePayload.layer,
+		WatchAuthor.layer,
+		UnwatchAuthor.layer,
+		DismissAuthorRelease.layer,
 		RealignNarration.layer,
 		RemakeCopy.layer,
 		KeepPlace.layer,

@@ -262,6 +262,11 @@ export const confirmCopyOf = (action: ConfirmAction): ConfirmCopy =>
 			body: `Make sure your tracker counts all ${OBLIGATION.hours} seeded hours first. The files in downloads remain untouched.`,
 			confirmLabel: "Release",
 		}),
+		UnwatchAuthor: ({ name }) => ({
+			title: `Stop watching ${name}?`,
+			body: "Their new releases leave the desk, and Prosody stops checking for more. Your wants and books stay as they are.",
+			confirmLabel: "Stop watching",
+		}),
 		RevokeSession: ({ deviceName }) => ({
 			title: `Sign out of ${deviceName}?`,
 			body: "That device will need to sign in again before it can open the shelf. Books kept on it stay there.",

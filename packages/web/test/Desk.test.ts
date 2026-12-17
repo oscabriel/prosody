@@ -105,6 +105,7 @@ const atDesk: HubShared = hubSharedAs(adminAda, {
 			},
 		},
 		grabs,
+		watches: {},
 	}),
 });
 

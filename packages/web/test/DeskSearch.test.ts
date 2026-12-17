@@ -41,7 +41,7 @@ const found: CatalogueSearchResult = {
 const emptyDesk: HubShared = hubSharedAs(adminAda, {
 	route: AppRoute.Desk(),
 	shelf: Option.some({ works: {}, syncs: {}, copies: {} }),
-	wanted: Option.some({ wants: {}, catalogue: {}, grabs: {} }),
+	wanted: Option.some({ wants: {}, catalogue: {}, grabs: {}, watches: {} }),
 });
 
 const withEbook: HubShared = {

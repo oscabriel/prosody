@@ -2,6 +2,7 @@ import * as Domain from "@alchemy.run/domain";
 import { Layer } from "effect";
 
 import { Arriving, ArrivingLive } from "./Acquisition/Arriving.policy.ts";
+import { AuthorWatch } from "./Acquisition/AuthorWatch.aggregate.ts";
 import {
 	Downloading,
 	DownloadingLive,
@@ -17,6 +18,10 @@ import {
 import { Releasing, ReleasingLive } from "./Acquisition/Releasing.policy.ts";
 import { Want } from "./Acquisition/Want.aggregate.ts";
 import { Wanted, WantedLive } from "./Acquisition/Wanted.view.ts";
+import {
+	WatchedAuthors,
+	WatchedAuthorsLive,
+} from "./Acquisition/WatchedAuthors.view.ts";
 import { Cataloguing, CataloguingLive } from "./Library/Cataloguing.policy.ts";
 import { Shelf, ShelfLive } from "./Library/Shelf.view.ts";
 import { ShelfmarkClaim } from "./Library/ShelfmarkClaim.aggregate.ts";
@@ -31,8 +36,17 @@ import { Reading } from "./Reading/Reading.aggregate.ts";
 import { ReadingCopy, ReadingCopyLive } from "./Reading/ReadingCopy.policy.ts";
 
 export class Prosody extends Domain.Model("Prosody", {
-	aggregates: [Want, Grab, Work, ShelfmarkClaim, Narration, Copy, Reading],
-	views: [Wanted, Shelf, Place, Nightstand],
+	aggregates: [
+		Want,
+		Grab,
+		AuthorWatch,
+		Work,
+		ShelfmarkClaim,
+		Narration,
+		Copy,
+		Reading,
+	],
+	views: [Wanted, WatchedAuthors, Shelf, Place, Nightstand],
 	policies: [
 		Naming,
 		ReleaseSearch,
@@ -61,6 +75,7 @@ export const ProsodyHandlers = Layer.mergeAll(
 	AlignmentLive,
 	ReadingCopyLive,
 	WantedLive,
+	WatchedAuthorsLive,
 	ShelfLive,
 	PlaceLive,
 	NightstandLive

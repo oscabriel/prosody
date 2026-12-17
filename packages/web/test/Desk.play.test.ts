@@ -80,6 +80,7 @@ const wanted: typeof WantedState.Type = {
 		},
 	},
 	grabs: {},
+	watches: {},
 };
 
 const adminMe: Me = {
@@ -319,6 +320,7 @@ const emmaWanted = (
 		},
 	},
 	grabs: {},
+	watches: {},
 });
 
 const grab = HtmlLocator.role("button", { name: "Grab" });

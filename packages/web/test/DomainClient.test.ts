@@ -1,10 +1,13 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { AbandonGrab as AbandonGrabCommand } from "@prosody/domain/Acquisition/AbandonGrab.command";
+import { DismissAuthorRelease as DismissAuthorReleaseCommand } from "@prosody/domain/Acquisition/DismissAuthorRelease.command";
 import { GrabRelease as GrabReleaseCommand } from "@prosody/domain/Acquisition/GrabRelease.command";
 import { ReleasePayload as ReleasePayloadCommand } from "@prosody/domain/Acquisition/ReleasePayload.command";
 import { ResumeGrab as ResumeGrabCommand } from "@prosody/domain/Acquisition/ResumeGrab.command";
 import { SearchAgain as SearchAgainCommand } from "@prosody/domain/Acquisition/SearchAgain.command";
+import { UnwatchAuthor as UnwatchAuthorCommand } from "@prosody/domain/Acquisition/UnwatchAuthor.command";
 import { WantBook as WantBookCommand } from "@prosody/domain/Acquisition/WantBook.command";
+import { WatchAuthor as WatchAuthorCommand } from "@prosody/domain/Acquisition/WatchAuthor.command";
 import {
 	NotWanted,
 	WithdrawWant as WithdrawWantCommand,
@@ -36,6 +39,7 @@ import {
 	CommandIds,
 	CommandLedger,
 	CorrectTitle,
+	DismissAuthorRelease,
 	DomainCommands,
 	FinishBook,
 	GrabRelease,
@@ -50,7 +54,9 @@ import {
 	ResumeGrab,
 	SearchAgain,
 	SetAside,
+	UnwatchAuthor,
 	WantBook,
+	WatchAuthor,
 	WithdrawWant,
 	messagesOf,
 	next as nextIds,
@@ -263,6 +269,9 @@ const PAIRS = [
 	[ResumeGrab, ResumeGrabCommand],
 	[AbandonGrab, AbandonGrabCommand],
 	[ReleasePayload, ReleasePayloadCommand],
+	[WatchAuthor, WatchAuthorCommand],
+	[UnwatchAuthor, UnwatchAuthorCommand],
+	[DismissAuthorRelease, DismissAuthorReleaseCommand],
 	[RealignNarration, RealignNarrationCommand],
 	[RemakeCopy, RemakeCopyCommand],
 	[KeepPlace, KeepPlaceCommand],

@@ -1,5 +1,6 @@
 import { Wanted } from "@prosody/domain/Acquisition/Wanted.view";
 import { WantedFormat } from "@prosody/domain/Acquisition/WantedFormat";
+import { AuthorId } from "@prosody/domain/Library/Author.id";
 import { Shelf } from "@prosody/domain/Library/Shelf.view";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { ReaderId, Role } from "@prosody/domain/Reader.id";
@@ -205,7 +206,7 @@ export const DEFAULT_SHELF_UI: ShelfUi = ShelfUi.make({
 	showAllOffline: false,
 });
 
-export const DeskTab = Schema.Literals(["wants", "grabs"]);
+export const DeskTab = Schema.Literals(["wants", "grabs", "watching"]);
 
 export type DeskTab = typeof DeskTab.Type;
 
@@ -277,6 +278,7 @@ export const ConfirmAction = UiSchema.TaggedEnum({
 	Withdraw: { work: Schema.String, title: Schema.String },
 	Abandon: { grab: Schema.String, title: Schema.String },
 	Release: { grab: Schema.String, title: Schema.String },
+	UnwatchAuthor: { author: AuthorId, name: Schema.String },
 	RevokeSession: { id: Schema.String, deviceName: Schema.String },
 	RevokeInvite: { id: Schema.String, role: Role },
 	RemoveReader: { id: Schema.String, displayName: Schema.String },
@@ -347,6 +349,25 @@ export const EMPTY_DESK_SEARCH: DeskSearch = DeskSearch.make({
 	format: "both",
 	asked: [],
 	isManualOpen: false,
+});
+
+export const ReleaseRef = Schema.Struct({
+	author: AuthorId,
+	key: Schema.String,
+});
+
+export type ReleaseRef = typeof ReleaseRef.Type;
+
+export const DeskReleases = Schema.Struct({
+	asked: Schema.Array(Schema.String),
+	dismissing: Schema.Array(Schema.String),
+});
+
+export type DeskReleases = typeof DeskReleases.Type;
+
+export const NO_DESK_RELEASES: DeskReleases = DeskReleases.make({
+	asked: [],
+	dismissing: [],
 });
 
 export const GrabMove = Schema.Literals(["resume", "abandon", "release"]);

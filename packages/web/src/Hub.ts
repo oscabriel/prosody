@@ -506,6 +506,7 @@ export const hubUpdate = (
 					wants: {},
 					catalogue: {},
 					grabs: {},
+					watches: {},
 				})),
 			}),
 		FailedWatchWanted: ({ reason }) =>

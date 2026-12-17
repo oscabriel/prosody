@@ -17,13 +17,13 @@ Architecture, invariants and edge cases for the desk, `packages/domain/src/Acqui
 
 ### Route, UI and ids
 
-- The desk lives at `/desk` ([`packages/web/src/Route.ts`](../../packages/web/src/Route.ts), [`packages/web/src/Desk.ts`](../../packages/web/src/Desk.ts)), sharing the app shell and design tokens in [`packages/web/src/styles/tokens.css`](../../packages/web/src/styles/tokens.css) with the shelf. Wants and grabs are switched client-side on the single route (`deskUi.tab`), and **Withdraw**, **Abandon** and **Release** open a confirmation dialog before dispatching their commands (`RequestedConfirm` in [`packages/web/src/Main.ts`](../../packages/web/src/Main.ts)).
-- The search box asks `GET /catalogue/search?q=` on submit ([`packages/web/src/DeskSearch.ts`](../../packages/web/src/DeskSearch.ts), [`packages/web/src/CatalogueQueries.ts`](../../packages/web/src/CatalogueQueries.ts)). Choosing an author searches for their name. [ADR 0060](../adr/0060-catalogue-search-and-release-hygiene.md) covers where the answers come from.
+- The desk lives at `/desk` ([`packages/web/src/Route.ts`](../../packages/web/src/Route.ts), [`packages/web/src/Desk.ts`](../../packages/web/src/Desk.ts)), sharing the app shell and design tokens in [`packages/web/src/styles/tokens.css`](../../packages/web/src/styles/tokens.css) with the shelf. Wants, grabs and watched authors are switched client-side on the single route (`deskUi.tab`), and **Withdraw**, **Abandon**, **Release** and **Stop watching** open a confirmation dialog before dispatching their commands (`RequestedConfirm` in [`packages/web/src/Main.ts`](../../packages/web/src/Main.ts)).
+- The search box asks `GET /catalogue/search?q=` on submit ([`packages/web/src/DeskSearch.ts`](../../packages/web/src/DeskSearch.ts), [`packages/web/src/CatalogueQueries.ts`](../../packages/web/src/CatalogueQueries.ts)). Choosing an author opens their author page. [ADR 0060](../adr/0060-catalogue-search-and-release-hygiene.md) and [ADR 0061](../adr/0061-author-pages-from-one-source.md) cover where the answers come from.
 - `catalogueMatcherOf` ([`packages/web/src/CatalogueMatch.ts`](../../packages/web/src/CatalogueMatch.ts)) gives each result one of four states: on the shelf in both editions, on the shelf in one, already wanted, or available. The desk offers no action until the shelf and the wants have both loaded, because it could not tell a new book from one it has. While a want is being sent, its button reads **Adding…** and ignores further clicks.
 - The two-field form is behind **Enter title and author manually** and behaves as before: one field is enough to search, and both are needed to grab.
 - `MintWork` in [`packages/web/src/DeskUpdate.ts`](../../packages/web/src/DeskUpdate.ts) generates `WorkId` values as `w-` followed by 12 random lowercase hex digits (`crypto.getRandomValues(new Uint8Array(6))`).
 - `WorkId` ([`packages/domain/src/Library/Work.id.ts`](../../packages/domain/src/Library/Work.id.ts)) validates `/^w-[a-z0-9]+$/u`. Invalid ids are rejected by the Api and fall through to `AppRoute.NotFound` on `/read/<work>`.
-- The desk subscribes to the `Wanted` view ([`packages/domain/src/Acquisition/Wanted.view.ts`](../../packages/domain/src/Acquisition/Wanted.view.ts)), which folds `Want`, `Work` and `Grab` under the single `SHELF` key (`"main"`).
+- The desk subscribes to the `Wanted` view ([`packages/domain/src/Acquisition/Wanted.view.ts`](../../packages/domain/src/Acquisition/Wanted.view.ts)), which folds `Want`, `Work`, `Grab` and `AuthorWatch` under the single `SHELF` key (`"main"`).
 
 ### Wanted formats and fulfillment
 
@@ -34,6 +34,12 @@ Changing the choice starts a fresh search and leaves existing grabs alone. A cho
 When the press reports `PayloadShelved`, `Fulfilling` counts the new edition immediately. If another work owns the shelfmark, the policy also counts that holder's existing editions. For example, an audiobook shelved alongside an existing EPUB fulfills a want for both. The next library walk reports `EditionShelved` to `Arriving`, which updates the want keyed by the work on the shelf. Repeated reports leave the recorded editions unchanged.
 
 Each search checks the work and any known holder. Withdrawing and wanting the same work again retains the holder and checks its editions afresh. A search result for a book on the shelf is wanted under that book's id, as are **Want ebook** and **Want audiobook** on the shelf. A want entered by hand always has a fresh id, so matching title and author alone won't connect it to a book already on the shelf.
+
+### Watched authors
+
+An admin watches an author from the author page. The press looks for new books once a day, and the desk's **Watching** tab lists them as **Out now** or **Upcoming** ([`packages/web/src/Watched.ts`](../../packages/web/src/Watched.ts), [`packages/web/src/Watches.ts`](../../packages/web/src/Watches.ts), [ADR 0062](../adr/0062-author-watches-surface-new-releases-only.md)).
+
+**Find offers** on a new release sends `WantBook` with the format chosen beside the search box, or only the missing edition of a book already on the shelf, and then `DismissAuthorRelease` once the want is accepted. Searching then runs as it does for any want, and you still choose the offer to grab. Neither the press nor any policy sends `WantBook` or `GrabRelease` for a new release.
 
 ### Want aggregate and search lifecycle
 

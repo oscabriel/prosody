@@ -49,4 +49,6 @@ Prosody uses a small, consistent vocabulary throughout the app and these docs. T
 | Device | The editable name of a signed-in browser or app session, shown on your nightstand and reading places. |
 | Desk | The admin-only screen where books you want are listed and followed to the shelf. |
 | Author page | The admin-only screen that lists one author's books by series, with buttons to add them to your wants. |
+| Author watch | A request to be shown an author's new books. Prosody checks for them once a day. |
+| New release | A book by a watched author that the catalogue listed after the watch began, shown on the desk until you dismiss it or find offers for it. |
 | Want | A book on the desk list. |

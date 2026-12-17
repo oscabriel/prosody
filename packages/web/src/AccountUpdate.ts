@@ -349,6 +349,7 @@ export const confirmedAction = AccountSectionsDef.update(
 						$.combine(closingConfirm, revokingInvite(id)),
 					RemoveReader: ({ id }) =>
 						$.combine(closingConfirm, removingReader(id)),
+					UnwatchAuthor: () => $.evolve({ confirm: Option.none() }),
 					Realign: () => $.evolve({ confirm: Option.none() }),
 					Remake: () => $.evolve({ confirm: Option.none() }),
 					RemoveCopy: () => $.evolve({ confirm: Option.none() }),

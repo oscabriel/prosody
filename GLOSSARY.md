@@ -236,6 +236,14 @@ _Avoid_: Requests, downloads page, queue
 The admin-only web view (`packages/web/src/Author.ts`) at `/desk/author/<id>` that lists one author's books by series, then standalone books, then compilations and extras. Each book shows whether it is wanted or on the shelf. Its books (`AuthorBibliography` in `packages/domain/src/Library/Catalogue.ts`) come from an outside catalogue and are never stored in the model.
 _Avoid_: Bibliography page, author profile
 
+**Author watch**:
+The `AuthorWatch` aggregate (`packages/domain/src/Acquisition/AuthorWatch.aggregate.ts`), keyed by the catalogue's `AuthorId` and shared by every admin. It remembers the books already listed when the watch began, so the press can record the ones that appear later.
+_Avoid_: Follow, subscription, author alert
+
+**New release**:
+A book (`DiscoveredWork` in `packages/domain/src/Acquisition/RecordAuthorReleases.command.ts`) that appeared in the catalogue after an author watch began. It is **Out now** or **Upcoming**, and stays on the desk's **Watching** tab until you dismiss it or find offers for it. It is not a want, and not a `Release` in an indexer's offers.
+_Avoid_: Discovery, alert, offer
+
 **Want**:
 The `Want` aggregate (`packages/domain/src/Acquisition/Want.aggregate.ts`), keyed by the `WorkId` the book will have. A want can start with just a title or an author. A request with neither is an empty search (`EmptySearch`).
 _Avoid_: Request, wishlist item

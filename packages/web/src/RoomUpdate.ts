@@ -648,6 +648,7 @@ const executeConfirm = (
 		Withdraw: (): Step => [room, []],
 		Abandon: (): Step => [room, []],
 		Release: (): Step => [room, []],
+		UnwatchAuthor: (): Step => [room, []],
 		RevokeSession: (): Step => [room, []],
 		RevokeInvite: (): Step => [room, []],
 		RemoveReader: (): Step => [room, []],

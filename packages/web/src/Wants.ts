@@ -1,8 +1,10 @@
 import type { AbandonGrab as AbandonGrabCommand } from "@prosody/domain/Acquisition/AbandonGrab.command";
+import type { DismissAuthorRelease as DismissAuthorReleaseCommand } from "@prosody/domain/Acquisition/DismissAuthorRelease.command";
 import type { GrabRelease as GrabReleaseCommand } from "@prosody/domain/Acquisition/GrabRelease.command";
 import type { ReleasePayload as ReleasePayloadCommand } from "@prosody/domain/Acquisition/ReleasePayload.command";
 import type { ResumeGrab as ResumeGrabCommand } from "@prosody/domain/Acquisition/ResumeGrab.command";
 import type { SearchAgain as SearchAgainCommand } from "@prosody/domain/Acquisition/SearchAgain.command";
+import type { UnwatchAuthor as UnwatchAuthorCommand } from "@prosody/domain/Acquisition/UnwatchAuthor.command";
 import type { WantBook as WantBookCommand } from "@prosody/domain/Acquisition/WantBook.command";
 import type { WantedFormat } from "@prosody/domain/Acquisition/WantedFormat";
 import type { WithdrawWant as WithdrawWantCommand } from "@prosody/domain/Acquisition/WithdrawWant.command";
@@ -170,10 +172,12 @@ export const withdrawing = (work: string) =>
 type DeskFailure = Failure<
 	| typeof AbandonGrabCommand
 	| typeof CorrectTitleCommand
+	| typeof DismissAuthorReleaseCommand
 	| typeof GrabReleaseCommand
 	| typeof ReleasePayloadCommand
 	| typeof ResumeGrabCommand
 	| typeof SearchAgainCommand
+	| typeof UnwatchAuthorCommand
 	| typeof WantBookCommand
 	| typeof WithdrawWantCommand
 >;

@@ -5,7 +5,7 @@ import type {
 } from "@prosody/domain/Acquisition/Wanted.view";
 import type { WantedFormat } from "@prosody/domain/Acquisition/WantedFormat";
 import type { Recording } from "@prosody/domain/Library/Metadata.external";
-import { Option } from "effect";
+import { Match, Option } from "effect";
 import { Head } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { makeTabs } from "effect/ui/kit";
@@ -96,6 +96,20 @@ import {
 	wantStatusOf,
 } from "./WantStatus.ts";
 import type { Edition, WantStatus } from "./WantStatus.ts";
+import {
+	newReleasesOf,
+	newReleasesSummaryOf,
+	watchingView,
+} from "./Watched.ts";
+import {
+	answeredDismissal,
+	answeredReleaseWant,
+	changedHub,
+	clickedDismissRelease,
+	clickedFindRelease,
+	mintedRelease,
+	unwatching,
+} from "./Watches.ts";
 
 export {
 	DESK_TAB_ID,
@@ -658,6 +672,28 @@ const activityView = (h: H, hub: HubShared, model: DeskPageModel) => {
 	);
 };
 
+const releasesStripView = (h: H, hub: HubShared, model: DeskPageModel) => {
+	const summary = Option.match(hub.wanted, {
+		onNone: () => "",
+		onSome: ({ watches }) => newReleasesSummaryOf(watches),
+	});
+
+	return (
+		summary !== "" &&
+		model.deskUi.tab === "wants" &&
+		h.div
+			.class("activity-strip")
+			.children(
+				h.span.children(summary),
+				h.button
+					.attrs({ type: "button", "aria-label": "View new releases" })
+					.class("btn btn-ghost btn-sm")
+					.on("click", DeskPageMessage.ClickedViewWatching())
+					.children("View →")
+			)
+	);
+};
+
 const labelOf = (name: string, count: Option.Option<number>): string =>
 	Option.match(count, {
 		onNone: () => name,
@@ -728,6 +764,12 @@ const grabsPanelView = (h: H, hub: HubShared) =>
 		onSome: ({ grabs }) => grabsView(h, grabs, hub.isOnline),
 	});
 
+const watchingPanelView = (h: H, hub: HubShared, model: DeskPageModel) =>
+	Option.match(hub.wanted, {
+		onNone: () => [unopenedView(h, hub)],
+		onSome: ({ watches }) => watchingView(h, hub, model, watches),
+	});
+
 const offlineView = (h: H, hub: HubShared) =>
 	!hub.isOnline &&
 	offlineBannerView(
@@ -739,10 +781,25 @@ const offlineView = (h: H, hub: HubShared) =>
 const statusOf = (hub: HubShared, model: DeskPageModel): string =>
 	Option.match(hub.wanted, {
 		onNone: () => (hub.isOnline ? "Opening the desk" : "Can't reach the desk"),
-		onSome: ({ wants, grabs }) =>
-			model.deskUi.tab === "wants"
-				? `${countedOf(Object.keys(wants).length, "book", "books")} wanted`
-				: countedOf(Object.keys(grabs).length, "grab", "grabs"),
+		onSome: ({ wants, grabs, watches }) =>
+			Match.value(model.deskUi.tab).pipe(
+				Match.when(
+					"wants",
+					() =>
+						`${countedOf(Object.keys(wants).length, "book", "books")} wanted`
+				),
+				Match.when("grabs", () =>
+					countedOf(Object.keys(grabs).length, "grab", "grabs")
+				),
+				Match.when("watching", () =>
+					countedOf(
+						newReleasesOf(watches).length,
+						"new release",
+						"new releases"
+					)
+				),
+				Match.exhaustive
+			),
 	});
 
 const busyOf = (isBusy: boolean) => (isBusy ? "true" : "false");
@@ -774,6 +831,11 @@ const adminDeskView = (
 		({ grabs }) => Object.keys(grabs).length
 	);
 
+	const watchCount = Option.map(
+		hub.wanted,
+		({ watches }) => Object.keys(watches).length
+	);
+
 	return DeskTabs(h, {
 		props: {
 			value: tab,
@@ -799,6 +861,7 @@ const adminDeskView = (
 				problemView(h, model),
 				searchResultsView(h, hub, model, found),
 				activityView(h, hub, model),
+				releasesStripView(h, hub, model),
 				h.div.class("desk-tabs-row").children(
 					deskTabs
 						.list(h.div.class("segmented"))
@@ -819,7 +882,15 @@ const adminDeskView = (
 								})
 								.id(DESK_TAB_ID.grabs)
 								.attr("aria-controls", PANEL_ID.grabs)
-								.children(labelOf("Grabs", grabCount))
+								.children(labelOf("Grabs", grabCount)),
+							deskTabs
+								.tab({
+									element: h.button.class("segmented-btn"),
+									value: "watching",
+								})
+								.id(DESK_TAB_ID.watching)
+								.attr("aria-controls", PANEL_ID.watching)
+								.children(labelOf("Watching", watchCount))
 						),
 					h.span
 						.class("sr-only")
@@ -831,6 +902,9 @@ const adminDeskView = (
 					wantsView(h, hub, model)
 				),
 				panelView(h, tab, "grabs", isOpening).children(grabsPanelView(h, hub)),
+				panelView(h, tab, "watching", isOpening).children(
+					watchingPanelView(h, hub, model)
+				),
 				confirmDialogView(h, {
 					action: model.confirm,
 					onConfirm: DeskPageMessage.ConfirmedAction(),
@@ -856,6 +930,8 @@ const confirmedAction = DeskPageDef.update("ConfirmedAction", ($) =>
 					$.combine(closingConfirm, movingGrab(grab, "abandon")),
 				Release: ({ grab }) =>
 					$.combine(closingConfirm, movingGrab(grab, "release")),
+				UnwatchAuthor: ({ author, name }) =>
+					$.combine(closingConfirm, unwatching(author, name)),
 				Realign: () => $.evolve({ confirm: Option.none() }),
 				Remake: () => $.evolve({ confirm: Option.none() }),
 				RemoveCopy: () => $.evolve({ confirm: Option.none() }),
@@ -920,6 +996,16 @@ export const DeskPage = DeskPageDef.make({
 			$.evolve({ deskUi: (ui) => ({ ...ui, tab: "grabs" as const }) }).run(
 				FocusOnDesk.make({ id: DESK_TAB_ID.grabs })
 			),
+		ClickedViewWatching: ($) =>
+			$.evolve({ deskUi: (ui) => ({ ...ui, tab: "watching" as const }) }).run(
+				FocusOnDesk.make({ id: DESK_TAB_ID.watching })
+			),
+		ClickedFindRelease: clickedFindRelease,
+		MintedRelease: mintedRelease,
+		AnsweredReleaseWant: answeredReleaseWant,
+		ClickedDismissRelease: clickedDismissRelease,
+		AnsweredDismissal: answeredDismissal,
+		ChangedHub: changedHub,
 		RequestedConfirm: ($, { action }) =>
 			$.evolve({ confirm: Option.some(action) }),
 		ConfirmedAction: confirmedAction,

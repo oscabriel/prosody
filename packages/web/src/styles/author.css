@@ -29,6 +29,15 @@
 	margin: var(--space-1) 0 0;
 }
 
+.author-watch {
+	margin-top: var(--space-3);
+}
+
+.author-watch .btn[aria-disabled="true"] {
+	opacity: 0.45;
+	cursor: progress;
+}
+
 .author-bio {
 	max-width: 62ch;
 	margin: var(--space-3) 0 0;
@@ -66,6 +75,12 @@
 
 .author-group .catalogue-book {
 	scroll-margin-top: calc(var(--topbar-h) + var(--space-4));
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+	.author-watch .btn {
+		min-height: var(--target-min);
+	}
 }
 
 @media (max-width: 639px) {

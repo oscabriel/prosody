@@ -1,5 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
+import {
+	NotWatching,
+	UnwatchAuthor as UnwatchAuthorCommand,
+} from "@prosody/domain/Acquisition/UnwatchAuthor.command";
 import { WantBook as WantBookCommand } from "@prosody/domain/Acquisition/WantBook.command";
+import { WatchAuthor as WatchAuthorCommand } from "@prosody/domain/Acquisition/WatchAuthor.command";
 import { AuthorId } from "@prosody/domain/Library/Author.id";
 import type {
 	AuthorBibliography,
@@ -16,12 +21,21 @@ import { AuthorPage, AuthorPageMessage } from "../src/Author.ts";
 import { INITIAL_AUTHOR_PAGE, MintAuthorWork } from "../src/AuthorUpdate.ts";
 import type { AuthorPageModel } from "../src/AuthorUpdate.ts";
 import { AuthorProblem, ReadAuthorAgain } from "../src/CatalogueQueries.ts";
-import { FocusIfLost, FocusPage } from "../src/Dom.ts";
+import { FocusIfLost, FocusOn, FocusPage } from "../src/Dom.ts";
 import { AuthorTarget, HubKey, HubRequest } from "../src/HubContract.ts";
 import type { HubShared } from "../src/HubContract.ts";
-import { failureOf, WantBook, WantBookOutcome } from "../src/Prosody.ts";
+import { ConfirmAction } from "../src/Model.ts";
+import {
+	failureOf,
+	UnwatchAuthor,
+	UnwatchAuthorOutcome,
+	WantBook,
+	WantBookOutcome,
+	WatchAuthor,
+	WatchAuthorOutcome,
+} from "../src/Prosody.ts";
 import { AppRoute, Nav } from "../src/Route.ts";
-import { HideBrokenCover } from "../src/Ui.ts";
+import { ConfirmBackdrop, HideBrokenCover } from "../src/Ui.ts";
 import { hubSharedAs, RECEIPT } from "./Fixtures.ts";
 import { adminAda, readerBea } from "./Readers.ts";
 
@@ -94,7 +108,7 @@ const atPage: HubShared = hubSharedAs(adminAda, {
 		syncs: {},
 		copies: {},
 	}),
-	wanted: Option.some({ wants: {}, catalogue: {}, grabs: {} }),
+	wanted: Option.some({ wants: {}, catalogue: {}, grabs: {}, watches: {} }),
 });
 
 const wantingIt = (hub: HubShared, title: string): HubShared => ({
@@ -113,6 +127,7 @@ const wantingIt = (hub: HubShared, title: string): HubShared => ({
 		},
 		catalogue: {},
 		grabs: {},
+		watches: {},
 	}),
 });
 
@@ -357,6 +372,7 @@ describe("an author's page", () => {
 
 			s.loaded("bibliography", banks)
 				.expectMount(HideBrokenCover())
+				.expectMount(ConfirmBackdrop())
 				.expect(HtmlLocator.role("heading", { name: AUTHOR, level: 1 }))
 				.toExist()
 				.expect(HtmlLocator.role("region", { name: "Culture" }))
@@ -393,6 +409,7 @@ describe("an author's page", () => {
 
 			s.loaded("bibliography", banks)
 				.expectMount(HideBrokenCover())
+				.expectMount(ConfirmBackdrop())
 				.expect(button("Show more"))
 				.toHaveAttributes({ "aria-expanded": "false" })
 				.click(button("Show more"))
@@ -412,6 +429,7 @@ describe("an author's page", () => {
 
 			s.loaded("bibliography", banks)
 				.expectMount(HideBrokenCover())
+				.expectMount(ConfirmBackdrop())
 				.expect(button("Adding: The Algebraist"))
 				.toHaveAttributes({ "aria-disabled": "true" });
 		})
@@ -433,6 +451,7 @@ describe("an author's page", () => {
 
 			s.loaded("bibliography", banks)
 				.expectMount(HideBrokenCover())
+				.expectMount(ConfirmBackdrop())
 				.shared(HubKey, { ...atPage, isOnline: false })
 				.expect(button("Find offers: The Algebraist"))
 				.toBeDisabled();
@@ -451,6 +470,7 @@ describe("an author's page", () => {
 
 			s.loaded("bibliography", aliased)
 				.expectMount(HideBrokenCover())
+				.expectMount(ConfirmBackdrop())
 				.expect(button("Find audiobook: The Player of Games"))
 				.toExist()
 				.click(button("Find audiobook: The Player of Games"))
@@ -535,6 +555,227 @@ describe("an author's page", () => {
 				.expectExact(ReadAuthorAgain.make({ target: BY_ID }), FocusPage.make())
 				.resolve(ReadAuthorAgain, Component.noop)
 				.resolve(FocusPage, Component.noop);
+		})
+	);
+});
+
+const watchingIt: HubShared = {
+	...atPage,
+	wanted: Option.some({
+		wants: {},
+		catalogue: {},
+		grabs: {},
+		watches: {
+			[BANKS]: {
+				name: AUTHOR,
+				aliases: [],
+				image: banks.image,
+				watchedAt: 0,
+				discovered: [],
+			},
+		},
+	}),
+};
+
+const reply = { commandId: "s:1", reply: undefined, receipt: RECEIPT };
+
+const UNWATCH = ConfirmAction.UnwatchAuthor({ author: BANKS, name: AUTHOR });
+
+const watchButton = Locator.attr("id", "watch-author-btn");
+
+describe("watching an author", () => {
+	it.effect("sends what is already listed, so only later books are new", () =>
+		Effect.gen(function* () {
+			const s = yield* pageStory();
+
+			s.loaded("bibliography", banks)
+				.send(AuthorPageMessage.ClickedWatch())
+				.expectExact(
+					WatchAuthor.make({
+						input: {
+							author: BANKS,
+							name: AUTHOR,
+							aliases: [],
+							image: banks.image,
+							knownKeys: [
+								"key-Consider Phlebas",
+								"key-The Player of Games",
+								"key-Use of Weapons",
+								"key-The Algebraist",
+								"key-The Culture Box Set",
+							],
+							knownTitles: [
+								"consider phlebas",
+								"the player of games",
+								"use of weapons",
+								"the algebraist",
+								"the culture box set",
+							],
+						},
+					})
+				)
+				.keepPending(WatchAuthor)
+				.send(AuthorPageMessage.ClickedWatch());
+
+			s.resolve(WatchAuthor, WatchAuthorOutcome.Succeeded(reply)).sent(
+				HubKey,
+				toast(`Watching ${AUTHOR} for new releases`)
+			);
+
+			assert.isTrue(Option.isSome(s.model.watching));
+
+			s.shared(HubKey, watchingIt).expectNone();
+
+			assert.isTrue(Option.isNone(s.model.watching));
+		})
+	);
+
+	it.effect("asks before it stops, and returns to the button", () =>
+		Effect.gen(function* () {
+			const s = yield* pageStory(watchingIt);
+
+			s.loaded("bibliography", banks)
+				.send(AuthorPageMessage.ClickedStopWatching())
+				.expectNone();
+
+			assert.deepStrictEqual(s.model.confirm, Option.some(UNWATCH));
+
+			s.send(AuthorPageMessage.CancelledConfirm())
+				.expectExact(FocusOn.make({ id: "watch-author-btn" }))
+				.resolve(FocusOn, Component.noop);
+
+			assert.isTrue(Option.isNone(s.model.confirm));
+
+			s.send(AuthorPageMessage.ClickedStopWatching())
+				.send(AuthorPageMessage.ConfirmedAction())
+				.expectExact(
+					FocusOn.make({ id: "watch-author-btn" }),
+					UnwatchAuthor.make({ input: { author: BANKS } })
+				)
+				.resolve(FocusOn, Component.noop)
+				.resolve(UnwatchAuthor, UnwatchAuthorOutcome.Succeeded(reply))
+				.sent(HubKey, toast(`Stopped watching ${AUTHOR}`))
+				.shared(HubKey, atPage)
+				.expectNone();
+
+			assert.isTrue(Option.isNone(s.model.watching));
+		})
+	);
+
+	it.effect("sends nothing when the connection dropped while it asked", () =>
+		Effect.gen(function* () {
+			const s = yield* pageStory(watchingIt);
+
+			s.loaded("bibliography", banks)
+				.send(AuthorPageMessage.ClickedStopWatching())
+				.shared(HubKey, { ...watchingIt, isOnline: false })
+				.send(AuthorPageMessage.ConfirmedAction())
+				.expectExact(FocusOn.make({ id: "watch-author-btn" }))
+				.sent(HubKey, toast("Can't reach the desk, so nothing was sent."))
+				.resolve(FocusOn, Component.noop);
+
+			assert.isTrue(Option.isNone(s.model.confirm));
+			assert.isTrue(Option.isNone(s.model.watching));
+		})
+	);
+
+	it.effect("sends nothing offline, and says so", () =>
+		Effect.gen(function* () {
+			const s = yield* pageStory();
+
+			s.loaded("bibliography", banks)
+				.shared(HubKey, { ...atPage, isOnline: false })
+				.send(AuthorPageMessage.ClickedWatch())
+				.sent(HubKey, toast("Can't reach the desk, so nothing was sent."))
+				.expectNone();
+		})
+	);
+
+	it.effect("frees the button when the watch was not sent", () =>
+		Effect.gen(function* () {
+			const s = yield* pageStory();
+
+			s.loaded("bibliography", banks)
+				.send(AuthorPageMessage.ClickedWatch())
+				.resolve(
+					WatchAuthor,
+					WatchAuthorOutcome.Failed({
+						commandId: "s:1",
+						failure: failureOf(WatchAuthorCommand).Unknown(),
+					})
+				)
+				.sent(HubKey, NOT_SENT)
+				.sent(HubKey, HubRequest.LostConnection());
+
+			assert.isTrue(Option.isNone(s.model.watching));
+		})
+	);
+
+	it.effect("says nothing when another admin stopped watching first", () =>
+		Effect.gen(function* () {
+			const s = yield* pageStory(watchingIt);
+
+			s.loaded("bibliography", banks)
+				.send(AuthorPageMessage.ClickedStopWatching())
+				.send(AuthorPageMessage.ConfirmedAction())
+				.resolve(FocusOn, Component.noop)
+				.resolve(
+					UnwatchAuthor,
+					UnwatchAuthorOutcome.Failed({
+						commandId: "s:1",
+						failure: failureOf(UnwatchAuthorCommand).Rejected({
+							rejection: new NotWatching(),
+						}),
+					})
+				)
+				.expectNone();
+
+			assert.deepStrictEqual(s.current.sent, []);
+			assert.isTrue(Option.isNone(s.model.watching));
+		})
+	);
+
+	it.effect("is a button that says whether they are watched", () =>
+		Effect.gen(function* () {
+			const s = yield* pageScene();
+
+			s.loaded("bibliography", banks)
+				.expectMount(HideBrokenCover())
+				.expectMount(ConfirmBackdrop())
+				.expect(watchButton)
+				.toHaveText("Watch author")
+				.expect(watchButton)
+				.toBeDisabled(false)
+				.shared(HubKey, { ...atPage, isOnline: false })
+				.expect(watchButton)
+				.toBeDisabled()
+				.shared(HubKey, { ...atPage, shelf: Option.none(), hasAnswered: false })
+				.expect(watchButton)
+				.toBeDisabled()
+				.shared(HubKey, watchingIt)
+				.expect(watchButton)
+				.toHaveText("Watching")
+				.click(watchButton)
+				.expect(
+					HtmlLocator.role("heading", { name: `Stop watching ${AUTHOR}?` })
+				)
+				.toExist();
+		})
+	);
+
+	it.effect("is marked busy until the desk has answered", () =>
+		Effect.gen(function* () {
+			const s = yield* pageScene(atPage, {
+				watching: Option.some({ author: BANKS, name: AUTHOR, isWatched: true }),
+			});
+
+			s.loaded("bibliography", banks)
+				.expectMount(HideBrokenCover())
+				.expectMount(ConfirmBackdrop())
+				.expect(watchButton)
+				.toHaveAttributes({ "aria-disabled": "true" })
+				.click(watchButton)
+				.expectNone();
 		})
 	);
 });

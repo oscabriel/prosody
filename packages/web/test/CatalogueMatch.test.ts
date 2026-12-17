@@ -53,7 +53,7 @@ const hubWith = ({ shelf, wants = {}, catalogue = {} }: Standing): HubShared =>
 			syncs: {},
 			copies: {},
 		}),
-		wanted: Option.some({ wants, catalogue, grabs: {} }),
+		wanted: Option.some({ wants, catalogue, grabs: {}, watches: {} }),
 	});
 
 const matched = (standing: Standing, title = TITLE, author = AUTHOR) =>

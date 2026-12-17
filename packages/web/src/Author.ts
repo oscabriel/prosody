@@ -10,15 +10,22 @@ import type { Html } from "effect/ui/html";
 
 import {
 	answeredWant,
+	answeredWatch,
 	AuthorPageDef,
 	AuthorPageMessage,
 	authorWorkIdOf,
+	cancelledConfirm,
 	changedHub,
 	clickedFindOffers,
 	clickedReadAgain,
+	clickedStopWatching,
+	clickedWatch,
+	confirmedAction,
 	INITIAL_AUTHOR_PAGE,
+	isWatchedIn,
 	mintedAuthorWork,
 	resolvedAuthor,
+	WATCH_AUTHOR_ID,
 } from "./AuthorUpdate.ts";
 import type { AuthorPageModel } from "./AuthorUpdate.ts";
 import { catalogueMatcherOf, isLibraryReady } from "./CatalogueMatch.ts";
@@ -36,7 +43,12 @@ import { AuthorTarget } from "./HubContract.ts";
 import type { HubShared } from "./HubContract.ts";
 import { isAdmin } from "./Readers.ts";
 import { deskPath } from "./Route.ts";
-import { adminsOnlyView, emptyStateView, offlineBannerView } from "./Ui.ts";
+import {
+	adminsOnlyView,
+	confirmDialogView,
+	emptyStateView,
+	offlineBannerView,
+} from "./Ui.ts";
 
 export {
 	AuthorPageMessage,
@@ -218,11 +230,36 @@ const countedIn = ({
 	standalone.length +
 	extras.length;
 
-const headerView = (
+const watchView = (
 	h: H,
-	page: AuthorBibliography,
+	{ id, name }: AuthorBibliography,
 	{ hub, model }: Listing
 ) => {
+	const isWatched = isWatchedIn(hub, id);
+
+	return h.div.class("author-watch").children(
+		h.button
+			.id(WATCH_AUTHOR_ID)
+			.attrs({
+				type: "button",
+				title: isWatched ? `Stop watching ${name}` : undefined,
+				"aria-haspopup": isWatched ? "dialog" : undefined,
+				"aria-disabled": Option.isSome(model.watching) ? "true" : undefined,
+			})
+			.class("btn btn-secondary btn-sm")
+			.disabled(!(hub.isOnline && isLibraryReady(hub)))
+			.on(
+				"click",
+				isWatched
+					? AuthorPageMessage.ClickedStopWatching()
+					: AuthorPageMessage.ClickedWatch()
+			)
+			.children(isWatched ? "Watching" : "Watch author")
+	);
+};
+
+const headerView = (h: H, page: AuthorBibliography, listing: Listing) => {
+	const { hub, model } = listing;
 	const count = countedIn(page);
 
 	return h.header.class("author-header").children(
@@ -236,6 +273,7 @@ const headerView = (
 				.class("page-count author-tally")
 				.attr("role", "status")
 				.children(countOf(count, "book", "books")),
+			watchView(h, page, listing),
 			bioView(h, page.bio, model.isBioOpen),
 			count > 0 &&
 				formatPickerView(h, {
@@ -282,7 +320,12 @@ const pageView = (
 				title: "No books listed",
 				body: "The catalogue knows this author but lists none of their books. Search for a title at the desk instead.",
 				action: [],
-			})
+			}),
+		confirmDialogView(h, {
+			action: model.confirm,
+			onConfirm: AuthorPageMessage.ConfirmedAction(),
+			onCancel: AuthorPageMessage.CancelledConfirm(),
+		})
 	);
 };
 
@@ -412,6 +455,11 @@ export const AuthorPage = AuthorPageDef.make({
 		ClickedFindOffers: clickedFindOffers,
 		MintedAuthorWork: mintedAuthorWork,
 		AnsweredWant: answeredWant,
+		ClickedWatch: clickedWatch,
+		ClickedStopWatching: clickedStopWatching,
+		ConfirmedAction: confirmedAction,
+		CancelledConfirm: cancelledConfirm,
+		AnsweredWatch: answeredWatch,
 	},
 	head: ({ props, queries }) => {
 		const found = AuthorTarget.guards.ById(props.target)

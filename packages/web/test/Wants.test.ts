@@ -68,6 +68,7 @@ const wanted: typeof WantedState.Type = {
 		},
 	},
 	grabs: {},
+	watches: {},
 };
 
 const EMMA = WorkId.make("w-00000000e44a");
@@ -90,6 +91,7 @@ const emmaWanted = (
 	},
 	catalogue: wanted.catalogue,
 	grabs: {},
+	watches: {},
 });
 
 const atDesk: HubShared = hubSharedAs(adminAda, {
@@ -328,7 +330,7 @@ describe("the desk", () => {
 		);
 
 		expect(model.wanted).toStrictEqual(
-			Option.some({ wants: {}, catalogue: {}, grabs: {} })
+			Option.some({ wants: {}, catalogue: {}, grabs: {}, watches: {} })
 		);
 	});
 });

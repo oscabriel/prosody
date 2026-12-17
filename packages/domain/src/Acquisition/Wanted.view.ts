@@ -6,7 +6,9 @@ import { SHELF, ShelfName } from "../Library/Shelf.view.ts";
 import { Shelfmark } from "../Library/Shelfmark.ts";
 import { Work } from "../Library/Work.aggregate.ts";
 import { asAdmin, Forbidden, Session } from "../Session.middleware.ts";
+import { AuthorWatch } from "./AuthorWatch.aggregate.ts";
 import { Grab } from "./Grab.aggregate.ts";
+import { DiscoveredWork, promoting } from "./RecordAuthorReleases.command.ts";
 import { Release } from "./Release.ts";
 import { Want } from "./Want.aggregate.ts";
 import {
@@ -58,10 +60,25 @@ export const GrabbedRelease = Schema.Struct({
 
 export type GrabbedRelease = typeof GrabbedRelease.Type;
 
+export const WatchedAuthor = Schema.Struct({
+	name: Schema.String,
+	aliases: Schema.Array(Schema.String).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed([]))
+	),
+	image: Schema.NullOr(Schema.String),
+	watchedAt: Schema.Finite,
+	discovered: Schema.Array(DiscoveredWork),
+});
+
+export type WatchedAuthor = typeof WatchedAuthor.Type;
+
 const State = Schema.Struct({
 	wants: Schema.Record(Schema.String, WantedBook),
 	catalogue: Schema.Record(Schema.String, Catalogued),
 	grabs: Schema.Record(Schema.String, GrabbedRelease).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed({}))
+	),
+	watches: Schema.Record(Schema.String, WatchedAuthor).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed({}))
 	),
 });
@@ -92,14 +109,31 @@ const changedGrab = (
 		: { ...desk, grabs: { ...desk.grabs, [grab]: change(grabbed) } };
 };
 
+const changedWatch = (
+	desk: State,
+	author: string,
+	change: (watched: WatchedAuthor) => WatchedAuthor
+): State => {
+	const watched = desk.watches[author];
+
+	return watched === undefined
+		? desk
+		: { ...desk, watches: { ...desk.watches, [author]: change(watched) } };
+};
+
 export class Wanted extends Domain.View("Wanted", {
-	from: [Want, Work, Grab],
+	from: [Want, Work, Grab, AuthorWatch],
 	key: ShelfName,
 	middleware: [Session],
 	rejects: [Forbidden],
-	keyOf: { Want: () => SHELF, Work: () => SHELF, Grab: () => SHELF },
+	keyOf: {
+		Want: () => SHELF,
+		Work: () => SHELF,
+		Grab: () => SHELF,
+		AuthorWatch: () => SHELF,
+	},
 	state: State,
-	initial: { wants: {}, catalogue: {}, grabs: {} },
+	initial: { wants: {}, catalogue: {}, grabs: {}, watches: {} },
 	evolve: {
 		BookWanted: (desk, e, { source, at }) => ({
 			...desk,
@@ -274,6 +308,39 @@ export class Wanted extends Domain.View("Wanted", {
 			...desk,
 			grabs: Record.remove(desk.grabs, source.id),
 		}),
+		AuthorWatched: (desk, e, { source, at }) => ({
+			...desk,
+			watches: {
+				...desk.watches,
+				[source.id]: {
+					name: e.name,
+					aliases: e.aliases,
+					image: e.image,
+					watchedAt: DateTime.toEpochMillis(at),
+					discovered: [],
+				},
+			},
+		}),
+		AuthorUnwatched: (desk, _e, { source }) => ({
+			...desk,
+			watches: Record.remove(desk.watches, source.id),
+		}),
+		AuthorReleaseDismissed: (desk, e, { source }) =>
+			changedWatch(desk, source.id, (watched) => ({
+				...watched,
+				discovered: watched.discovered.filter(({ key }) => key !== e.key),
+			})),
+		AuthorReleasesRecorded: (desk, e, { source, at }) =>
+			changedWatch(desk, source.id, (watched) => ({
+				...watched,
+				discovered: [
+					...promoting(watched.discovered, e.promoted),
+					...e.additions.map((work) => ({
+						...work,
+						seenAt: DateTime.toEpochMillis(at),
+					})),
+				],
+			})),
 	},
 }) {}
 

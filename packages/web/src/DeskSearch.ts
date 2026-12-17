@@ -319,9 +319,9 @@ interface Offered {
 	readonly isAsked: boolean;
 }
 
-const viewWantView = (h: H, book: CatalogueBook, work: string) =>
+export const viewWantView = (h: H, title: string, work: string) =>
 	h.button
-		.attrs({ type: "button", "aria-label": `View want: ${book.title}` })
+		.attrs({ type: "button", "aria-label": `View want: ${title}` })
 		.class("btn btn-ghost btn-sm")
 		.on("click", DeskPageMessage.ClickedViewWant({ work }))
 		.children("View want");
@@ -360,7 +360,7 @@ const bookView = (h: H, offered: Offered) => {
 						title: book.title,
 						author: book.author,
 					}),
-					wantedView: (work) => [viewWantView(h, book, work)],
+					wantedView: (work) => [viewWantView(h, book.title, work)],
 				})
 			)
 		);

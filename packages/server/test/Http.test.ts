@@ -16,6 +16,9 @@ const COMMANDS = [
 	"ResumeGrab",
 	"AbandonGrab",
 	"ReleasePayload",
+	"WatchAuthor",
+	"UnwatchAuthor",
+	"DismissAuthorRelease",
 	"RealignNarration",
 	"RemakeCopy",
 	"KeepPlace",
@@ -34,6 +37,14 @@ describe("the reader's HTTP API", () => {
 	it("publishes a live watch of each view", () => {
 		for (const view of VIEWS) {
 			expect(paths[`/${view}/{key}/watch`]?.get).toBeDefined();
+		}
+	});
+
+	it("keeps what is for the press alone off the list", () => {
+		const published = Object.keys(paths);
+
+		for (const name of ["WatchedAuthors", "RecordAuthorReleases"]) {
+			expect(published.filter((path) => path.includes(name))).toStrictEqual([]);
 		}
 	});
 

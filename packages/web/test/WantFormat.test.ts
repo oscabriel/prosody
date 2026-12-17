@@ -40,6 +40,7 @@ const wantedWith = (book: WantedBook): typeof WantedState.Type => ({
 	wants: { [PIRANESI]: book },
 	catalogue: {},
 	grabs: {},
+	watches: {},
 });
 
 const shelfWith = (

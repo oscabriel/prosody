@@ -1,8 +1,10 @@
+import { comparableTitles } from "@prosody/domain/Acquisition/KnownWorks";
 import type { WantBook as WantBookCommand } from "@prosody/domain/Acquisition/WantBook.command";
 import { WantedFormat } from "@prosody/domain/Acquisition/WantedFormat";
 import { AuthorId } from "@prosody/domain/Library/Author.id";
+import type { AuthorBibliography } from "@prosody/domain/Library/Catalogue";
 import { WorkId } from "@prosody/domain/Library/Work.id";
-import { Effect, Match, Option, Schema } from "effect";
+import { Effect, Match, Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -19,9 +21,18 @@ import {
 	ResolveAuthorQuery,
 } from "./CatalogueQueries.ts";
 import { freshWorkId } from "./DeskUpdate.ts";
-import { FocusIfLost, FocusPage } from "./Dom.ts";
+import { FocusIfLost, FocusOn, FocusPage } from "./Dom.ts";
 import { AuthorTarget, HubKey, HubRequest } from "./HubContract.ts";
-import { WantBook, WantBookOutcome } from "./Prosody.ts";
+import type { HubShared } from "./HubContract.ts";
+import { ConfirmAction } from "./Model.ts";
+import {
+	UnwatchAuthor,
+	UnwatchAuthorOutcome,
+	WantBook,
+	WantBookOutcome,
+	WatchAuthor,
+	WatchAuthorOutcome,
+} from "./Prosody.ts";
 import type { Failure } from "./Prosody.ts";
 import { isAdmin } from "./Readers.ts";
 import { deskPath, Nav } from "./Route.ts";
@@ -42,6 +53,14 @@ const Asked = Schema.Struct({
 
 type Asked = typeof Asked.Type;
 
+const WatchChange = Schema.Struct({
+	author: AuthorId,
+	name: Schema.String,
+	isWatched: Schema.Boolean,
+});
+
+type WatchChange = typeof WatchChange.Type;
+
 export const AuthorPageProps = Schema.Struct({ target: AuthorTarget });
 
 export type AuthorPageProps = typeof AuthorPageProps.Type;
@@ -52,6 +71,8 @@ export const AuthorPageModel = Schema.Struct({
 	hasLoaded: Schema.Boolean,
 	isBioOpen: Schema.Boolean,
 	isExtrasOpen: Schema.Boolean,
+	watching: Schema.Option(WatchChange),
+	confirm: Schema.Option(ConfirmAction),
 });
 
 export type AuthorPageModel = typeof AuthorPageModel.Type;
@@ -62,6 +83,8 @@ export const INITIAL_AUTHOR_PAGE: AuthorPageModel = {
 	hasLoaded: false,
 	isBioOpen: false,
 	isExtrasOpen: false,
+	watching: Option.none(),
+	confirm: Option.none(),
 };
 
 export const AuthorPageMessage = UiSchema.TaggedEnum({
@@ -78,6 +101,14 @@ export const AuthorPageMessage = UiSchema.TaggedEnum({
 		book: Asked,
 		format: WantedFormat,
 		outcome: WantBookOutcome,
+	},
+	ClickedWatch: {},
+	ClickedStopWatching: {},
+	ConfirmedAction: {},
+	CancelledConfirm: {},
+	AnsweredWatch: {
+		change: WatchChange,
+		outcome: Schema.Union([WatchAuthorOutcome, UnwatchAuthorOutcome]),
 	},
 });
 
@@ -154,7 +185,20 @@ export const resolvedAuthor = AuthorPageDef.update(
 		$.run(Nav.Author.replace({ params: { author } }).pipe(Command.asNoop))
 );
 
-export const changedHub = AuthorPageDef.update("ChangedHub", ($) => {
+export const WATCH_AUTHOR_ID = "watch-author-btn";
+
+export const isWatchedIn = (hub: HubShared, author: AuthorId): boolean =>
+	Option.exists(hub.wanted, ({ watches }) => watches[author] !== undefined);
+
+const settlingWatch = AuthorPageDef.update(($) =>
+	$.evolve({
+		watching: Option.filter(
+			({ author, isWatched }) => isWatchedIn($.reads.hub, author) !== isWatched
+		),
+	})
+);
+
+const settlingAsked = AuthorPageDef.update(($) => {
 	if ($.model.asked.length === 0) {
 		return $.model;
 	}
@@ -178,6 +222,10 @@ export const changedHub = AuthorPageDef.update("ChangedHub", ($) => {
 				...settled.map(({ key }) => focusRow(key))
 			);
 });
+
+export const changedHub = AuthorPageDef.update("ChangedHub", ($) =>
+	$.combine(settlingWatch, settlingAsked)
+);
 
 export const clickedReadAgain = AuthorPageDef.update("ClickedReadAgain", ($) =>
 	$.reads.hub.isOnline
@@ -291,4 +339,147 @@ export const answeredWant = AuthorPageDef.update(
 			Succeeded: () => $.set($.model).send(HubKey, addedToast(book, format)),
 			Failed: ({ failure }) => $.combine(wantFailed(book, failure)),
 		})
+);
+
+const worksOf = ({ series, standalone, extras }: AuthorBibliography) => [
+	...series.flatMap(({ works }) => works),
+	...standalone,
+	...extras,
+];
+
+const watchOf = (page: AuthorBibliography) => {
+	const works = worksOf(page);
+
+	return {
+		author: page.id,
+		name: page.name,
+		aliases: page.aliases,
+		image: page.image,
+		knownKeys: works.map(({ key }) => key),
+		knownTitles: comparableTitles(works.map(({ title }) => title)),
+	};
+};
+
+const answering = (change: WatchChange) =>
+	Command.map(
+		(
+			outcome: typeof UnwatchAuthorOutcome.Type | typeof WatchAuthorOutcome.Type
+		) => AuthorPageMessage.AnsweredWatch({ change, outcome })
+	);
+
+export const clickedWatch = AuthorPageDef.update("ClickedWatch", ($) => {
+	const { hub } = $.reads;
+
+	if (!hub.isOnline) {
+		return $.set($.model).send(HubKey, toastOf(SHELF_WANT_OFFLINE));
+	}
+
+	if (
+		!isAdmin(hub) ||
+		!isLibraryReady(hub) ||
+		Option.isSome($.model.watching)
+	) {
+		return $.model;
+	}
+
+	return Option.match(AsyncResult.value($.queries.bibliography), {
+		onNone: () => $.model,
+		onSome: (page) => {
+			const change = { author: page.id, name: page.name, isWatched: true };
+
+			return isWatchedIn(hub, page.id)
+				? $.model
+				: $.evolve({ watching: Option.some(change) }).run(
+						WatchAuthor.make({ input: watchOf(page) }).pipe(answering(change))
+					);
+		},
+	});
+});
+
+export const clickedStopWatching = AuthorPageDef.update(
+	"ClickedStopWatching",
+	($) =>
+		Option.match(AsyncResult.value($.queries.bibliography), {
+			onNone: () => $.model,
+			onSome: ({ id, name }) =>
+				$.reads.hub.isOnline && Option.isNone($.model.watching)
+					? $.evolve({
+							confirm: Option.some(
+								ConfirmAction.UnwatchAuthor({ author: id, name })
+							),
+						})
+					: $.model,
+		})
+);
+
+const closingConfirm = AuthorPageDef.update(($) =>
+	$.evolve({ confirm: Option.none() }).run(
+		FocusOn.make({ id: WATCH_AUTHOR_ID })
+	)
+);
+
+const unwatching = (author: AuthorId, name: string) =>
+	AuthorPageDef.update(($) => {
+		const change = { author, name, isWatched: false };
+
+		return $.reads.hub.isOnline
+			? $.evolve({ watching: Option.some(change) }).run(
+					UnwatchAuthor.make({ input: { author } }).pipe(answering(change))
+				)
+			: $.set($.model).send(HubKey, toastOf(SHELF_WANT_OFFLINE));
+	});
+
+export const confirmedAction = AuthorPageDef.update("ConfirmedAction", ($) =>
+	Option.match(
+		Option.filter($.model.confirm, ConfirmAction.guards.UnwatchAuthor),
+		{
+			onNone: () => $.combine(closingConfirm),
+			onSome: ({ author, name }) =>
+				$.combine(closingConfirm, unwatching(author, name)),
+		}
+	)
+);
+
+export const cancelledConfirm = AuthorPageDef.update("CancelledConfirm", ($) =>
+	$.combine(closingConfirm)
+);
+
+export const WATCH_REFUSED = "Not sent: the desk refused it.";
+
+export const answeredWatch = AuthorPageDef.update(
+	"AnsweredWatch",
+	($, { change: { name, isWatched }, outcome }) => {
+		const freed = $.evolve({ watching: Option.none() });
+
+		return Match.value(outcome).pipe(
+			Match.tagsExhaustive({
+				Succeeded: () =>
+					$.set($.model).send(
+						HubKey,
+						toastOf(
+							isWatched
+								? `Watching ${name} for new releases`
+								: `Stopped watching ${name}`
+						)
+					),
+				Failed: ({ failure }) =>
+					Match.value(failure).pipe(
+						Match.tagsExhaustive({
+							Rejected: ({ rejection }) =>
+								Predicate.isTagged(rejection, "NotWatching")
+									? freed
+									: freed.send(HubKey, toastOf(WATCH_REFUSED)),
+							Denied: () =>
+								freed
+									.send(HubKey, toastOf(SHELF_WANT_NOT_SENT))
+									.send(HubKey, HubRequest.RequestedRecheck()),
+							Unknown: () =>
+								freed
+									.send(HubKey, toastOf(SHELF_WANT_NOT_SENT))
+									.send(HubKey, HubRequest.LostConnection()),
+						})
+					),
+			})
+		);
+	}
 );

@@ -26,7 +26,7 @@ The policy that tells a want which edition its grab put on the shelf and which w
 A want that still needs a title or author. You can browse its offers, but the desk refuses a grab (`IncompleteBook`) until you supply both.
 
 **Release**:
-One upload of a book listed on a tracker, as the Indexer returns it (id, indexer, title, kind, size, seeders, publish date, info page and download link).
+One upload of a book listed on a tracker, as the Indexer returns it (id, indexer, title, kind, size, seeders, publish date, info page and download link). Distinct from a **New release** in the [root glossary](../../GLOSSARY.md), which is a newly published book from a watched author.
 _Avoid_: Torrent, result, hit
 
 **Offer**:

@@ -126,6 +126,7 @@ const wantingDesk = hubShared(
 			},
 			catalogue: {},
 			grabs: {},
+			watches: {},
 		}),
 	})
 );
@@ -731,6 +732,7 @@ const grabbingDesk = hubShared(
 					"arrived"
 				),
 			},
+			watches: {},
 		}),
 	})
 );

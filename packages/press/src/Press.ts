@@ -7,11 +7,13 @@ import { AlignRequest } from "@prosody/domain/Narration/Aligner.external";
 import { PressApi } from "@prosody/domain/PressApi.api";
 import { CopyRequest } from "@prosody/domain/Reading/Copier.external";
 import { editionToCopy } from "@prosody/domain/Reading/CopyEdition.command";
+import { Catalogue } from "@prosody/server/Catalogue";
 import { API_ALIAS, Front, PRESS_ALIAS } from "@prosody/server/Front";
 import { GrabTorrents } from "@prosody/server/GrabTorrents";
 import {
 	copiesOnHost,
 	downloadsOnHost,
+	hardcoverApiKeyOnHost,
 	libraryOnHost,
 	pressUser,
 } from "@prosody/server/Host";
@@ -26,6 +28,7 @@ import {
 	Layer,
 	Option,
 	Queue,
+	Redacted,
 	Ref,
 	Schedule,
 } from "effect";
@@ -36,6 +39,7 @@ import {
 	HttpServerResponse,
 } from "effect/http";
 
+import { watchAuthors } from "./AuthorWatch.ts";
 import { isCopy, Pending } from "./Pending.ts";
 import { COPIES, LIBRARY, ReadingCopies } from "./ReadingCopies.ts";
 import type { Book } from "./Stacks.ts";
@@ -69,8 +73,9 @@ const PressLive = Layer.mergeAll(
 	Stacks.layer,
 	ReadingCopies.layer,
 	Pending.layer,
-	GrabTorrents.layer
-).pipe(Layer.provide(Digest.layerWebCrypto));
+	GrabTorrents.layer,
+	Catalogue.layer
+).pipe(Layer.provide([Digest.layerWebCrypto, FetchHttpClient.layer]));
 
 const freshConnections = Effect.provideService(FetchHttpClient.RequestInit, {
 	keepalive: false,
@@ -83,6 +88,7 @@ export default class Press extends Docker.Service<Press>()(
 		const front = yield* Front;
 		const image = yield* PressImage;
 		const downloads = yield* downloadsOnHost;
+		const hardcoverKey = yield* hardcoverApiKeyOnHost;
 
 		const fetched =
 			downloads === ""
@@ -104,6 +110,7 @@ export default class Press extends Docker.Service<Press>()(
 				PROSODY_SOURCE: yield* sourceFingerprint,
 				PROSODY_DATABASE_URL: database.url,
 				PROSODY_ALIGNER_MODELS: "/models",
+				HARDCOVER_API_KEY: Redacted.make(hardcoverKey),
 			},
 			networks: [{ name: front.name }, ...clusterNetworks],
 			volumes: [
@@ -120,6 +127,7 @@ export default class Press extends Docker.Service<Press>()(
 		const last = yield* Ref.make(Option.none<Report>());
 		const pending = yield* Pending;
 		const grabTorrents = yield* GrabTorrents;
+		const catalogue = yield* Catalogue;
 
 		yield* Effect.orDie(QBittorrentSettings);
 
@@ -327,6 +335,23 @@ export default class Press extends Docker.Service<Press>()(
 			).pipe(
 				Effect.catchCause(Effect.logWarning),
 				Effect.repeat(Schedule.spaced("1 minute")),
+				Effect.asVoid,
+				freshConnections
+			)
+		);
+
+		yield* host.run(
+			Effect.sleep("5 minutes").pipe(
+				Effect.andThen(
+					persistently(
+						Effect.scoped(
+							Effect.flatMap(model, (press) => watchAuthors(press, catalogue))
+						)
+					).pipe(
+						Effect.catchCause(Effect.logWarning),
+						Effect.repeat(Schedule.spaced("24 hours"))
+					)
+				),
 				Effect.asVoid,
 				freshConnections
 			)
