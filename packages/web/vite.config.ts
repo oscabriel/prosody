@@ -93,13 +93,6 @@ export default defineConfig(({ mode }) => {
 		},
 	};
 
-	const host = loadEnv(mode, import.meta.dirname, "").CADDY_DEV_HOST ?? "";
-
-	if (host !== "") {
-		server.allowedHosts = ["localhost", "127.0.0.1", host];
-		server.ws = { clientPort: 443, host, protocol: "wss" };
-	}
-
 	return {
 		plugins: [
 			themeBoot(),

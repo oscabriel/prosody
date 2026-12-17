@@ -20,7 +20,7 @@ Prosody deploys to a Docker Swarm host with `pnpm run deploy --yes` (preview cha
 | `/assets/<file>` | Hashed build assets | `public, max-age=31536000, immutable` ([ADR 0034](adr/0034-built-files-kept-a-year.md)) |
 | `/worker.js`, `/manifest.webmanifest`, top-level `.png` icons | File from `/page/` | `no-cache` |
 
-For local UI work, `pnpm --filter @prosody/web dev` binds `127.0.0.1:3022`. If you serve it behind Caddy on a private host name, set `CADDY_DEV_HOST` in `packages/web/.env` so Vite adds it to `allowedHosts` and points HMR at `wss` on port 443 ([`packages/web/vite.config.ts`](../packages/web/vite.config.ts)). The dev server proxies `/api`, `/auth`, `/copies` and `/catalogue` to the relay, with each entry written as `{ target: api }` rather than a bare string: Vite sets `changeOrigin: true` for string targets and rewrites the `Host` header, causing `isCrossSite` ([`packages/server/src/Session.ts`](../packages/server/src/Session.ts)) to reject requests carrying an `Origin` header (such as sign-in, writes and WebSocket upgrades) because `Origin` and `Host` no longer match.
+For local UI work, `pnpm --filter @prosody/web dev` binds `127.0.0.1:3022`. The dev server proxies `/api`, `/auth`, `/copies` and `/catalogue` to the relay, with each entry written as `{ target: api }` rather than a bare string: Vite sets `changeOrigin: true` for string targets and rewrites the `Host` header, causing `isCrossSite` ([`packages/server/src/Session.ts`](../packages/server/src/Session.ts)) to reject requests carrying an `Origin` header (such as sign-in, writes and WebSocket upgrades) because `Origin` and `Host` no longer match.
 
 ### Alchemy lifecycle traps
 
