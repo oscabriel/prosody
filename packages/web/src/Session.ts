@@ -11,6 +11,11 @@ import {
 } from "./AuthCommands.ts";
 import { andThen, doing, lostConnection, stay } from "./Connection.ts";
 import type { HubCommand, HubNext } from "./Connection.ts";
+import {
+	ClearPrivateData,
+	SyncWorkerReader,
+	withoutPrivateCopies,
+} from "./DeviceCopies.ts";
 import { HubMessage } from "./HubContract.ts";
 import type { HubModel, RoomReport } from "./HubContract.ts";
 import { AuthState } from "./Model.ts";
@@ -156,7 +161,12 @@ export const signedIn = (
 	const placesCommands = isDeferred ? [] : ownCommands;
 
 	return andThen(
-		doing(next, SaveReader.make({ user }), ...placesCommands),
+		doing(
+			next,
+			SaveReader.make({ user }),
+			SyncWorkerReader.make({ reader: Option.some(user.id) }),
+			...placesCommands
+		),
 		guard
 	);
 };
@@ -174,10 +184,15 @@ export const signedOut = (model: HubModel, me: Me): HubNext =>
 				savedReader: Option.none(),
 				placesReader: Option.none(),
 				places: {},
+				copies: withoutPrivateCopies(model.copies),
+				copying: Option.none(),
 				nightstand: Option.none(),
 				wanted: Option.none(),
+				imports: Option.none(),
+				importMeta: {},
 			},
-			ForgetReader.make()
+			ForgetReader.make(),
+			ClearPrivateData.make({ keepReader: Option.none() })
 		),
 		guard
 	);
@@ -224,7 +239,21 @@ export const signOut = (model: HubModel): HubNext =>
 			);
 
 export const signedOutHere = (model: HubModel): HubNext =>
-	doing(model, LeaveSignedOut.make());
+	doing(
+		{
+			...model,
+			savedReader: Option.none(),
+			placesReader: Option.none(),
+			places: {},
+			copies: withoutPrivateCopies(model.copies),
+			copying: Option.none(),
+			nightstand: Option.none(),
+			wanted: Option.none(),
+			imports: Option.none(),
+			importMeta: {},
+		},
+		LeaveSignedOut.make()
+	);
 
 const isSignedOutReason = (reason: string): boolean => reason === "SignedOut";
 

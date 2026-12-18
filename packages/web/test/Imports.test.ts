@@ -1,0 +1,1119 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+	importOf,
+	PersonalWorkId,
+	workIdOfPersonal,
+} from "@prosody/domain/Import/Import.id";
+import type {
+	ImportDisplayMeta,
+	StagedImport,
+} from "@prosody/domain/Import/ImportMeta";
+import type { PersonalImportEntry } from "@prosody/domain/Import/Imports.view";
+import { Shelfmark } from "@prosody/domain/Library/Shelfmark";
+import { WorkId } from "@prosody/domain/Library/Work.id";
+import { ReaderId } from "@prosody/domain/Reader.id";
+import { Effect, Option, Schema } from "effect";
+import { Router } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
+
+import { savedLastRoom, saveLastRoom } from "../src/Appearance.ts";
+import { savedCopiesFor } from "../src/DeviceCopies.ts";
+import {
+	appView,
+	hubShared,
+	hubUpdate,
+	panelBesideOf,
+	screenOf,
+	toastOverOf,
+} from "../src/Hub.ts";
+import type { HubParts } from "../src/Hub.ts";
+import {
+	HUB_RECEIVES,
+	HubKey,
+	HubMessage,
+	HubModel,
+	HubShared,
+	RoomReport,
+} from "../src/HubContract.ts";
+import { ImportApiError } from "../src/ImportApi.ts";
+import { App } from "../src/Main.ts";
+import { AuthState, Book, DeviceCopy } from "../src/Model.ts";
+import type { AuthUser, Flags, Me } from "../src/Model.ts";
+import {
+	cacheOf,
+	isPrivateCache,
+	privateCacheOf,
+	recordOf,
+} from "../src/OnDevice.ts";
+import { clearPrivateDeviceData } from "../src/PrivateDevice.ts";
+import { outcomeOfCall } from "../src/Prosody.ts";
+import { RoomPage } from "../src/Room.ts";
+import { isAlone, isPreparing } from "../src/Rooms.ts";
+import { AppRoute } from "../src/Route.ts";
+import { ShelfPage } from "../src/Shelf.ts";
+import {
+	booksOf,
+	chipsOf,
+	listedBooks,
+	nightstandBooks,
+} from "../src/ShelfBooks.ts";
+import { entryOf, roomOf } from "../src/Steps.ts";
+import {
+	appTestLayers,
+	CARL,
+	flagsAs,
+	hubModelAs,
+	hubSharedAs,
+	memoryStorage,
+	navigationLog,
+	RECEIPT,
+	signedOutHubModel,
+	textContents,
+} from "./Fixtures.ts";
+import { adminAda, readerBea } from "./Readers.ts";
+
+const ESSAY_WORK = PersonalWorkId.make("w-p0123456789ab");
+
+const ESSAY_ID = workIdOfPersonal(ESSAY_WORK);
+
+const POST_WORK = PersonalWorkId.make("w-pabcdef012345");
+
+const POST_ID = workIdOfPersonal(POST_WORK);
+
+const ADA_ID = ReaderId.make(adminAda.id);
+
+const BEA_ID = ReaderId.make(readerBea.id);
+
+const DeviceCopyJson = Schema.fromJsonString(DeviceCopy);
+
+const ESSAY_ENTRY: PersonalImportEntry = {
+	work: ESSAY_WORK,
+	format: "markdown",
+	kind: "article",
+	status: "ready",
+	revision: "rev-1",
+	sections: 1,
+	sentences: 12,
+	bytes: 2048,
+	error: null,
+	createdAt: 1000,
+	updatedAt: 1000,
+};
+
+const POST_ENTRY: PersonalImportEntry = {
+	work: POST_WORK,
+	format: "text",
+	kind: "post",
+	status: "importing",
+	revision: null,
+	sections: 0,
+	sentences: 0,
+	bytes: 512,
+	error: null,
+	createdAt: 2000,
+	updatedAt: 2000,
+};
+
+const ESSAY_META: ImportDisplayMeta = {
+	work: ESSAY_WORK,
+	title: "On Walking Far",
+	byline: "Clara Reed",
+	source: "Field Notes",
+	excerpt: "Walking clears the mind.",
+	language: "en",
+	format: "markdown",
+	kind: "article",
+	revision: "rev-1",
+	sections: 1,
+	sentences: 12,
+	bytes: 2048,
+	createdAt: 1000,
+	updatedAt: 1000,
+};
+
+const STAGED_ESSAY: StagedImport = {
+	uploadId: "up-1",
+	work: ESSAY_WORK,
+	importId: importOf(BEA_ID, ESSAY_WORK),
+	format: "markdown",
+	kind: "article",
+	bytes: 64,
+	digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	preview: {
+		title: "On Walking Far",
+		byline: "Clara Reed",
+		source: "Field Notes",
+		excerpt: "Walking clears the mind.",
+		language: "en",
+		format: "markdown",
+		kind: "article",
+		sections: 1,
+		sentences: 3,
+	},
+};
+
+const SHARED_SHELF = {
+	works: {
+		[CARL]: {
+			title: "Dungeon Crawler Carl",
+			author: "Matt Dinniman",
+			shelfmark: Shelfmark.make("dinniman/carl"),
+			text: true,
+			audio: true,
+			pages: false,
+		},
+	},
+	syncs: {
+		[CARL]: { state: "synced" as const, note: "" },
+	},
+	copies: {},
+};
+
+const meAs = (user: Option.Option<AuthUser>): Me => ({
+	user,
+	session: Option.none(),
+	setupRequired: false,
+	localAuth: true,
+	oidc: Option.none(),
+});
+
+const propsWith = (flags: Flags) =>
+	Effect.map(Router.props(AppRoute), ({ route }) => ({ route, flags }));
+
+const urlNow = Effect.map(Router.Router, (router) => router.location().url);
+
+interface Named {
+	readonly name: string;
+}
+
+const namesOf = (commands: ReadonlyArray<Named>) =>
+	commands.map((command) => command.name);
+
+const keyOfRequest = (request: RequestInfo | URL): string =>
+	request instanceof Request ? request.url : String(request);
+
+const tick = async () => {
+	await Promise.resolve();
+};
+
+const makeMemoryCache = (entries: Map<string, Response>): Cache => ({
+	add: async () => {
+		await tick();
+	},
+	addAll: async () => {
+		await tick();
+	},
+	delete: async (request) => {
+		await tick();
+
+		return entries.delete(keyOfRequest(request));
+	},
+	keys: async () => {
+		await tick();
+
+		return [...entries.keys()].map((url) => new Request(url));
+	},
+	match: async (request) => {
+		await tick();
+
+		return entries.get(keyOfRequest(request))?.clone();
+	},
+	matchAll: async () => {
+		await tick();
+
+		return [];
+	},
+	put: async (request, response) => {
+		await tick();
+		entries.set(keyOfRequest(request), response);
+	},
+});
+
+const installMemoryCaches = () => {
+	const stores = new Map<string, Map<string, Response>>();
+
+	const storage: CacheStorage = {
+		delete: async (name) => {
+			await tick();
+
+			return stores.delete(name);
+		},
+		has: async (name) => {
+			await tick();
+
+			return stores.has(name);
+		},
+		keys: async () => {
+			await tick();
+
+			return [...stores.keys()];
+		},
+		match: async (request) => {
+			await tick();
+
+			const key = keyOfRequest(request);
+			let found: Response | undefined;
+
+			for (const entries of stores.values()) {
+				const hit = entries.get(key);
+
+				if (hit !== undefined) {
+					found = hit.clone();
+					break;
+				}
+			}
+
+			return found;
+		},
+		open: async (name) => {
+			await tick();
+
+			const existing = stores.get(name);
+
+			if (existing !== undefined) {
+				return makeMemoryCache(existing);
+			}
+
+			const created = new Map<string, Response>();
+
+			stores.set(name, created);
+
+			return makeMemoryCache(created);
+		},
+	};
+
+	const previous = Object.getOwnPropertyDescriptor(globalThis, "caches");
+
+	Object.defineProperty(globalThis, "caches", {
+		value: storage,
+		configurable: true,
+		writable: true,
+	});
+
+	return {
+		storage,
+		restore: () => {
+			if (previous === undefined) {
+				Reflect.deleteProperty(globalThis, "caches");
+			} else {
+				Object.defineProperty(globalThis, "caches", previous);
+			}
+		},
+	};
+};
+
+const SeededHub = Html.component({
+	name: "Hub",
+	props: Schema.Struct({ model: HubModel }),
+	model: HubModel,
+	message: HubMessage,
+	restore: false,
+	shares: {
+		key: HubKey,
+		value: ({ model }) => hubShared(model),
+		schema: HubShared,
+		receives: HUB_RECEIVES,
+		collects: { schema: RoomReport },
+	},
+}).make({
+	init: ($) => $.props.model,
+	update: ($, message) => {
+		const next = hubUpdate($.model, message, $.collected);
+
+		return $.set(next.model).run(...next.commands);
+	},
+	parts: (p, model): HubParts => {
+		const shared = hubShared(model);
+
+		return {
+			shared,
+			screen: screenOf(shared),
+			toast: model.toast,
+			announcement: model.announcement,
+			over: toastOverOf(model.route, p.collected),
+			panel: panelBesideOf(p.collected),
+			toastBox: p.part("div", (b) => b),
+			toastAction: p.part("a", (b) =>
+				b.on("click", HubMessage.DismissedToast())
+			),
+			themeButton: p.part("button", (b) => b),
+		};
+	},
+});
+
+const seededShelfOf = (overrides: Partial<HubModel> = {}) =>
+	Html.component({
+		name: "SeededShelf",
+		props: Schema.Struct({}),
+		model: Schema.Null,
+		message: Schema.Never,
+		restore: false,
+	}).make({
+		init: () => null,
+		update: ($) => $.model,
+		view: (h) =>
+			SeededHub(h, {
+				key: "hub",
+				props: {
+					model: hubModelAs(readerBea, {
+						route: AppRoute.Shelf(),
+						hasAnswered: true,
+						shelf: Option.some(SHARED_SHELF),
+						imports: Option.some({ items: {} }),
+						...overrides,
+					}),
+				},
+				view: (hub) =>
+					appView(h, hub, {
+						shelf: () => [ShelfPage(h, { key: "shelf", props: {} })],
+						room: () => [],
+						desk: () => [],
+						author: () => [],
+						account: () => [],
+						auth: () => [],
+					}),
+			}),
+	});
+
+const seededRoomOf = (work: WorkId, overrides: Partial<HubModel> = {}) =>
+	Html.component({
+		name: "SeededRoom",
+		props: Schema.Struct({}),
+		model: Schema.Null,
+		message: Schema.Never,
+		restore: false,
+	}).make({
+		init: () => null,
+		update: ($) => $.model,
+		view: (h) =>
+			SeededHub(h, {
+				key: "hub",
+				props: {
+					model: hubModelAs(adminAda, {
+						route: AppRoute.Room({ params: { work } }),
+						hasAnswered: true,
+						shelf: Option.some(SHARED_SHELF),
+						imports: Option.some({ items: { [ESSAY_WORK]: ESSAY_ENTRY } }),
+						importMeta: { [ESSAY_WORK]: ESSAY_META },
+						...overrides,
+					}),
+				},
+				view: (hub) =>
+					appView(h, hub, {
+						shelf: () => [ShelfPage(h, { key: "shelf", props: {} })],
+						room: (target) => [
+							RoomPage(h, { key: `room:${target}`, props: { work: target } }),
+						],
+						desk: () => [],
+						author: () => [],
+						account: () => [],
+						auth: () => [],
+					}),
+			}),
+	});
+
+describe("personal imports on the shelf", () => {
+	it("joins imports with shared books, filters by kind and stays off the nightstand until opened", () => {
+		const shared = hubSharedAs(readerBea, {
+			shelf: Option.some(SHARED_SHELF),
+			imports: Option.some({
+				items: {
+					[ESSAY_WORK]: ESSAY_ENTRY,
+					[POST_WORK]: POST_ENTRY,
+				},
+			}),
+			importMeta: { [ESSAY_WORK]: ESSAY_META },
+		});
+
+		const books = booksOf(shared);
+		const essay = books.find((book) => book.id === ESSAY_ID);
+		const post = books.find((book) => book.id === POST_ID);
+
+		assert.strictEqual(books.length, 3);
+		assert.isDefined(essay);
+		assert.isTrue(essay.isPersonal);
+		assert.strictEqual(essay.title, "On Walking Far");
+		assert.strictEqual(essay.author, "Clara Reed");
+		assert.strictEqual(essay.state, "ready");
+		assert.deepStrictEqual(essay.importKind, Option.some("article"));
+		assert.isDefined(post);
+		assert.strictEqual(post.state, "copying");
+
+		const chips = new Set(chipsOf(books, "all").map((chip) => chip.filter));
+
+		assert.isTrue(chips.has("books"));
+		assert.isTrue(chips.has("articles"));
+		assert.isTrue(chips.has("posts"));
+		assert.isTrue(chips.has("documents"));
+
+		const articlesSift = {
+			isOnline: true,
+			shelfUi: {
+				query: "",
+				sort: "title" as const,
+				filter: "articles" as const,
+				showAllOffline: false,
+			},
+		};
+
+		assert.deepStrictEqual(
+			listedBooks(articlesSift, books).map((book) => book.id),
+			[ESSAY_ID]
+		);
+		assert.deepStrictEqual(nightstandBooks(articlesSift, books), []);
+
+		const libraryOnly = listedBooks(
+			{
+				isOnline: true,
+				shelfUi: {
+					query: "",
+					sort: "title",
+					filter: "books",
+					showAllOffline: false,
+				},
+			},
+			books
+		);
+
+		assert.deepStrictEqual(
+			libraryOnly.map((book) => book.id),
+			[CARL]
+		);
+
+		const byAuthor = listedBooks(
+			{
+				isOnline: true,
+				shelfUi: {
+					query: "Clara",
+					sort: "title",
+					filter: "all",
+					showAllOffline: false,
+				},
+			},
+			books
+		);
+
+		assert.deepStrictEqual(
+			byAuthor.map((book) => book.id),
+			[ESSAY_ID]
+		);
+	});
+});
+
+describe("account isolation and offline cache scoping", () => {
+	it.effect(
+		"returns only the signed-in reader's private kept copies and clears other accounts on switch or sign-out",
+		() =>
+			Effect.gen(function* () {
+				const memoryCaches = installMemoryCaches();
+				const store = memoryStorage();
+
+				const previousStorage = Object.getOwnPropertyDescriptor(
+					globalThis,
+					"localStorage"
+				);
+
+				Object.defineProperty(globalThis, "localStorage", {
+					value: store,
+					configurable: true,
+					writable: true,
+				});
+
+				try {
+					const carlJson = yield* Schema.encodeEffect(DeviceCopyJson)({
+						title: "Dungeon Crawler Carl",
+						author: "Matt Dinniman",
+						bytes: 100,
+					});
+
+					const adaJson = yield* Schema.encodeEffect(DeviceCopyJson)({
+						title: "Ada Essay",
+						author: "Clara Reed",
+						bytes: 50,
+					});
+
+					const beaJson = yield* Schema.encodeEffect(DeviceCopyJson)({
+						title: "Bea Post",
+						author: "Bea",
+						bytes: 40,
+					});
+
+					const sharedCache = yield* Effect.promise(
+						async () => await caches.open(cacheOf(CARL))
+					);
+
+					yield* Effect.promise(async () => {
+						await sharedCache.put(recordOf(CARL), new Response(carlJson));
+					});
+
+					const adaCache = yield* Effect.promise(
+						async () => await caches.open(privateCacheOf(ADA_ID, ESSAY_WORK))
+					);
+
+					yield* Effect.promise(async () => {
+						await adaCache.put(
+							recordOf(ESSAY_WORK, ADA_ID),
+							new Response(adaJson)
+						);
+					});
+
+					const beaCache = yield* Effect.promise(
+						async () => await caches.open(privateCacheOf(BEA_ID, POST_WORK))
+					);
+
+					yield* Effect.promise(async () => {
+						await beaCache.put(
+							recordOf(POST_WORK, BEA_ID),
+							new Response(beaJson)
+						);
+					});
+
+					const adaCopies = yield* savedCopiesFor(Option.some(ADA_ID));
+					const beaCopies = yield* savedCopiesFor(Option.some(BEA_ID));
+					const signedOutCopies = yield* savedCopiesFor(Option.none());
+
+					assert.deepStrictEqual(Object.keys(adaCopies).toSorted(), [
+						CARL,
+						ESSAY_WORK,
+					]);
+					assert.deepStrictEqual(Object.keys(beaCopies).toSorted(), [
+						CARL,
+						POST_WORK,
+					]);
+					assert.deepStrictEqual(Object.keys(signedOutCopies), [CARL]);
+
+					yield* saveLastRoom(ESSAY_ID);
+					yield* clearPrivateDeviceData(BEA_ID);
+
+					const afterSwitch = yield* Effect.promise(
+						async () => await caches.keys()
+					);
+
+					assert.isFalse(
+						afterSwitch.includes(privateCacheOf(ADA_ID, ESSAY_WORK))
+					);
+					assert.isTrue(
+						afterSwitch.includes(privateCacheOf(BEA_ID, POST_WORK))
+					);
+					assert.isTrue(afterSwitch.includes(cacheOf(CARL)));
+					assert.deepStrictEqual(yield* savedLastRoom, Option.none());
+
+					yield* saveLastRoom(CARL);
+					yield* clearPrivateDeviceData();
+
+					const afterSignOut = yield* Effect.promise(
+						async () => await caches.keys()
+					);
+
+					const appCache = yield* Effect.promise(
+						async () => await caches.open("app")
+					);
+
+					const storedReader = yield* Effect.promise(
+						async () => await appCache.match("/_prosody_active_reader")
+					);
+
+					assert.deepStrictEqual(afterSignOut.filter(isPrivateCache), []);
+					assert.isTrue(afterSignOut.includes(cacheOf(CARL)));
+					assert.isUndefined(storedReader);
+					assert.deepStrictEqual(yield* savedLastRoom, Option.some(CARL));
+				} finally {
+					memoryCaches.restore();
+
+					if (previousStorage === undefined) {
+						Reflect.deleteProperty(globalThis, "localStorage");
+					} else {
+						Object.defineProperty(globalThis, "localStorage", previousStorage);
+					}
+				}
+			})
+	);
+
+	it("clears imports, metadata and private copies on sign-out and cross-tab auth changes", () => {
+		const model = hubModelAs(readerBea, {
+			imports: Option.some({ items: { [ESSAY_WORK]: ESSAY_ENTRY } }),
+			importMeta: { [ESSAY_WORK]: ESSAY_META },
+			copies: {
+				[CARL]: { title: "Carl", author: "Matt", bytes: 10 },
+				[ESSAY_ID]: { title: "On Walking Far", author: "Clara", bytes: 5 },
+			},
+		});
+
+		const signedOut = hubUpdate(
+			model,
+			HubMessage.ReceivedMe({ me: meAs(Option.none()) }),
+			[]
+		);
+
+		assert.isTrue(AuthState.guards.SignedOut(signedOut.model.auth));
+		assert.deepStrictEqual(signedOut.model.imports, Option.none());
+		assert.deepStrictEqual(signedOut.model.importMeta, {});
+		assert.deepStrictEqual(Object.keys(signedOut.model.copies), [CARL]);
+		assert.isTrue(namesOf(signedOut.commands).includes("ClearPrivateData"));
+
+		const otherTabOutOnline = hubUpdate(
+			model,
+			HubMessage.OtherTabChangedAuth({ reader: null }),
+			[]
+		);
+
+		assert.deepStrictEqual(namesOf(otherTabOutOnline.commands), ["FetchMe"]);
+
+		const otherTabOutOffline = hubUpdate(
+			{
+				...model,
+				isOnline: false,
+				copying: Option.some({
+					work: ESSAY_ID,
+					title: "On Walking Far",
+					author: "Clara Reed",
+					done: 1,
+					of: 2,
+					problem: null,
+				}),
+			},
+			HubMessage.OtherTabChangedAuth({ reader: null }),
+			[]
+		);
+
+		assert.deepStrictEqual(otherTabOutOffline.model.imports, Option.none());
+		assert.deepStrictEqual(otherTabOutOffline.model.importMeta, {});
+		assert.deepStrictEqual(otherTabOutOffline.model.copying, Option.none());
+		assert.isTrue(
+			namesOf(otherTabOutOffline.commands).includes("LeaveSignedOut")
+		);
+
+		const alreadySignedOut = hubUpdate(
+			signedOutHubModel(),
+			HubMessage.OtherTabChangedAuth({ reader: null }),
+			[]
+		);
+
+		assert.deepStrictEqual(alreadySignedOut.commands, []);
+
+		const otherTabSwitch = hubUpdate(
+			model,
+			HubMessage.OtherTabChangedAuth({ reader: adminAda.id }),
+			[]
+		);
+
+		assert.deepStrictEqual(namesOf(otherTabSwitch.commands), ["FetchMe"]);
+	});
+
+	it("waits for removal confirmation before clearing metadata and prunes orphaned kept copies", () => {
+		const model = hubModelAs(readerBea, {
+			imports: Option.some({ items: { [ESSAY_WORK]: ESSAY_ENTRY } }),
+			importMeta: { [ESSAY_WORK]: ESSAY_META },
+			copies: {
+				[CARL]: { title: "Carl", author: "Matt", bytes: 10 },
+				[ESSAY_ID]: { title: "On Walking Far", author: "Clara", bytes: 5 },
+			},
+			copying: Option.some({
+				work: ESSAY_ID,
+				title: "On Walking Far",
+				author: "Clara",
+				done: 1,
+				of: 2,
+				problem: null,
+			}),
+		});
+
+		const stamped = hubUpdate(
+			model,
+			HubMessage.StampedRemoveImport({ target: ESSAY_WORK, at: 5000 }),
+			[]
+		);
+
+		assert.isDefined(stamped.model.importMeta[ESSAY_WORK]);
+		assert.isDefined(stamped.model.copies[ESSAY_ID]);
+		assert.deepStrictEqual(namesOf(stamped.commands), ["RemoveImport"]);
+
+		const rejected = hubUpdate(
+			stamped.model,
+			HubMessage.RemovedImportAnswered({
+				work: ESSAY_WORK,
+				failure: Option.some("Rejected"),
+			}),
+			[]
+		);
+
+		assert.isDefined(rejected.model.importMeta[ESSAY_WORK]);
+		assert.isDefined(rejected.model.copies[ESSAY_ID]);
+
+		const accepted = hubUpdate(
+			stamped.model,
+			HubMessage.RemovedImportAnswered({
+				work: ESSAY_WORK,
+				failure: Option.none(),
+			}),
+			[]
+		);
+
+		assert.isUndefined(accepted.model.importMeta[ESSAY_WORK]);
+		assert.isUndefined(accepted.model.copies[ESSAY_ID]);
+		assert.deepStrictEqual(accepted.model.copying, Option.none());
+		assert.deepStrictEqual(namesOf(accepted.commands), ["DropCopy"]);
+
+		const pruned = hubUpdate(
+			model,
+			HubMessage.ReceivedImports({
+				state: Option.some({ items: {} }),
+				cursor: 1,
+			}),
+			[]
+		);
+
+		assert.deepStrictEqual(Object.keys(pruned.model.copies), [CARL]);
+		assert.deepStrictEqual(pruned.model.copying, Option.none());
+		assert.deepStrictEqual(namesOf(pruned.commands), ["DropCopy"]);
+
+		const lateMeta = hubUpdate(
+			signedOutHubModel(),
+			HubMessage.ReceivedImportMeta({ items: { [ESSAY_WORK]: ESSAY_META } }),
+			[]
+		);
+
+		assert.deepStrictEqual(lateMeta.model.importMeta, {});
+	});
+});
+
+describe("private reading room metadata", () => {
+	it("resolves import title, byline and preparing state without shared shelf entries", () => {
+		const hub = hubSharedAs(readerBea, {
+			imports: Option.some({
+				items: {
+					[ESSAY_WORK]: ESSAY_ENTRY,
+					[POST_WORK]: POST_ENTRY,
+				},
+			}),
+			importMeta: { [ESSAY_WORK]: ESSAY_META },
+		});
+
+		assert.deepStrictEqual(
+			entryOf(hub, ESSAY_ID),
+			Option.some({
+				title: "On Walking Far",
+				author: "Clara Reed",
+			})
+		);
+		assert.isFalse(
+			isPreparing(hub, {
+				...roomOf(ESSAY_ID, false, 1),
+				book: Book.Unmade({ phase: "aligning" }),
+			})
+		);
+		assert.isTrue(
+			isPreparing(hub, {
+				...roomOf(POST_ID, false, 1),
+				book: Book.Unmade({ phase: "aligning" }),
+			})
+		);
+		assert.isFalse(isAlone(hub, ESSAY_ID));
+	});
+});
+
+const savedCommands: Array<string> = [];
+
+const uploadKeys: Array<string | null> = [];
+
+it.layer(
+	appTestLayers({
+		url: "/",
+		reader: {
+			perform: (command, commandId) => {
+				savedCommands.push(command.tag);
+
+				return outcomeOfCall(command, commandId, Effect.succeed(RECEIPT));
+			},
+		},
+		imports: {
+			upload: (input) =>
+				Effect.sync(() => {
+					uploadKeys.push(input.retryKey);
+
+					return STAGED_ESSAY;
+				}),
+			metadata: Effect.succeed({}),
+		},
+	}),
+	{ buildPerTest: true }
+)("Add to Prosody flow on the shelf", (test) => {
+	test.effect(
+		"previews pasted Markdown, preserves draft on back, and saves",
+		() =>
+			Effect.gen(function* () {
+				savedCommands.length = 0;
+				uploadKeys.length = 0;
+
+				const play = yield* HtmlPlay.make(seededShelfOf(), {});
+
+				yield* play.click(
+					HtmlLocator.role("button", { name: "Add to Prosody" })
+				);
+				yield* play
+					.expect(HtmlLocator.role("heading", { name: "Add to Prosody" }))
+					.toExist();
+
+				yield* play.type(
+					HtmlLocator.label("Text or Markdown"),
+					"# On Walking Far\n\nWalking clears the mind."
+				);
+				yield* play.click(HtmlLocator.role("button", { name: "Preview" }));
+
+				yield* play
+					.expect(HtmlLocator.role("heading", { name: "Review before saving" }))
+					.toExist();
+				yield* play.expect(Locator.text("On Walking Far")).toExist();
+				yield* play
+					.expect(Locator.text("3 sentences · Private to you"))
+					.toExist();
+
+				yield* play.click(HtmlLocator.role("button", { name: "Back to edit" }));
+				yield* play
+					.expect(HtmlLocator.role("heading", { name: "Add to Prosody" }))
+					.toExist();
+
+				yield* play.click(HtmlLocator.role("button", { name: "Preview" }));
+				yield* play.click(
+					HtmlLocator.role("button", { name: "Save to shelf" })
+				);
+
+				yield* play
+					.expect(HtmlLocator.role("heading", { name: "Review before saving" }))
+					.toBeAbsent();
+
+				assert.deepStrictEqual(savedCommands, ["SaveImport"]);
+				assert.strictEqual(uploadKeys.length, 2);
+				assert.strictEqual(uploadKeys[0], uploadKeys[1]);
+				assert.isTrue((uploadKeys[0] ?? "").length >= 16);
+
+				const remountedSameSession = yield* HtmlPlay.make(seededShelfOf(), {});
+
+				yield* remountedSameSession.click(
+					HtmlLocator.role("button", { name: "Add to Prosody" })
+				);
+				yield* remountedSameSession.type(
+					HtmlLocator.label("Text or Markdown"),
+					"Another essay after returning from a room."
+				);
+				yield* remountedSameSession.click(
+					HtmlLocator.role("button", { name: "Preview" })
+				);
+
+				assert.strictEqual(uploadKeys.length, 3);
+				assert.notStrictEqual(uploadKeys[2], uploadKeys[0]);
+			})
+	);
+});
+
+it.layer(
+	appTestLayers({
+		url: "/",
+		imports: {
+			upload: () =>
+				Effect.fail(
+					new ImportApiError({
+						reason: "The text is too large to import",
+						status: 413,
+					})
+				),
+		},
+	}),
+	{ buildPerTest: true }
+)("Add to Prosody upload failure", (test) => {
+	test.effect("shows the error alert and preserves the user's draft", () =>
+		Effect.gen(function* () {
+			const play = yield* HtmlPlay.make(seededShelfOf(), {});
+
+			yield* play.click(HtmlLocator.role("button", { name: "Add to Prosody" }));
+			yield* play.type(
+				HtmlLocator.label("Text or Markdown"),
+				"Draft paragraph worth keeping."
+			);
+			yield* play.click(HtmlLocator.role("button", { name: "Preview" }));
+
+			yield* play
+				.expect(HtmlLocator.role("alert"))
+				.toHaveText("The text is too large to import");
+			yield* play
+				.expect(HtmlLocator.role("heading", { name: "Add to Prosody" }))
+				.toExist();
+		})
+	);
+});
+
+const removedCommands: Array<string> = [];
+
+it.layer(
+	appTestLayers({
+		url: `/read/${ESSAY_WORK}`,
+		reader: {
+			perform: (command, commandId) => {
+				removedCommands.push(command.tag);
+
+				return outcomeOfCall(command, commandId, Effect.succeed(RECEIPT));
+			},
+		},
+		copies: {
+			open: () =>
+				Effect.succeedSome({ contents: textContents(), timeline: [] }),
+			section: () => Effect.succeed('<p><span id="ps-1">Hello.</span></p>'),
+		},
+	}),
+	{ buildPerTest: true }
+)("opening and removing a personal import", (test) => {
+	test.effect(
+		"shows private menu options, removes on confirmation, and returns to shelf",
+		() =>
+			Effect.gen(function* () {
+				removedCommands.length = 0;
+
+				const play = yield* HtmlPlay.make(seededRoomOf(ESSAY_ID), {});
+
+				yield* play.expect(Locator.attr("id", "room-main")).toExist();
+				yield* play.expect(Locator.text("On Walking Far")).toExist();
+
+				yield* play.click(HtmlLocator.role("button", { name: "Book menu" }));
+				yield* play
+					.expect(HtmlLocator.role("button", { name: "Remake copy" }))
+					.toBeAbsent();
+				yield* play.click(
+					HtmlLocator.role("button", { name: "Remove from shelf…" })
+				);
+
+				yield* play
+					.expect(
+						HtmlLocator.role("heading", { name: "Remove On Walking Far?" })
+					)
+					.toExist();
+				yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
+
+				assert.isTrue(removedCommands.includes("RemoveImport"));
+				assert.strictEqual(yield* urlNow, "/");
+			})
+	);
+});
+
+const failedRemoveCommands: Array<string> = [];
+
+const FAILED_ENTRY: PersonalImportEntry = {
+	...ESSAY_ENTRY,
+	status: "failed",
+	revision: null,
+	error: "its text has no sentences to read",
+};
+
+it.layer(
+	appTestLayers({
+		url: `/read/${ESSAY_WORK}`,
+		reader: {
+			perform: (command, commandId) => {
+				failedRemoveCommands.push(command.tag);
+
+				return outcomeOfCall(command, commandId, Effect.succeed(RECEIPT));
+			},
+		},
+		copies: {
+			open: () => Effect.succeedNone,
+		},
+	}),
+	{ buildPerTest: true }
+)("a failed personal import in the reading room", (test) => {
+	test.effect(
+		"opens from the shelf, omits realign, shows failure details and removes on confirmation",
+		() =>
+			Effect.gen(function* () {
+				failedRemoveCommands.length = 0;
+
+				const shared = hubSharedAs(adminAda, {
+					imports: Option.some({ items: { [ESSAY_WORK]: FAILED_ENTRY } }),
+					importMeta: { [ESSAY_WORK]: ESSAY_META },
+				});
+
+				const card = booksOf(shared).find((book) => book.id === ESSAY_ID);
+
+				assert.isDefined(card);
+				assert.isTrue(card.opens);
+
+				const play = yield* HtmlPlay.make(
+					seededRoomOf(ESSAY_ID, {
+						imports: Option.some({ items: { [ESSAY_WORK]: FAILED_ENTRY } }),
+					}),
+					{}
+				);
+
+				yield* play.expect(Locator.text("Import failed")).toExist();
+				yield* play
+					.expect(Locator.text("its text has no sentences to read"))
+					.toExist();
+				yield* play
+					.expect(HtmlLocator.role("button", { name: "Align it again" }))
+					.toBeAbsent();
+				yield* play.click(
+					HtmlLocator.role("button", { name: "Remove from shelf…" })
+				);
+				yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
+
+				assert.isTrue(failedRemoveCommands.includes("RemoveImport"));
+				assert.strictEqual(yield* urlNow, "/");
+			})
+	);
+});
+
+const offlinePrivate = { navigation: navigationLog(), meCalls: 0 };
+
+it.layer(
+	appTestLayers({
+		url: `/read/${ESSAY_WORK}`,
+		navigation: offlinePrivate.navigation,
+		auth: {
+			me: Effect.sync(() => {
+				offlinePrivate.meCalls += 1;
+
+				return meAs(Option.some(readerBea));
+			}),
+		},
+		copies: {
+			open: () =>
+				Effect.succeedSome({ contents: textContents(), timeline: [] }),
+			section: () => Effect.succeed('<p><span id="ps-1">Offline.</span></p>'),
+		},
+	}),
+	{ buildPerTest: true }
+)("an offline cold launch in a kept personal import", (test) => {
+	test.effect(
+		"opens the kept private copy as the saved reader without asking",
+		() =>
+			Effect.gen(function* () {
+				offlinePrivate.meCalls = 0;
+				yield* TestHost.setOnline(false);
+
+				const play = yield* HtmlPlay.make(
+					App,
+					propsWith(
+						flagsAs(readerBea, {
+							isOnline: false,
+							copies: {
+								[WorkId.make(ESSAY_WORK)]: {
+									title: "On Walking Far",
+									author: "Clara Reed",
+									bytes: 2048,
+								},
+							},
+						})
+					)
+				);
+
+				yield* play.expect(Locator.attr("id", "room-main")).toExist();
+				yield* play.expect(Locator.text("On Walking Far")).toExist();
+				yield* play
+					.expect(HtmlLocator.role("heading", { name: "Sign in" }))
+					.toBeAbsent();
+
+				assert.strictEqual(yield* urlNow, `/read/${ESSAY_WORK}`);
+				assert.strictEqual(offlinePrivate.meCalls, 0);
+			})
+	);
+});

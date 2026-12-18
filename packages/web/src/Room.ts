@@ -1,3 +1,4 @@
+import { isPersonalWork } from "@prosody/domain/Import/Import.id";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { readingOf } from "@prosody/domain/Reading/Reading.id";
 import type { ReadingId } from "@prosody/domain/Reading/Reading.id";
@@ -44,7 +45,7 @@ import {
 	speedView,
 } from "./Listening.ts";
 import { announced, nowPlaying } from "./LockScreen.ts";
-import { AuthState, Book, Section } from "./Model.ts";
+import { AuthState, Book, ConfirmAction, Section } from "./Model.ts";
 import type { RoomPanel } from "./Model.ts";
 import { bookMenuView } from "./Moves.ts";
 import { standingOf } from "./Nightstand.ts";
@@ -1233,12 +1234,75 @@ const unmadeWords = (alone: boolean, hasFailed: boolean) =>
 				busy: "Preparing…",
 			};
 
+const personalUnmadeView = (
+	h: H,
+	hub: HubShared,
+	room: Room,
+	phase: "idle" | "asked" | "aligning"
+) => {
+	const failure = copyFailureOf(hub, room.work);
+	const isIdle = phase === "idle";
+	const hasFailed = Option.isSome(failure);
+
+	const badge = isIdle
+		? badgeView(
+				h,
+				hasFailed ? "Import failed" : "Not ready",
+				hasFailed ? "danger" : "neutral",
+				false
+			)
+		: badgeView(h, "Preparing…", "warn", true);
+
+	const idleBody = hasFailed
+		? "The press could not prepare this import. You can remove it from your shelf and try saving it again."
+		: "This import is not available to read.";
+
+	const body = isIdle
+		? idleBody
+		: "The press is preparing your import. It opens here when it is done.";
+
+	return h.div.class("state-card").children(
+		stateHeadView(h, hub, room, [badge]),
+		h.p.class("state-body").attr("role", "status").children(body),
+		Option.getOrUndefined(
+			Option.map(
+				Option.filter(failure, () => isIdle),
+				(reason) => techView(h, reason)
+			)
+		),
+		h.div.class("state-actions").children(
+			isIdle &&
+				hub.isOnline &&
+				h.button
+					.class("btn btn-danger-ghost")
+					.attr("type", "button")
+					.on("click", () =>
+						RoomMessage.RequestedConfirm({
+							action: ConfirmAction.RemoveImport({
+								work: room.work,
+								title: Option.match(entryOf(hub, room.work), {
+									onNone: () => "this import",
+									onSome: ({ title }) => title,
+								}),
+							}),
+						})
+					)
+					.children("Remove from shelf…"),
+			shelfLinkView(h, "Back to shelf")
+		)
+	);
+};
+
 const unmadeView = (
 	h: H,
 	hub: HubShared,
 	room: Room,
 	phase: "idle" | "asked" | "aligning"
 ) => {
+	if (isPersonalWork(room.work)) {
+		return personalUnmadeView(h, hub, room, phase);
+	}
+
 	const failure = copyFailureOf(hub, room.work);
 	const words = unmadeWords(isAlone(hub, room.work), Option.isSome(failure));
 	const isIdle = phase === "idle";

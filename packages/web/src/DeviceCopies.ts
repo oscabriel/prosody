@@ -1,7 +1,9 @@
+import { isPersonalWork } from "@prosody/domain/Import/Import.id";
 import { WorkId } from "@prosody/domain/Library/Work.id";
+import { ReaderId } from "@prosody/domain/Reader.id";
 import { Contents } from "@prosody/domain/Reading/Copy";
 import { Effect, Option, Schema, Stream } from "effect";
-import { Command } from "effect/ui";
+import { Command, Component } from "effect/ui";
 
 import { doing } from "./Connection.ts";
 import type { HubNext } from "./Connection.ts";
@@ -10,7 +12,16 @@ import { HubMessage } from "./HubContract.ts";
 import type { HubModel } from "./HubContract.ts";
 import { DeviceCopy } from "./Model.ts";
 import type { Copying, DeviceCopies } from "./Model.ts";
-import { cacheOf, PIECE, pieceOf, recordOf, workOfCache } from "./OnDevice.ts";
+import {
+	cacheFor,
+	PIECE,
+	pieceOf,
+	privateCacheOwner,
+	recordOf,
+	workOfCache,
+} from "./OnDevice.ts";
+import { clearPrivateDeviceData, syncWorkerReader } from "./PrivateDevice.ts";
+import { readerIn } from "./Readers.ts";
 
 class CopyFailed extends Schema.TaggedError<CopyFailed>()("CopyFailed", {
 	reason: Schema.String,
@@ -29,9 +40,10 @@ const RecordJson = Schema.fromJsonString(DeviceCopy);
 
 const ContentsJson = Schema.fromJsonString(Contents);
 
-const recordIn = (work: string) =>
+const recordInCache = (cacheName: string, key: string) =>
 	attempt(async () => {
-		const record = await caches.match(recordOf(work));
+		const cache = await caches.open(cacheName);
+		const record = await cache.match(key);
 
 		return record === undefined ? undefined : await record.text();
 	}).pipe(
@@ -42,21 +54,65 @@ const recordIn = (work: string) =>
 		)
 	);
 
-export const savedCopies = Effect.gen(function* () {
-	const names = yield* attempt(async () => await caches.keys());
-	const copies: Record<string, DeviceCopy> = {};
+export const savedCopiesFor = (
+	reader: Option.Option<ReaderId>
+): Effect.Effect<DeviceCopies> =>
+	Effect.gen(function* () {
+		const names = yield* attempt(async () => await caches.keys());
+		const copies: Record<string, DeviceCopy> = {};
 
-	for (const name of names) {
-		const work = workOfCache(name);
-		const record = work === undefined ? Option.none() : yield* recordIn(work);
+		for (const name of names) {
+			const sharedWork = workOfCache(name);
 
-		if (work !== undefined && Option.isSome(record)) {
-			copies[work] = record.value;
+			if (sharedWork !== undefined) {
+				const record = yield* recordInCache(name, recordOf(sharedWork));
+
+				if (Option.isSome(record)) {
+					copies[sharedWork] = record.value;
+				}
+
+				continue;
+			}
+
+			const owned = privateCacheOwner(name);
+
+			if (
+				owned !== undefined &&
+				Option.isSome(reader) &&
+				owned.reader === reader.value
+			) {
+				const record = yield* recordInCache(
+					name,
+					recordOf(owned.work, owned.reader)
+				);
+
+				if (Option.isSome(record)) {
+					copies[owned.work] = record.value;
+				}
+			}
 		}
-	}
 
-	return copies satisfies DeviceCopies;
-}).pipe(Effect.orElseSucceed((): DeviceCopies => ({})));
+		return copies satisfies DeviceCopies;
+	}).pipe(Effect.orElseSucceed((): DeviceCopies => ({})));
+
+export const savedCopies: Effect.Effect<DeviceCopies> = savedCopiesFor(
+	Option.none()
+);
+
+export const SyncWorkerReader = Command.make(
+	"SyncWorkerReader",
+	{ args: { reader: Schema.Option(ReaderId) } },
+	({ reader }) => syncWorkerReader(reader).pipe(Effect.as(Component.noop))
+);
+
+export const ClearPrivateData = Command.make(
+	"ClearPrivateData",
+	{ args: { keepReader: Schema.Option(ReaderId) } },
+	({ keepReader }) =>
+		clearPrivateDeviceData(Option.getOrUndefined(keepReader)).pipe(
+			Effect.as(Component.noop)
+		)
+);
 
 const keepText = (cache: Cache, work: string) =>
 	Effect.gen(function* () {
@@ -149,10 +205,10 @@ const keepText = (cache: Cache, work: string) =>
 						{ concurrency: 1 }
 					);
 
+		const prefix = copyUrl(work, "");
+
 		const files = [
-			...new Set(
-				shown.flat().filter((file) => file.startsWith(`/copies/${work}/`))
-			),
+			...new Set(shown.flat().filter((file) => file.startsWith(prefix))),
 		];
 
 		yield* attempt(async () => {
@@ -213,12 +269,19 @@ const keepPiece = (cache: Cache, audio: string, index: number, size: number) =>
 export const keepCopy = (
 	work: WorkId,
 	title: string,
-	author: string
+	author: string,
+	reader?: ReaderId
 ): Stream.Stream<HubMessage> =>
 	Stream.unwrap(
 		Effect.gen(function* () {
+			if (isPersonalWork(work) && reader === undefined) {
+				return yield* new CopyFailed({
+					reason: "sign in to keep a personal import on this device",
+				});
+			}
+
 			const cache = yield* attempt(
-				async () => await caches.open(cacheOf(work))
+				async () => await caches.open(cacheFor(work, reader))
 			);
 
 			yield* attempt(async () => await navigator.storage.persist());
@@ -229,7 +292,7 @@ export const keepCopy = (
 				const copy = { title, author, bytes };
 
 				return attempt(async () => {
-					await cache.put(recordOf(work), Response.json(copy));
+					await cache.put(recordOf(work, reader), Response.json(copy));
 				}).pipe(Effect.as(HubMessage.KeptCopy({ work, copy })));
 			};
 
@@ -268,12 +331,20 @@ export const keepCopy = (
 
 export const RemoveCopy = Command.make(
 	"RemoveCopy",
-	{ args: { work: WorkId } },
-	({ work }) =>
-		attempt(async () => await caches.delete(cacheOf(work))).pipe(
-			Effect.ignore,
-			Effect.as(HubMessage.RemovedCopy({ work }))
-		)
+	{ args: { work: WorkId, reader: Schema.NullOr(ReaderId) } },
+	({ work, reader }) =>
+		attempt(
+			async () => await caches.delete(cacheFor(work, reader ?? undefined))
+		).pipe(Effect.ignore, Effect.as(HubMessage.RemovedCopy({ work })))
+);
+
+export const DropCopy = Command.make(
+	"DropCopy",
+	{ args: { work: WorkId, reader: Schema.NullOr(ReaderId) } },
+	({ work, reader }) =>
+		attempt(
+			async () => await caches.delete(cacheFor(work, reader ?? undefined))
+		).pipe(Effect.ignore, Effect.as(Component.noop))
 );
 
 export interface CopyAsked {
@@ -324,7 +395,10 @@ export const removeCopy = (model: HubModel, work: WorkId): HubNext =>
 			...model,
 			copying: Option.filter(model.copying, (copying) => copying.work !== work),
 		},
-		RemoveCopy.make({ work })
+		RemoveCopy.make({
+			work,
+			reader: Option.getOrNull(readerIn(model)),
+		})
 	);
 
 export const withoutCopy = (model: HubModel, work: string): HubModel => ({
@@ -333,3 +407,8 @@ export const withoutCopy = (model: HubModel, work: string): HubModel => ({
 		Object.entries(model.copies).filter(([id]) => id !== work)
 	),
 });
+
+export const withoutPrivateCopies = (copies: DeviceCopies): DeviceCopies =>
+	Object.fromEntries(
+		Object.entries(copies).filter(([id]) => !isPersonalWork(id))
+	);

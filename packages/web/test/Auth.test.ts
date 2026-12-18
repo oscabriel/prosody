@@ -384,7 +384,11 @@ describe("each reader's own readings", () => {
 		const { model, commands } = step(baseHubModel, signedInMe(readerBea));
 
 		expect(AuthState.guards.SignedIn(model.auth)).toBeTruthy();
-		expect(names(commands)).toStrictEqual(["SaveReader", "LoadPlaces"]);
+		expect(names(commands)).toStrictEqual([
+			"SaveReader",
+			"SyncWorkerReader",
+			"LoadPlaces",
+		]);
 
 		const loaded = step(
 			model,
@@ -494,7 +498,11 @@ describe("a socket that no longer counts as signed in", () => {
 		const { model, commands } = step(failed.model, signedOutMe);
 
 		expect(AuthState.guards.SignedOut(model.auth)).toBeTruthy();
-		expect(names(commands)).toStrictEqual(["ForgetReader", REPLACE]);
+		expect(names(commands)).toStrictEqual([
+			"ForgetReader",
+			"ClearPrivateData",
+			REPLACE,
+		]);
 	});
 });
 
@@ -623,7 +631,7 @@ describe("coming back online on the account page", () => {
 			assert.deepStrictEqual(s.model.created, created);
 			assert.deepStrictEqual(
 				names(step(atAccount, signedInMe(adminAda)).commands),
-				["SaveReader"]
+				["SaveReader", "SyncWorkerReader"]
 			);
 		})
 	);
@@ -926,8 +934,12 @@ describe("signing out", () => {
 
 		expect(AuthState.guards.SignedOut(model.auth)).toBeTruthy();
 		expect(model.places).toStrictEqual({});
-		expect(names(commands)).toStrictEqual(["ForgetReader", REPLACE]);
-		expect(argsOf(commands)[1]).toStrictEqual({
+		expect(names(commands)).toStrictEqual([
+			"ForgetReader",
+			"ClearPrivateData",
+			REPLACE,
+		]);
+		expect(argsOf(commands)[2]).toStrictEqual({
 			route: routeAt("/login?redirect=%2Fdesk"),
 		});
 	});

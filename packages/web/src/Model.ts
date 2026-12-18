@@ -1,5 +1,7 @@
 import { Wanted } from "@prosody/domain/Acquisition/Wanted.view";
 import { WantedFormat } from "@prosody/domain/Acquisition/WantedFormat";
+import { ImportDisplayMeta } from "@prosody/domain/Import/ImportMeta";
+import { Imports } from "@prosody/domain/Import/Imports.view";
 import { AuthorId } from "@prosody/domain/Library/Author.id";
 import { Shelf } from "@prosody/domain/Library/Shelf.view";
 import { WorkId } from "@prosody/domain/Library/Work.id";
@@ -177,6 +179,10 @@ export type ShelfSort = typeof ShelfSort.Type;
 
 export const ShelfFilter = Schema.Literals([
 	"all",
+	"books",
+	"articles",
+	"posts",
+	"documents",
 	"synced",
 	"text",
 	"audio",
@@ -275,6 +281,7 @@ export const ConfirmAction = UiSchema.TaggedEnum({
 	Realign: { work: Schema.String, title: Schema.String },
 	Remake: { work: Schema.String, title: Schema.String },
 	RemoveCopy: { work: Schema.String, title: Schema.String, bytes: Schema.Int },
+	RemoveImport: { work: Schema.String, title: Schema.String },
 	Withdraw: { work: Schema.String, title: Schema.String },
 	Abandon: { grab: Schema.String, title: Schema.String },
 	Release: { grab: Schema.String, title: Schema.String },
@@ -306,6 +313,12 @@ export const ShelfState = Shelf.definition.state ?? Schema.Never;
 export const NightstandState = Nightstand.definition.state ?? Schema.Never;
 
 export const WantedState = Wanted.definition.state ?? Schema.Never;
+
+export const ImportsState = Imports.definition.state ?? Schema.Never;
+
+export const ImportMetaMap = Schema.Record(Schema.String, ImportDisplayMeta);
+
+export type ImportMetaMap = typeof ImportMetaMap.Type;
 
 export const Correction = Schema.Struct({
 	work: Schema.String,

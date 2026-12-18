@@ -1,3 +1,4 @@
+import { isPersonalWork } from "@prosody/domain/Import/Import.id";
 import type { WorkId } from "@prosody/domain/Library/Work.id";
 import type { Contents } from "@prosody/domain/Reading/Copy";
 import type {
@@ -344,13 +345,35 @@ export interface Entry {
 	readonly author: string;
 }
 
-export const entryOf = (hub: HubShared, work: string): Option.Option<Entry> =>
-	Option.orElse(
+export const entryOf = (hub: HubShared, work: string): Option.Option<Entry> => {
+	if (isPersonalWork(work)) {
+		const meta = hub.importMeta[work];
+
+		if (meta !== undefined) {
+			return Option.some({
+				title: meta.title,
+				author: meta.byline ?? meta.source ?? "",
+			});
+		}
+
+		const kept = hub.copies[work];
+
+		if (kept !== undefined) {
+			return Option.some({ title: kept.title, author: kept.author });
+		}
+
+		return Option.exists(hub.imports, ({ items }) => items[work] !== undefined)
+			? Option.some({ title: "Saved text", author: "" })
+			: Option.none();
+	}
+
+	return Option.orElse(
 		Option.flatMap(hub.shelf, ({ works }) =>
 			Option.fromUndefinedOr(works[work])
 		),
 		() => Option.fromUndefinedOr(hub.copies[work])
 	);
+};
 
 export const kindIn = (room: Room): Option.Option<Kind> =>
 	Book.match(room.book, {

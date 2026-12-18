@@ -220,11 +220,11 @@ layer(makeEnv())("PersonalImports in the press", (test) => {
 					format: "text",
 					kind: "note",
 					text: "Alice private note.",
-					title: null,
+					title: "Secret Note",
 					byline: null,
 					language: null,
 					source: null,
-					retryKey: null,
+					retryKey: "alice-reclaim-key",
 				});
 
 				const bobStaged = yield* imports.stage({
@@ -286,8 +286,41 @@ layer(makeEnv())("PersonalImports in the press", (test) => {
 					bobStaged.work
 				);
 
+				const aliceRetriesDir = path.join(root, PRIVATE_ROOT, "retries", alice);
+
+				const aliceRetryFiles = yield* fs
+					.readDirectory(aliceRetriesDir)
+					.pipe(Effect.orElseSucceed((): Array<string> => []));
+
+				const remainingText = yield* Effect.forEach(
+					aliceRetryFiles,
+					(name) => fs.readFileString(path.join(aliceRetriesDir, name)),
+					{ concurrency: 1 }
+				);
+
 				assert.isFalse(yield* fs.exists(aliceCopy));
+				assert.isFalse(
+					remainingText.some(
+						(content) =>
+							content.includes(aliceStaged.work) ||
+							content.includes("Secret Note")
+					)
+				);
 				assert.isTrue(yield* fs.exists(bobCopy));
+
+				const restaged = yield* imports.stage({
+					reader: alice,
+					format: "text",
+					kind: "note",
+					text: "Alice private note.",
+					title: "Secret Note",
+					byline: null,
+					language: null,
+					source: null,
+					retryKey: "alice-reclaim-key",
+				});
+
+				assert.notStrictEqual(restaged.work, aliceStaged.work);
 
 				const latePrepare = yield* Effect.flip(
 					imports.prepare({

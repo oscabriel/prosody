@@ -1,4 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest";
+import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Contents } from "@prosody/domain/Reading/Copy";
 import type { Timeline } from "@prosody/domain/Reading/Copy";
 import { Effect, Option, Schema } from "effect";
@@ -7,10 +8,11 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import {
 	activeKindOf,
 	CopyFiles,
+	copyUrl,
 	isUnsyncedPair,
 	kindOf,
 } from "../src/Copy.ts";
-import { ALICE, audioContents } from "./Fixtures.ts";
+import { ALICE, audioContents, textContents } from "./Fixtures.ts";
 
 const sections = [{ path: "ch1.xhtml", title: "Chapter 1", sentences: 2 }];
 
@@ -125,6 +127,52 @@ describe("opening a copy", () => {
 			const { opened } = yield* openFrom({});
 
 			assert.deepStrictEqual(opened, Option.none());
+		})
+	);
+
+	it.effect("fetches personal imports from /private rather than /copies", () =>
+		Effect.gen(function* () {
+			const personal = WorkId.make("w-p0123456789ab");
+			const urls: Array<string> = [];
+			const textOnly = yield* Schema.encodeEffect(Contents)(textContents());
+
+			const client = HttpClient.make((request) =>
+				Effect.sync(() => {
+					urls.push(new URL(request.url).pathname);
+
+					return HttpClientResponse.fromWeb(
+						request,
+						request.url.endsWith("contents.json")
+							? Response.json(textOnly)
+							: new Response("<p>Hello</p>", { status: 200 })
+					);
+				})
+			).pipe(
+				HttpClient.mapRequest(
+					HttpClientRequest.prependUrl("https://example.com")
+				)
+			);
+
+			const opened = yield* Effect.gen(function* () {
+				const copies = yield* CopyFiles;
+
+				return yield* copies.open(personal);
+			}).pipe(withFiles, Effect.provideService(HttpClient.HttpClient, client));
+
+			assert.strictEqual(
+				copyUrl(personal, "contents.json"),
+				`/private/${personal}/contents.json`
+			);
+			assert.strictEqual(
+				copyUrl(personal, "text/OEBPS/ch1.xhtml"),
+				`/private/${personal}/text/OEBPS/ch1.xhtml`
+			);
+			assert.strictEqual(
+				copyUrl(ALICE, "contents.json"),
+				`/copies/${ALICE}/contents.json`
+			);
+			assert.deepStrictEqual(urls, [`/private/${personal}/contents.json`]);
+			assert.isTrue(Option.isSome(opened));
 		})
 	);
 });

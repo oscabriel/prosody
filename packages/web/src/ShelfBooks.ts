@@ -1,4 +1,7 @@
 import type { WantedKind } from "@prosody/domain/Acquisition/WantedFormat";
+import { isPersonalWork } from "@prosody/domain/Import/Import.id";
+import type { ImportKind } from "@prosody/domain/Import/Import.id";
+import type { PersonalImportEntry } from "@prosody/domain/Import/Imports.view";
 import type {
 	Made,
 	ShelfEntry,
@@ -49,6 +52,8 @@ export interface ShelfBook {
 	readonly keptBytes: number;
 	readonly keeping: Option.Option<Keeping>;
 	readonly missing: Option.Option<WantedKind>;
+	readonly isPersonal: boolean;
+	readonly importKind: Option.Option<ImportKind>;
 }
 
 export type StatusTone = "muted" | "ok" | "danger";
@@ -61,7 +66,7 @@ export interface BookStatus {
 
 export type ShelfSource = Pick<
 	HubShared,
-	"shelf" | "nightstand" | "copies" | "copying"
+	"shelf" | "nightstand" | "copies" | "copying" | "imports" | "importMeta"
 >;
 
 export interface ShelfSift {
@@ -146,6 +151,47 @@ const UNOPENED: Standing = {
 	progress: null,
 };
 
+const IMPORT_STATE = {
+	importing: { state: "copying", opens: false },
+	ready: { state: "ready", opens: true },
+	failed: { state: "failed", opens: true },
+} as const;
+
+const personalBooksOf = (
+	model: ShelfSource,
+	standings: Readonly<Record<string, Standing>>
+): ReadonlyArray<ShelfBook> =>
+	Option.match(model.imports, {
+		onNone: (): Array<ShelfBook> => [],
+		onSome: ({ items }) =>
+			Object.values(items).map((entry: PersonalImportEntry) => {
+				const meta = model.importMeta[entry.work];
+				const standing = standings[entry.work] ?? UNOPENED;
+				const kept = model.copies[entry.work];
+				const title = meta?.title ?? kept?.title ?? "Saved text";
+				const author = meta?.byline ?? meta?.source ?? kept?.author ?? "";
+				const readiness = IMPORT_STATE[entry.status];
+
+				return {
+					id: entry.work,
+					title,
+					author,
+					kind: "text" as const,
+					state: readiness.state,
+					opens: readiness.opens || kept !== undefined,
+					stage: standing.stage,
+					at: Math.max(standing.at, entry.updatedAt),
+					device: standing.device,
+					progress: Option.fromNullOr(standing.progress),
+					keptBytes: kept?.bytes ?? 0,
+					keeping: keepingOf(model.copying, entry.work),
+					missing: Option.none(),
+					isPersonal: true,
+					importKind: Option.some(entry.kind),
+				};
+			}),
+	});
+
 export const booksOf = (model: ShelfSource): ReadonlyArray<ShelfBook> => {
 	const standings = Option.match(model.nightstand, {
 		onNone: (): Readonly<Record<string, Standing>> => ({}),
@@ -153,28 +199,42 @@ export const booksOf = (model: ShelfSource): ReadonlyArray<ShelfBook> => {
 	});
 
 	return Option.match(model.shelf, {
-		onNone: () =>
-			Object.entries(model.copies).map(([id, copy]) => {
+		onNone: () => {
+			const personal = personalBooksOf(model, standings);
+			const personalIds = new Set(personal.map((book) => book.id));
+
+			const keptOnly = Object.entries(model.copies).flatMap(([id, copy]) => {
+				if (personalIds.has(id)) {
+					return [];
+				}
+
 				const standing = standings[id] ?? UNOPENED;
 
-				return {
-					id,
-					title: copy.title,
-					author: copy.author,
-					kind: "unknown" as const,
-					state: "ready" as const,
-					opens: true,
-					stage: standing.stage,
-					at: standing.at,
-					device: standing.device,
-					progress: Option.fromNullOr(standing.progress),
-					keptBytes: copy.bytes,
-					keeping: Option.none(),
-					missing: Option.none(),
-				};
-			}),
-		onSome: ({ works, syncs, copies }) =>
-			Object.entries(works).map(([id, entry]) => {
+				return [
+					{
+						id,
+						title: copy.title,
+						author: copy.author,
+						kind: "unknown" as const,
+						state: "ready" as const,
+						opens: true,
+						stage: standing.stage,
+						at: standing.at,
+						device: standing.device,
+						progress: Option.fromNullOr(standing.progress),
+						keptBytes: copy.bytes,
+						keeping: Option.none(),
+						missing: Option.none(),
+						isPersonal: isPersonalWork(id),
+						importKind: Option.none(),
+					},
+				];
+			});
+
+			return [...keptOnly, ...personal];
+		},
+		onSome: ({ works, syncs, copies }) => {
+			const shared = Object.entries(works).map(([id, entry]) => {
 				const standing = standings[id] ?? UNOPENED;
 
 				return {
@@ -189,8 +249,13 @@ export const booksOf = (model: ShelfSource): ReadonlyArray<ShelfBook> => {
 					keptBytes: model.copies[id]?.bytes ?? 0,
 					keeping: keepingOf(model.copying, id),
 					missing: missingEditionOf(entry),
+					isPersonal: false,
+					importKind: Option.none(),
 				};
-			}),
+			});
+
+			return [...shared, ...personalBooksOf(model, standings)];
+		},
 	});
 };
 
@@ -234,6 +299,12 @@ export const needsAttention = (book: ShelfBook): boolean =>
 
 const FILTERS: Readonly<Record<ShelfFilter, (book: ShelfBook) => boolean>> = {
 	all: () => true,
+	books: (book) => !book.isPersonal,
+	articles: (book) => Option.contains(book.importKind, "article"),
+	posts: (book) => Option.contains(book.importKind, "post"),
+	documents: (book) =>
+		Option.contains(book.importKind, "document") ||
+		Option.contains(book.importKind, "note"),
 	synced: (book) => book.kind === "synced",
 	text: (book) => book.kind === "text",
 	audio: (book) => book.kind === "audio",
@@ -422,6 +493,13 @@ export const keptTotalOf = (books: ReadonlyArray<ShelfBook>): KeptTotal => {
 	};
 };
 
+const PERSONAL_FILTERS: ReadonlySet<ShelfFilter> = new Set([
+	"books",
+	"articles",
+	"posts",
+	"documents",
+]);
+
 export const chipsOf = (
 	books: ReadonlyArray<ShelfBook>,
 	selected: ShelfFilter
@@ -429,8 +507,21 @@ export const chipsOf = (
 	const kept = keptTotalOf(books);
 	const attention = books.filter(needsAttention).length;
 
-	const chips: Array<FilterChip> = [
-		{ filter: "all", label: "All" },
+	const hasPersonal =
+		books.some((book) => book.isPersonal) || PERSONAL_FILTERS.has(selected);
+
+	const chips: Array<FilterChip> = [{ filter: "all", label: "All" }];
+
+	if (hasPersonal) {
+		chips.push(
+			{ filter: "books", label: "Books" },
+			{ filter: "articles", label: "Articles" },
+			{ filter: "posts", label: "Posts" },
+			{ filter: "documents", label: "Documents" }
+		);
+	}
+
+	chips.push(
 		{ filter: "synced", label: "Synced" },
 		{ filter: "text", label: "Text" },
 		{ filter: "audio", label: "Audio" },
@@ -442,8 +533,8 @@ export const chipsOf = (
 					? `On this device · ${kept.count} (${sizeIn(kept.bytes)})`
 					: "On this device",
 		},
-		{ filter: "finished", label: "Finished" },
-	];
+		{ filter: "finished", label: "Finished" }
+	);
 
 	if (attention > 0 || selected === "attention") {
 		chips.push({

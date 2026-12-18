@@ -1,6 +1,7 @@
+import { PersonalWorkId } from "@prosody/domain/Import/Import.id";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import type { KeptPlace } from "@prosody/domain/Reading/Sentence";
-import { Match, Option } from "effect";
+import { Match, Option, Schema } from "effect";
 import { Command } from "effect/ui";
 
 import {
@@ -645,6 +646,20 @@ const executeConfirm = (
 			room,
 			[HubRequest.RequestedRemoveCopy({ work: room.work })],
 		],
+		RemoveImport: (): Step => {
+			const target = Schema.decodeOption(PersonalWorkId)(room.work);
+
+			return Option.match(target, {
+				onNone: (): Step => [room, []],
+				onSome: (work): Step => [
+					room,
+					[
+						HubRequest.RequestedRemoveImport({ target: work }),
+						Nav.Shelf.replace().pipe(Command.asNoop),
+					],
+				],
+			});
+		},
 		Withdraw: (): Step => [room, []],
 		Abandon: (): Step => [room, []],
 		Release: (): Step => [room, []],

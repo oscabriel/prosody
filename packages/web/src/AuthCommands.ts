@@ -8,6 +8,7 @@ import type { AuthFailure } from "./AuthApi.ts";
 import { HardNavigation } from "./HardNavigation.ts";
 import { HubMessage } from "./HubContract.ts";
 import { AuthUser } from "./Model.ts";
+import { clearPrivateDeviceData, notifyAuthChange } from "./PrivateDevice.ts";
 import { loginPath, shelfPath } from "./Route.ts";
 
 const TRY_AGAIN_AFTER = Duration.seconds(5);
@@ -160,6 +161,8 @@ export class SignOut extends Command.Service<SignOut>()("SignOut", {
 			return () =>
 				auth.logout.pipe(
 					Effect.mapError(problemOf),
+					Effect.andThen(clearPrivateDeviceData()),
+					Effect.andThen(notifyAuthChange("signedOut", null)),
 					Effect.andThen(forgetReader),
 					Effect.andThen(navigation.load(loginPath)),
 					Effect.as(Component.noop)
@@ -177,7 +180,10 @@ export class LeaveSignedOut extends Command.Service<LeaveSignedOut>()(
 			const navigation = yield* HardNavigation;
 
 			return () =>
-				forgetReader.pipe(Effect.andThen(navigation.load(loginPath)));
+				clearPrivateDeviceData().pipe(
+					Effect.andThen(forgetReader),
+					Effect.andThen(navigation.load(loginPath))
+				);
 		})
 	);
 }
@@ -190,7 +196,11 @@ export class ReloadAs extends Command.Service<ReloadAs>()("ReloadAs", {
 			const navigation = yield* HardNavigation;
 
 			return ({ user, href }) =>
-				saveReader(user).pipe(Effect.andThen(navigation.load(href)));
+				clearPrivateDeviceData(user.id).pipe(
+					Effect.andThen(notifyAuthChange("changedReader", user.id)),
+					Effect.andThen(saveReader(user)),
+					Effect.andThen(navigation.load(href))
+				);
 		})
 	);
 }

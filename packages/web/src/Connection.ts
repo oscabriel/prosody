@@ -11,12 +11,14 @@ import type {
 import { TryAgain as TryAgainCommand } from "./AuthCommands.ts";
 import { HubMessage } from "./HubContract.ts";
 import type { HubModel } from "./HubContract.ts";
+import type { FetchImportMeta } from "./ImportApi.ts";
 import type {
 	FinishBook,
 	KeepPlace,
 	OpenBook,
 	RealignNarration,
 	RemakeCopy,
+	RemoveImport,
 	SetAside,
 } from "./Prosody.ts";
 
@@ -32,6 +34,8 @@ export type HubServices =
 	| SetAside
 	| RealignNarration
 	| RemakeCopy
+	| RemoveImport
+	| FetchImportMeta
 	| Router.Replace;
 
 export type HubCommand = Command.Command<

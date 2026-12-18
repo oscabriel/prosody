@@ -266,7 +266,9 @@ A work's `pages` edition is the first `.pdf` in its `ebooks/<Author>/<Title>/` f
 | URLs in `SHELL` | Cache first, then network |
 | `/copies/<work>/...` (excluding `/audio/`) | Network first with a 3-second timeout, then any matching cache entry |
 | `/copies/<work>/audio/...?kept` | Served from cached 8 MiB pieces (synthesising `200`/`206`/`416` byte ranges) |
-| Everything else (including `/auth/*`, `/catalogue/*`, `/login`, `/setup`, `/invite/*`, unkept audio and `/api`) | Untouched; goes straight to the network |
+| `/private/<work>/...` (excluding `/audio/`) | Network first; falls back strictly on network failure to the active reader's `private-<reader>-<work>` cache (never on HTTP 401/403/404 or slow responses) |
+| `/private/<work>/audio/...?kept` | Served only from the active reader's `private-<reader>-<work>` cache |
+| Everything else (including `/auth/*`, `/catalogue/*`, `/imports/*`, `/login`, `/setup`, `/invite/*`, unkept audio and `/api`) | Untouched; goes straight to the network |
 
 ### Queued places and connectivity
 
@@ -286,13 +288,21 @@ Desk commands (wants, title corrections, grabs, author watches) are not queued o
 
 ### Kept copies
 
-"Keep on this device" stores a work in its own Cache API bucket (`copy-<work>`, [`packages/web/src/OnDevice.ts`](../packages/web/src/OnDevice.ts), [`packages/web/src/DeviceCopies.ts`](../packages/web/src/DeviceCopies.ts), [ADR 0036](adr/0036-kept-copy-in-pieces.md)):
+"Keep on this device" stores a shared book in `copy-<work>` and a personal import in `private-<reader>-<work>` ([`packages/web/src/OnDevice.ts`](../packages/web/src/OnDevice.ts), [`packages/web/src/DeviceCopies.ts`](../packages/web/src/DeviceCopies.ts), [`packages/web/src/PrivateDevice.ts`](../packages/web/src/PrivateDevice.ts), [ADR 0036](adr/0036-kept-copy-in-pieces.md), [ADR 0063](adr/0063-personal-imports-stay-private.md)):
 
 - A pair that is not synced cannot be kept: the menu says `Available to keep once synced`, and `keepText` refuses it before writing to the cache, so an earlier kept copy is not damaged.
-- It fetches `contents.json`, `timeline.json` (if synced), `cover.jpg`, text sections and their referenced assets (read from `contents.assets` when present, falling back to parsing cached section XHTML for older copies), page pictures (6 at a time, skipping cached ones), and audio in 8 MiB range requests stored under `<audio>?piece=<n>` (skipping cached pieces).
-- It writes `/copies/<work>/kept.json` last. A cache without `kept.json` is treated as incomplete, and keeping the work again resumes without re-downloading cached audio pieces or page pictures.
+- It fetches `contents.json`, `timeline.json` (if synced), `cover.jpg` (for shared books), text sections and their referenced assets (read from `contents.assets` when present, falling back to parsing cached section XHTML for older copies), page pictures (6 at a time, skipping cached ones), and audio in 8 MiB range requests stored under `<audio>?piece=<n>` (skipping cached pieces).
+- It writes `/copies/<work>/kept.json` (or `/private/<work>/kept.json?reader=<readerId>`) last. A cache without `kept.json` is treated as incomplete, and keeping the work again resumes without re-downloading cached audio pieces or page pictures.
 - Reported size is the audio byte length for works with audio, or the sum of cached blob sizes when `contents.audio === null` (text alone and pages, because Caddy compresses text responses and omits uncompressed lengths).
 - When a room opens for a kept work, `<audio>` uses `<audio>?kept` (`Listening.ts`) for the whole visit. Mixing network and cache bytes on one media URL breaks browser media elements.
+- Signing out, switching accounts, or receiving a cross-tab `prosody:auth-signal` storage event clears in-memory personal imports, deletes private caches for other readers, forgets a private `prosody:last-room`, and notifies the service worker (`prosody:clear-private` / `prosody:reader:<id>`) so private copies are never exposed across accounts on a shared device.
+
+### Personal imports in the web app
+
+Signed-in readers add plain text or Markdown through **Add to Prosody** on the shelf ([`packages/web/src/Shelf.ts`](../packages/web/src/Shelf.ts), [`packages/web/src/ShelfImport.ts`](../packages/web/src/ShelfImport.ts), [`packages/web/src/ImportApi.ts`](../packages/web/src/ImportApi.ts)):
+
+- **Compose, preview and save:** Pasting text or picking a `.txt` / `.md` file (`ReadImportFile`) posts to `/imports/upload` (`StageImport`) with a draft-scoped retry key and displays the inferred title, byline, source, excerpt and sentence count before sending `SaveImport`.
+- **Shelf and room:** `Hub` watches `Imports` alongside `Shelf` and batch-loads display metadata from `/imports/meta` (`FetchImportMeta`). `booksOf` joins ready and preparing personal imports with shared books and exposes `Books`, `Articles`, `Posts` and `Documents` filter chips once personal imports exist. Personal imports stay off the nightstand until opened, open through `/private/<work>/...`, and offer **Remove from shelf…** (`RemoveImport`) in the room's book menu rather than shared admin remake controls.
 
 ## The site
 

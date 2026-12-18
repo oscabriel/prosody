@@ -1,3 +1,4 @@
+import { isPersonalWork } from "@prosody/domain/Import/Import.id";
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";
 
@@ -87,7 +88,7 @@ const summaryView = (h: H, hub: HubShared, room: Room) => {
 		coverView(h, {
 			work: room.work,
 			title: entry?.title ?? "",
-			hasCopy: Book.guards.Open(room.book),
+			hasCopy: !isPersonalWork(room.work) && Book.guards.Open(room.book),
 			badges: [],
 		}),
 		h.div.class("book-summary-meta").children(
@@ -312,6 +313,7 @@ const syncedView = (h: H, hub: HubShared, room: Room) => {
 	if (
 		!hub.isOnline ||
 		!Book.guards.Open(room.book) ||
+		isPersonalWork(room.work) ||
 		isAlone(hub, room.work)
 	) {
 		return false;
@@ -346,6 +348,25 @@ const syncedView = (h: H, hub: HubShared, room: Room) => {
 	);
 };
 
+const removeImportView = (h: H, hub: HubShared, room: Room) =>
+	hub.isOnline &&
+	isPersonalWork(room.work) &&
+	h.div.class("menu-section").children(
+		h.p.class("menu-label").children("Personal import"),
+		h.button
+			.attr("type", "button")
+			.class("btn btn-danger-ghost btn-sm")
+			.on("click", () =>
+				RoomMessage.RequestedConfirm({
+					action: ConfirmAction.RemoveImport({
+						work: room.work,
+						title: titleIn(hub, room),
+					}),
+				})
+			)
+			.children("Remove from shelf…")
+	);
+
 export const bookMenuView = (h: H, hub: HubShared, room: Room) =>
 	h.div
 		.key("menu")
@@ -362,5 +383,6 @@ export const bookMenuView = (h: H, hub: HubShared, room: Room) =>
 					keepView(h, hub, room)
 				),
 			syncedView(h, hub, room),
-			copiedView(h, hub, room)
+			copiedView(h, hub, room),
+			removeImportView(h, hub, room)
 		);

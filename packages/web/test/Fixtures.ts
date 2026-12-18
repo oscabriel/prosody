@@ -19,6 +19,7 @@ import {
 } from "../src/HardNavigation.ts";
 import { hubShared } from "../src/Hub.ts";
 import type { HubModel, HubShared } from "../src/HubContract.ts";
+import { ImportApi, ImportCommands } from "../src/ImportApi.ts";
 import { AuthState, Book } from "../src/Model.ts";
 import type { AuthUser, Flags } from "../src/Model.ts";
 import {
@@ -35,7 +36,9 @@ import {
 	ReaderClient,
 	ReleasePayload,
 	RemakeCopy,
+	RemoveImport,
 	ResumeGrab,
+	SaveImport,
 	SearchAgain,
 	SetAside,
 	UnwatchAuthor,
@@ -80,6 +83,7 @@ export const flagsAs = (
 });
 
 export const baseHubModel: HubModel = {
+	session: SESSION,
 	route: AppRoute.Shelf(),
 	auth: AuthState.Checking(),
 	savedReader: Option.none(),
@@ -98,6 +102,8 @@ export const baseHubModel: HubModel = {
 	error: Option.none(),
 	nightstand: Option.none(),
 	wanted: Option.none(),
+	imports: Option.none(),
+	importMeta: {},
 	canShare: false,
 	roomAnswer: Option.none(),
 	commandIds: { session: SESSION, sent: 0 },
@@ -223,6 +229,8 @@ export const domainCommandsWith = <E, R>(
 		DismissAuthorRelease.layer,
 		RealignNarration.layer,
 		RemakeCopy.layer,
+		SaveImport.layer,
+		RemoveImport.layer,
 		KeepPlace.layer,
 		OpenBook.layer,
 		FinishBook.layer,
@@ -269,6 +277,18 @@ export const stubCatalogueApi = (
 			author: () => Effect.die("CatalogueApi.author is not stubbed"),
 			resolveAuthor: () =>
 				Effect.die("CatalogueApi.resolveAuthor is not stubbed"),
+			...overrides,
+		})
+	);
+
+export type ImportApiService = Parameters<typeof ImportApi.of>[0];
+
+export const stubImportApi = (overrides: Partial<ImportApiService> = {}) =>
+	Layer.succeed(
+		ImportApi,
+		ImportApi.of({
+			upload: () => Effect.die("ImportApi.upload is not stubbed"),
+			metadata: Effect.succeed({}),
 			...overrides,
 		})
 	);
@@ -375,6 +395,7 @@ export interface AppTestOptions {
 	readonly readerLog?: ReaderLog;
 	readonly auth?: Partial<AuthApiService>;
 	readonly catalogue?: Partial<CatalogueApiService>;
+	readonly imports?: Partial<ImportApiService>;
 	readonly copies?: Partial<CopyFilesService>;
 	readonly navigation?: NavigationLog;
 	readonly http?: Answer;
@@ -385,6 +406,7 @@ export const appServices = (options: AppTestOptions = {}) =>
 	Layer.mergeAll(
 		stubAuthApi(options.auth),
 		stubCatalogueApi(options.catalogue),
+		stubImportApi(options.imports),
 		stubCopyFiles(options.copies),
 		stubHardNavigation(options.navigation),
 		stubHttpClient(options.http)
@@ -398,6 +420,7 @@ export const appCommands = (options: AppTestOptions = {}) =>
 		AccountQueries,
 		AccountCommands,
 		CatalogueQueries,
+		ImportCommands,
 		CopyCommands,
 		HardNavigationCommands
 	).pipe(Layer.provideMerge(appServices(options)));

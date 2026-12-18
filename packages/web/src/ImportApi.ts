@@ -1,0 +1,226 @@
+import { ImportFormat, ImportKind } from "@prosody/domain/Import/Import.id";
+import {
+	ImportDisplayMeta,
+	StagedImport,
+} from "@prosody/domain/Import/ImportMeta";
+import { Context, Duration, Effect, Layer, Option, Schema } from "effect";
+import { SecureRandom } from "effect/crypto";
+import { HttpClient, HttpClientRequest } from "effect/http";
+import { Command } from "effect/ui";
+
+import { HubMessage } from "./HubContract.ts";
+
+export const UploadImportInput = Schema.Struct({
+	format: ImportFormat,
+	kind: ImportKind,
+	text: Schema.String,
+	title: Schema.NullOr(Schema.String),
+	byline: Schema.NullOr(Schema.String),
+	language: Schema.NullOr(Schema.String),
+	source: Schema.NullOr(Schema.String),
+	retryKey: Schema.String,
+});
+
+export type UploadImportInput = typeof UploadImportInput.Type;
+
+export const ImportMetaResponse = Schema.Struct({
+	items: Schema.Record(Schema.String, ImportDisplayMeta),
+});
+
+export type ImportMetaMap = Readonly<Record<string, ImportDisplayMeta>>;
+
+const ErrorResponse = Schema.Struct({ error: Schema.String });
+
+const ErrorResponseJson = Schema.fromJsonString(ErrorResponse);
+
+const StagedImportJson = Schema.fromJsonString(StagedImport);
+
+const ImportMetaResponseJson = Schema.fromJsonString(ImportMetaResponse);
+
+const UPLOAD_TIMEOUT = Duration.seconds(30);
+
+const OFFLINE_MESSAGE =
+	"Could not reach Prosody. Check your connection and try again.";
+
+export class ImportApiError extends Schema.TaggedError<ImportApiError>()(
+	"ImportApiError",
+	{ reason: Schema.String, status: Schema.Int }
+) {}
+
+export class ImportApi extends Context.Service<
+	ImportApi,
+	{
+		readonly upload: (
+			input: UploadImportInput
+		) => Effect.Effect<StagedImport, ImportApiError>;
+		readonly metadata: Effect.Effect<ImportMetaMap, ImportApiError>;
+	}
+>()("prosody/ImportApi", {
+	make: Effect.gen(function* () {
+		const client = yield* HttpClient.HttpClient;
+
+		const upload = Effect.fn("ImportApi.upload")(function* (
+			input: UploadImportInput
+		) {
+			const response = yield* client
+				.execute(
+					HttpClientRequest.post("/imports/upload").pipe(
+						HttpClientRequest.setHeader("idempotency-key", input.retryKey),
+						HttpClientRequest.bodyJsonUnsafe(input)
+					)
+				)
+				.pipe(
+					Effect.timeout(UPLOAD_TIMEOUT),
+					Effect.tapError(Effect.logError),
+					Effect.mapError(
+						() =>
+							new ImportApiError({
+								reason: OFFLINE_MESSAGE,
+								status: 0,
+							})
+					)
+				);
+
+			const text = yield* response.text.pipe(
+				Effect.mapError(
+					(failed) =>
+						new ImportApiError({
+							reason: String(failed),
+							status: response.status,
+						})
+				)
+			);
+
+			if (response.status >= 200 && response.status < 300) {
+				return yield* Schema.decodeEffect(StagedImportJson)(text).pipe(
+					Effect.mapError(
+						(failed) =>
+							new ImportApiError({
+								reason: failed.message,
+								status: response.status,
+							})
+					)
+				);
+			}
+
+			const parsed = Schema.decodeOption(ErrorResponseJson)(text);
+
+			return yield* new ImportApiError({
+				status: response.status,
+				reason: Option.match(parsed, {
+					onNone: () => `Upload answered ${response.status}`,
+					onSome: (body) => body.error,
+				}),
+			});
+		});
+
+		const metadata = Effect.gen(function* () {
+			const response = yield* client
+				.execute(HttpClientRequest.get("/imports/meta"))
+				.pipe(
+					Effect.timeout(UPLOAD_TIMEOUT),
+					Effect.tapError(Effect.logError),
+					Effect.mapError(
+						() =>
+							new ImportApiError({
+								reason: OFFLINE_MESSAGE,
+								status: 0,
+							})
+					)
+				);
+
+			if (response.status < 200 || response.status >= 300) {
+				return yield* new ImportApiError({
+					reason: `Import metadata answered ${response.status}`,
+					status: response.status,
+				});
+			}
+
+			const text = yield* response.text.pipe(
+				Effect.mapError(
+					(failed) =>
+						new ImportApiError({
+							reason: String(failed),
+							status: response.status,
+						})
+				)
+			);
+
+			const parsed = yield* Schema.decodeEffect(ImportMetaResponseJson)(
+				text
+			).pipe(
+				Effect.mapError(
+					(failed) =>
+						new ImportApiError({
+							reason: failed.message,
+							status: response.status,
+						})
+				)
+			);
+
+			return parsed.items;
+		}).pipe(Effect.withSpan("ImportApi.metadata"));
+
+		return { upload, metadata };
+	}),
+}) {
+	static readonly layer = Layer.effect(this, this.make);
+}
+
+export class StageImport extends Command.Service<StageImport>()("StageImport", {
+	args: UploadImportInput.fields,
+	success: StagedImport,
+	error: ImportApiError,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const api = yield* ImportApi;
+
+			return (input) => api.upload(input);
+		})
+	);
+}
+
+export class FetchImportMeta extends Command.Service<FetchImportMeta>()(
+	"FetchImportMeta",
+	{
+		success: HubMessage,
+		mode: "switch",
+	}
+) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const api = yield* ImportApi;
+
+			return () =>
+				api.metadata.pipe(
+					Effect.match({
+						onSuccess: (items) => HubMessage.ReceivedImportMeta({ items }),
+						onFailure: ({ reason }) => HubMessage.FailedImportMeta({ reason }),
+					})
+				);
+		})
+	);
+}
+
+export class AllocateRetryKey extends Command.Service<AllocateRetryKey>()(
+	"AllocateRetryKey",
+	{
+		success: Schema.String,
+		mode: "switch",
+	}
+) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const random = yield* SecureRandom.SecureRandom;
+
+			return () => random.uuidV4();
+		})
+	).pipe(Layer.provide(SecureRandom.layerWebCrypto));
+}
+
+export const ImportCommands = Layer.mergeAll(
+	AllocateRetryKey.layer,
+	StageImport.layer,
+	FetchImportMeta.layer
+);

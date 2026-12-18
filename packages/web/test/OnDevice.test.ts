@@ -1,9 +1,15 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+	cacheFor,
+	isPrivateCache,
+	isPrivateWorkId,
 	PIECE,
 	piecesOf,
+	privateCacheOf,
+	privateCacheOwner,
 	rangeOf,
+	recordOf,
 	sizeIn,
 	sliceOf,
 	workOfCache,
@@ -65,5 +71,31 @@ describe("a copy on the device", () => {
 		expect(sizeIn(390_000_000)).toBe("390\u00A0MB");
 		expect(sizeIn(1_199_024_443)).toBe("1.2\u00A0GB");
 		expect(sizeIn(20_000)).toBe("1\u00A0MB");
+	});
+
+	it("scopes private caches and records by account and personal work", () => {
+		const work = "w-p0123456789ab";
+		const cache = privateCacheOf("u-ada", work);
+
+		expect(workOfCache(cache)).toBeUndefined();
+		expect(isPrivateWorkId(work)).toBeTruthy();
+		expect(isPrivateWorkId("w-0123456789ab")).toBeFalsy();
+		expect(isPrivateCache(cache)).toBeTruthy();
+		expect(privateCacheOwner(cache)).toStrictEqual({
+			reader: "u-ada",
+			work,
+		});
+	});
+
+	it("separates private record keys from shared book records", () => {
+		const work = "w-p0123456789ab";
+
+		expect(recordOf(work, "u-ada")).toBe(
+			`/private/${work}/kept.json?reader=u-ada`
+		);
+		expect(recordOf("w-0123456789ab")).toBe("/copies/w-0123456789ab/kept.json");
+		expect(cacheFor(work, "u-ada")).toBe(privateCacheOf("u-ada", work));
+		expect(cacheFor("w-0123456789ab", "u-ada")).toBe("copy-w-0123456789ab");
+		expect(isPrivateCache("copy-w-0123456789ab")).toBeFalsy();
 	});
 });

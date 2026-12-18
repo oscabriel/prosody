@@ -1,3 +1,4 @@
+import { isPersonalWork } from "@prosody/domain/Import/Import.id";
 import type { WorkId } from "@prosody/domain/Library/Work.id";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { editionToCopy } from "@prosody/domain/Reading/CopyEdition.command";
@@ -880,6 +881,7 @@ export const reopen = (room: Room): Step =>
 	});
 
 export const isAlone = (hub: HubShared, work: string): boolean =>
+	!isPersonalWork(work) &&
 	Option.exists(hub.shelf, ({ works }) => {
 		const entry = works[work];
 
@@ -891,19 +893,38 @@ export const isAlone = (hub: HubShared, work: string): boolean =>
 export const copyFailureOf = (
 	hub: HubShared,
 	work: string
-): Option.Option<string> =>
-	Option.flatMap(hub.shelf, ({ copies, syncs }) => {
+): Option.Option<string> => {
+	if (isPersonalWork(work)) {
+		return Option.flatMap(hub.imports, ({ items }) => {
+			const entry = items[work];
+
+			return entry?.status === "failed" && entry.error !== null
+				? Option.some(entry.error)
+				: Option.none();
+		});
+	}
+
+	return Option.flatMap(hub.shelf, ({ copies, syncs }) => {
 		const made = isAlone(hub, work) ? copies[work] : syncs[work];
 
 		return made?.state === "failed" ? Option.some(made.note) : Option.none();
 	});
+};
 
-const isPressing = (hub: HubShared, work: string): boolean =>
-	Option.exists(hub.shelf, ({ syncs, copies }) =>
+const isPressing = (hub: HubShared, work: string): boolean => {
+	if (isPersonalWork(work)) {
+		return Option.exists(
+			hub.imports,
+			({ items }) => items[work]?.status === "importing"
+		);
+	}
+
+	return Option.exists(hub.shelf, ({ syncs, copies }) =>
 		isAlone(hub, work)
 			? copies[work]?.state === "copying"
 			: syncs[work]?.state === "syncing"
 	);
+};
 
 export const unmade = (hub: HubShared, room: Room, work: string): Step =>
 	withRoom(room, work, (open) =>
@@ -939,10 +960,20 @@ export const hasSyncCue = (hub: HubShared, room: Room): boolean =>
 	!room.isSyncCueHidden &&
 	Option.isNone(room.returnChapter);
 
-const madeOf = (hub: HubShared, work: string) =>
-	Option.flatMap(hub.shelf, ({ copies, syncs }) =>
-		Option.fromUndefinedOr(isAlone(hub, work) ? copies[work] : syncs[work])
-	);
+const madeOf = (
+	hub: HubShared,
+	work: string
+): Option.Option<{ readonly state: string; readonly note: string }> =>
+	isPersonalWork(work)
+		? Option.flatMap(hub.imports, ({ items }) =>
+				Option.map(Option.fromUndefinedOr(items[work]), (entry) => ({
+					state: entry.status,
+					note: entry.revision ?? entry.error ?? "",
+				}))
+			)
+		: Option.flatMap(hub.shelf, ({ copies, syncs }) =>
+				Option.fromUndefinedOr(isAlone(hub, work) ? copies[work] : syncs[work])
+			);
 
 const isMadeAgain = (was: HubShared, hub: HubShared, work: string): boolean => {
 	const before = Option.getOrUndefined(madeOf(was, work));
@@ -958,14 +989,17 @@ const remakeOf = (hub: HubShared, work: WorkId): HubRequest =>
 		? HubRequest.RequestedRemakeCopy({ target: work })
 		: HubRequest.RequestedRealignNarration({ target: work });
 
-export const remake = (hub: HubShared, room: Room): Step => [
-	{
-		...awake(withoutPanels(room)),
-		book: Book.Unmade({ phase: "asked" }),
-		isPlaying: false,
-	},
-	[remakeOf(hub, room.work)],
-];
+export const remake = (hub: HubShared, room: Room): Step =>
+	isPersonalWork(room.work)
+		? [room, []]
+		: [
+				{
+					...awake(withoutPanels(room)),
+					book: Book.Unmade({ phase: "asked" }),
+					isPlaying: false,
+				},
+				[remakeOf(hub, room.work)],
+			];
 
 export const answeredRemake = (room: Room, phase: "idle" | "aligning"): Room =>
 	Book.guards.Unmade(room.book)

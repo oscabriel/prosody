@@ -5,7 +5,7 @@ section: Set up
 order: 6
 ---
 
-Prosody discovers books by scanning (walking) your library directory. There is no upload form and no import button. Place a file in the right folder and it appears on the shelf.
+Prosody discovers shared library books by scanning (walking) your library directory: place a file in the right folder and it appears on everyone's shelf. Individual readers can also save their own plain text or Markdown pieces privately using **Add to Prosody** on the shelf.
 
 ## Folder layout
 
@@ -85,3 +85,12 @@ The desk can also be configured to fetch books through external services you run
 Choose **Watch author** on an author's page to hear about their new books. Prosody checks the catalogue once a day and lists what it finds under **New releases** on the desk's **Watching** tab, marked **Out now** or **Upcoming**. Books already listed when you start watching do not count as new.
 
 **Find offers** adds a new release to your wants, and **Dismiss** takes it off the list for good. Prosody never adds a book by itself. To stop, choose **Watching** on the author's page or **Stop watching** on the desk, then confirm.
+
+## Personal imports
+
+Any signed-in reader can choose **Add to Prosody** on the shelf to paste plain text or Markdown, or pick a `.txt` or `.md` file from their device.
+
+- **Preview before saving.** Prosody shows the inferred title, optional byline and source, an excerpt and the sentence count before adding the item to your shelf.
+- **Private to your account.** Personal imports live outside the shared library folders and are visible only to the reader who saved them. Other accounts on the host, including admins, cannot see or open them.
+- **Same reading room.** Once prepared, a personal import opens in the reading room with typography controls, paginated or scroll layouts, in-book search, offline keeping and cross-device reading places. Filter chips on the shelf let you narrow down to **Books**, **Articles**, **Posts** or **Documents**.
+- **Removing an import.** Open the book menu (**···**) inside a personal import and choose **Remove from shelf…** to revoke access, remove it from your shelf and nightstand, clear any kept copy on your device and delete its files on the host.

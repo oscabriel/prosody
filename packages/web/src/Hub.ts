@@ -1,8 +1,24 @@
+import {
+	importOf,
+	isPersonalWork,
+	PersonalWorkId,
+	workIdOfPersonal,
+} from "@prosody/domain/Import/Import.id";
 import { SHELF } from "@prosody/domain/Library/Shelf.view";
 import type { WorkId } from "@prosody/domain/Library/Work.id";
 import { ReaderId } from "@prosody/domain/Reader.id";
 import { workOf } from "@prosody/domain/Reading/Reading.id";
-import { Duration, Effect, Match, Option, Predicate, Stream } from "effect";
+import {
+	Clock,
+	Duration,
+	Effect,
+	Match,
+	Option,
+	Predicate,
+	Queue,
+	Schema,
+	Stream,
+} from "effect";
 import { Command, Head, Router, Subscription } from "effect/ui";
 import type { View } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
@@ -21,9 +37,10 @@ import {
 	networkChanges,
 	stay,
 } from "./Connection.ts";
-import type { HubNext } from "./Connection.ts";
+import type { HubCommand, HubNext } from "./Connection.ts";
 import {
 	changeCopying,
+	DropCopy,
 	keepCopy,
 	keptCopy,
 	removeCopy,
@@ -49,15 +66,18 @@ import type {
 	RoomCommandFailure,
 	ToastOver,
 } from "./HubContract.ts";
+import { FetchImportMeta } from "./ImportApi.ts";
 import { AuthState } from "./Model.ts";
 import type { Toast } from "./Model.ts";
 import { answered, keepIn, learnPlace, sendWaiting } from "./Places.ts";
+import { AUTH_STORAGE_SIGNAL } from "./PrivateDevice.ts";
 import {
 	FinishBook,
 	KeepPlaceOutcome,
 	OpenBook,
 	RealignNarration,
 	RemakeCopy,
+	RemoveImport,
 	SetAside,
 	watchView,
 } from "./Prosody.ts";
@@ -66,6 +86,7 @@ import type {
 	OpenBookOutcome,
 	RealignNarrationOutcome,
 	RemakeCopyOutcome,
+	RemoveImportOutcome,
 	SetAsideOutcome,
 } from "./Prosody.ts";
 import { isAdmin, isSignedIn, NO_READER_ID, readerIn } from "./Readers.ts";
@@ -105,6 +126,15 @@ const FASTEST = 2.5;
 
 const NO_READER = ReaderId.make(NO_READER_ID);
 
+const StampRemoveImport = Command.make(
+	"StampRemoveImport",
+	{ args: { target: PersonalWorkId } },
+	({ target }) =>
+		Clock.currentTimeMillis.pipe(
+			Effect.map((at) => HubMessage.StampedRemoveImport({ target, at }))
+		)
+);
+
 const rateOf = (rate: number): number =>
 	Math.round(Math.min(FASTEST, Math.max(SLOWEST, rate)) * 20) / 20;
 
@@ -123,6 +153,7 @@ const readerKeyOf = (model: HubShared): ReaderId =>
 	Option.getOrElse(readerIn(model), () => NO_READER);
 
 export const hubShared = (model: HubModel): HubShared => ({
+	session: model.commandIds.session,
 	route: model.route,
 	auth: model.auth,
 	savedReader: model.savedReader,
@@ -141,6 +172,8 @@ export const hubShared = (model: HubModel): HubShared => ({
 	error: model.error,
 	nightstand: model.nightstand,
 	wanted: model.wanted,
+	imports: model.imports,
+	importMeta: model.importMeta,
 	canShare: model.canShare,
 	roomAnswer: model.roomAnswer,
 });
@@ -208,6 +241,7 @@ export const hubInit = (props: HubProps): HubNext => {
 	const { flags, route } = props;
 
 	const model: HubModel = {
+		session: flags.session,
 		route,
 		auth: startingAuth(flags),
 		savedReader: flags.reader,
@@ -226,6 +260,8 @@ export const hubInit = (props: HubProps): HubNext => {
 		error: Option.none(),
 		nightstand: Option.none(),
 		wanted: Option.none(),
+		imports: Option.none(),
+		importMeta: {},
 		canShare: flags.canShare,
 		roomAnswer: Option.none(),
 		commandIds: { session: flags.session, sent: 0 },
@@ -447,6 +483,82 @@ export const hubUpdate = (
 					Command.map(answerOf(target, REMADE, Option.some(PRESS_REFUSED)))
 				)
 			),
+		RequestedRemoveImport: ({ target }) =>
+			Option.match(readerIn(model), {
+				onNone: () => recheck(model, isListening),
+				onSome: () => doing(model, StampRemoveImport.make({ target })),
+			}),
+		StampedRemoveImport: ({ target, at }) =>
+			Option.match(readerIn(model), {
+				onNone: () => recheck(model, isListening),
+				onSome: (reader) =>
+					doing(
+						model,
+						RemoveImport.make({
+							input: { importId: importOf(reader, target), at },
+						}).pipe(
+							Command.map(
+								(outcome: typeof RemoveImportOutcome.Type): HubMessage =>
+									HubMessage.RemovedImportAnswered({
+										work: target,
+										failure: Predicate.isTagged(outcome, "Failed")
+											? Option.some(outcome.failure._tag)
+											: Option.none(),
+									})
+							)
+						)
+					),
+			}),
+		RequestedRefreshImportMeta: () =>
+			isWatching(model) ? doing(model, FetchImportMeta.make()) : stay(model),
+		RemovedImportAnswered: ({ work, failure }) =>
+			Option.match(failure, {
+				onNone: () => {
+					const cleaned: HubModel = {
+						...withoutCopy(model, work),
+						copying: Option.filter(
+							model.copying,
+							(active) => active.work !== workIdOfPersonal(work)
+						),
+						importMeta: Object.fromEntries(
+							Object.entries(model.importMeta).filter(([id]) => id !== work)
+						),
+					};
+
+					const toasted = showToast(cleaned, "Removed from your shelf");
+
+					return Option.match(readerIn(model), {
+						onNone: () => stay(toasted),
+						onSome: (reader) =>
+							doing(
+								toasted,
+								DropCopy.make({ work: workIdOfPersonal(work), reader })
+							),
+					});
+				},
+				onSome: (tag) =>
+					Match.value(tag).pipe(
+						Match.when("Rejected", () =>
+							stay(showToast(model, "Could not remove this import"))
+						),
+						Match.when("Denied", () => recheck(model, isListening)),
+						Match.when("Unknown", () => lostConnection(model)),
+						Match.exhaustive
+					),
+			}),
+		OtherTabChangedAuth: ({ reader }) => {
+			const current = Option.getOrNull(readerIn(model));
+
+			if (current === null) {
+				return stay(model);
+			}
+
+			if (reader === null) {
+				return model.isOnline ? askWhoIsSignedIn(model) : signedOutHere(model);
+			}
+
+			return current === reader ? stay(model) : askWhoIsSignedIn(model);
+		},
 		AnsweredRoomCommand: ({ work, answer, failure, refusal }) =>
 			roomCommandAnswered(
 				withRoomAnswer(model, work, answer),
@@ -513,6 +625,75 @@ export const hubUpdate = (
 			reason === "Forbidden"
 				? askWhoIsSignedIn(model)
 				: watchFailed(model, reason, isListening),
+		ReceivedImports: ({ state }) => {
+			const orphaned = Option.match(state, {
+				onNone: (): Array<PersonalWorkId> => [],
+				onSome: ({ items }) =>
+					Object.keys(model.copies).flatMap((work) => {
+						if (!isPersonalWork(work) || work in items) {
+							return [];
+						}
+
+						const parsed = Schema.decodeOption(PersonalWorkId)(work);
+
+						return Option.isSome(parsed) ? [parsed.value] : [];
+					}),
+			});
+
+			const prunedCopies =
+				orphaned.length === 0
+					? model.copies
+					: Object.fromEntries(
+							Object.entries(model.copies).filter(
+								([work]) => !orphaned.some((drop) => drop === work)
+							)
+						);
+
+			const next: HubModel = {
+				...model,
+				imports: state,
+				copies: prunedCopies,
+				copying: Option.filter(
+					model.copying,
+					(active) =>
+						!orphaned.some((drop) => workIdOfPersonal(drop) === active.work)
+				),
+			};
+
+			const needsMeta = Option.exists(state, ({ items }) =>
+				Object.values(items).some((entry) => {
+					const held = model.importMeta[entry.work];
+
+					return (
+						entry.status === "ready" &&
+						(held === undefined ||
+							(entry.revision !== null && held.revision !== entry.revision))
+					);
+				})
+			);
+
+			const commands: Array<HubCommand> = [];
+
+			if (needsMeta) {
+				commands.push(FetchImportMeta.make());
+			}
+
+			const reader = Option.getOrUndefined(readerIn(model));
+
+			if (reader !== undefined) {
+				for (const work of orphaned) {
+					commands.push(
+						DropCopy.make({ work: workIdOfPersonal(work), reader })
+					);
+				}
+			}
+
+			return commands.length > 0 ? doing(next, ...commands) : stay(next);
+		},
+		FailedWatchImports: ({ reason }) => watchFailed(model, reason, isListening),
+		ReceivedImportMeta: ({ items }) =>
+			isWatching(model) ? stay({ ...model, importMeta: items }) : stay(model),
+		FailedImportMeta: () => stay(model),
 		CopiedPart: ({ work, done, of }) =>
 			stay(changeCopying(model, work, (copying) => ({ ...copying, done, of }))),
 		KeptCopy: ({ work, copy }) =>
@@ -575,11 +756,49 @@ const copyingSubscription = (
 		Option.filter(model.copying, ({ problem }) => problem === null),
 		{
 			onNone: () => false,
-			onSome: ({ work, title, author }) =>
-				Subscription.make("copying", [work, title, author], () =>
-					keepCopy(work, title, author)
-				),
+			onSome: ({ work, title, author }) => {
+				const reader = Option.getOrUndefined(readerIn(model));
+
+				return Subscription.make(
+					"copying",
+					[work, title, author, reader ?? ""],
+					() => keepCopy(work, title, author, reader)
+				);
+			},
 		}
+	);
+
+const authChannelChanges: Subscription.Subscription<HubMessage> =
+	Subscription.make("authChannel", [], () =>
+		Stream.callback<HubMessage>((queue) => {
+			const onStorage = (event: StorageEvent) => {
+				if (event.key === AUTH_STORAGE_SIGNAL && event.newValue !== null) {
+					const parts = event.newValue.split(":");
+					const value = parts[1] ?? "";
+
+					Queue.offerUnsafe(
+						queue,
+						HubMessage.OtherTabChangedAuth({
+							reader: value === "" ? null : value,
+						})
+					);
+				}
+			};
+
+			return Effect.acquireRelease(
+				Effect.sync(() => {
+					if ("window" in globalThis) {
+						window.addEventListener("storage", onStorage);
+					}
+				}),
+				() =>
+					Effect.sync(() => {
+						if ("window" in globalThis) {
+							window.removeEventListener("storage", onStorage);
+						}
+					})
+			);
+		})
 	);
 
 export const hubSubscriptions = (model: HubModel) => [
@@ -587,6 +806,7 @@ export const hubSubscriptions = (model: HubModel) => [
 		HubMessage.ChangedRoute({ route })
 	),
 	networkChanges,
+	authChannelChanges,
 	HtmlSubscription.onMediaQuery("(prefers-color-scheme: dark)", (isDark) =>
 		HubMessage.ChangedSystemTheme({ isDark })
 	),
@@ -626,6 +846,18 @@ export const hubSubscriptions = (model: HubModel) => [
 				HubMessage.FailedWatchWanted({ reason: error._tag }),
 			onDefect: () =>
 				HubMessage.FailedWatchWanted({ reason: CONNECTION_FAILED }),
+		}
+	),
+	watchView(
+		"imports",
+		(client) => client.Imports,
+		{ key: readerKeyOf(model), isEnabled: isWatching(model) },
+		{
+			toMessage: (snapshot): HubMessage => HubMessage.ReceivedImports(snapshot),
+			onFailure: (error) =>
+				HubMessage.FailedWatchImports({ reason: error._tag }),
+			onDefect: () =>
+				HubMessage.FailedWatchImports({ reason: CONNECTION_FAILED }),
 		}
 	),
 ];

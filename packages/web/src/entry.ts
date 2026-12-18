@@ -1,3 +1,4 @@
+import { isPersonalWork } from "@prosody/domain/Import/Import.id";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
@@ -18,10 +19,12 @@ import { AuthCommands, CheckInvite } from "./AuthCommands.ts";
 import { CatalogueApi } from "./CatalogueApi.ts";
 import { CatalogueQueries } from "./CatalogueQueries.ts";
 import { CopyCommands, CopyFiles } from "./Copy.ts";
-import { savedCopies } from "./DeviceCopies.ts";
+import { savedCopiesFor } from "./DeviceCopies.ts";
 import { HardNavigation, HardNavigationCommands } from "./HardNavigation.ts";
+import { ImportApi, ImportCommands } from "./ImportApi.ts";
 import { App } from "./Main.ts";
 import { savedPlaces } from "./Places.ts";
+import { syncWorkerReader } from "./PrivateDevice.ts";
 import { DomainCommands, ReaderClient } from "./Prosody.ts";
 import { AppRoute, roomHref } from "./Route.ts";
 
@@ -32,19 +35,20 @@ if (import.meta.env.PROD) {
 const isStandalone = (): boolean =>
 	window.matchMedia("(display-mode: standalone)").matches;
 
-const resumeLastRoom = savedLastRoom.pipe(
-	Effect.map(Option.filter(() => location.pathname === "/" && isStandalone())),
-	Effect.map(Option.flatMap(Schema.decodeUnknownOption(WorkId))),
-	Effect.flatMap(
-		Option.match({
-			onNone: () => Effect.void,
-			onSome: (work) =>
-				Effect.sync(() => {
-					history.replaceState(history.state, "", roomHref(work));
-				}),
-		})
-	)
-);
+const resumeLastRoom = Effect.gen(function* () {
+	const lastRoom = yield* savedLastRoom;
+	const reader = yield* savedReader;
+
+	const target = lastRoom.pipe(
+		Option.filter(() => location.pathname === "/" && isStandalone()),
+		Option.flatMap(Schema.decodeUnknownOption(WorkId)),
+		Option.filter((work) => !isPersonalWork(work) || Option.isSome(reader))
+	);
+
+	if (Option.isSome(target)) {
+		history.replaceState(history.state, "", roomHref(target.value));
+	}
+});
 
 Effect.runSync(resumeLastRoom);
 
@@ -55,13 +59,16 @@ const flags = Effect.gen(function* () {
 	applyAppearance(appearance);
 
 	const reader = yield* savedReader;
+	const readerId = Option.map(reader, (user) => user.id);
+
+	yield* syncWorkerReader(readerId);
 
 	return {
 		session: yield* random.uuidV4(),
 		isOnline: navigator.onLine,
 		reader,
-		places: yield* savedPlaces(Option.map(reader, (user) => user.id)),
-		copies: yield* savedCopies,
+		places: yield* savedPlaces(readerId),
+		copies: yield* savedCopiesFor(readerId),
 		appearance,
 		shelfLayout: yield* savedShelfLayout,
 		systemDark: window.matchMedia("(prefers-color-scheme: dark)").matches,
@@ -74,6 +81,7 @@ const Services = Layer.mergeAll(
 	ReaderClient.layer,
 	AuthApi.layer,
 	CatalogueApi.layer,
+	ImportApi.layer,
 	CopyFiles.layer,
 	HardNavigation.layer
 ).pipe(Layer.provideMerge(FetchHttpClient.layer));
@@ -85,6 +93,7 @@ const Commands = Layer.mergeAll(
 	AccountQueries,
 	AccountCommands,
 	CatalogueQueries,
+	ImportCommands,
 	CopyCommands,
 	HardNavigationCommands
 ).pipe(Layer.provideMerge(Services));

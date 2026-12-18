@@ -1,3 +1,4 @@
+import { isPersonalWork } from "@prosody/domain/Import/Import.id";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { Context, Effect, Layer, Option, Schema } from "effect";
@@ -44,7 +45,7 @@ export const activeKindIn = (
 ): Kind => activeKindOf(contents, room.unsyncedMode);
 
 export const copyUrl = (work: string, file: string): string =>
-	`/copies/${work}/${file}`;
+	isPersonalWork(work) ? `/private/${work}/${file}` : `/copies/${work}/${file}`;
 
 const DROPPED = "script, style, link, meta, title";
 

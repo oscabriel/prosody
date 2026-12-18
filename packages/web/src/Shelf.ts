@@ -1,7 +1,8 @@
 import type { WantedKind } from "@prosody/domain/Acquisition/WantedFormat";
+import { ImportFormat, ImportKind } from "@prosody/domain/Import/Import.id";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Match, Option, Schema } from "effect";
-import { Head } from "effect/ui";
+import { Head, Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 import type { HubShared } from "./HubContract.ts";
@@ -20,7 +21,7 @@ import {
 import { ShelfSort } from "./Model.ts";
 import { lastReadOf } from "./Nightstand.ts";
 import { sizeIn } from "./OnDevice.ts";
-import { isAdmin } from "./Readers.ts";
+import { isAdmin, isSignedIn } from "./Readers.ts";
 import { authorLookupHref, deskPath, roomHref } from "./Route.ts";
 import {
 	booksOf,
@@ -45,6 +46,29 @@ import type {
 	ShelfSift,
 } from "./ShelfBooks.ts";
 import {
+	allocatedRetryKey,
+	answeredSaveImport,
+	changedImportByline,
+	changedImportFormat,
+	changedImportKind,
+	changedImportSource,
+	changedImportText,
+	changedImportTitle,
+	closedAddImport,
+	confirmedSaveImport,
+	failedImportFile,
+	failedStageImport,
+	loadedImportFile,
+	openedAddImport,
+	ReadImportFile,
+	receivedStagedImport,
+	requestedPreviewImport,
+	returnedToImportDraft,
+	stampedSaveImport,
+} from "./ShelfImport.ts";
+import {
+	ADD_IMPORT_DIALOG_ID,
+	ADD_IMPORT_TEXT_ID,
 	clearedShelfFilters,
 	clearedShelfQuery,
 	FocusShelfSearch,
@@ -56,7 +80,7 @@ import {
 	ShelfPageMessage,
 	wentOnline,
 } from "./ShelfUpdate.ts";
-import type { ShelfPageModel } from "./ShelfUpdate.ts";
+import type { AddImportDraft, ShelfPageModel } from "./ShelfUpdate.ts";
 import {
 	answeredShelfWant,
 	clickedWantMissing,
@@ -64,6 +88,7 @@ import {
 } from "./ShelfWant.ts";
 import {
 	badgeView,
+	ConfirmBackdrop,
 	coverView,
 	emptyStateView,
 	offlineBannerView,
@@ -119,7 +144,8 @@ const coverChipsView = (h: H, book: ShelfBook) => {
 		: [];
 };
 
-const hasCover = (book: ShelfBook): boolean => book.opens || isKept(book);
+const hasCover = (book: ShelfBook): boolean =>
+	!book.isPersonal && (book.opens || isKept(book));
 
 interface Asking {
 	readonly canWant: boolean;
@@ -190,7 +216,7 @@ const cardStatusView = (h: H, status: Option.Option<BookStatus>) =>
 	);
 
 const hasAuthorLink = (book: ShelfBook, asking: Asking): boolean =>
-	asking.canWant && book.author.trim() !== "";
+	!book.isPersonal && asking.canWant && book.author.trim() !== "";
 
 const authorLinkView = (h: H, book: ShelfBook, className: string) =>
 	h.a
@@ -661,22 +687,249 @@ const offlineView = (
 
 const SKELETONS = ["82%", "74%", "88%", "70%", "80%", "76%"];
 
-const headerView = (h: H, status: string) =>
+const IMPORT_KINDS: ReadonlyArray<readonly [ImportKind, string]> = [
+	["article", "Article"],
+	["note", "Note"],
+	["post", "Post"],
+	["document", "Document"],
+];
+
+const IMPORT_FORMATS: ReadonlyArray<readonly [ImportFormat, string]> = [
+	["markdown", "Markdown"],
+	["text", "Plain text"],
+];
+
+const canAddImport = (hub: HubShared): boolean =>
+	hub.isOnline && isSignedIn(hub);
+
+const addImportButtonView = (h: H) =>
+	h.button
+		.attr("type", "button")
+		.class("btn btn-secondary btn-sm")
+		.id("add-to-prosody-btn")
+		.on("click", ShelfPageMessage.OpenedAddImport())
+		.children("Add to Prosody");
+
+const importKindOf = (value: string): ImportKind =>
+	Schema.is(ImportKind)(value) ? value : "article";
+
+const importFormatOf = (value: string): ImportFormat =>
+	Schema.is(ImportFormat)(value) ? value : "markdown";
+
+const addImportPreviewView = (h: H, adding: AddImportDraft) =>
+	Option.match(adding.staged, {
+		onNone: () => [],
+		onSome: ({ preview }) => [
+			h.div.class("import-preview").children(
+				h.p
+					.class("import-preview-title")
+					.attr("dir", "auto")
+					.children(preview.title),
+				(preview.byline !== null || preview.source !== null) &&
+					h.p
+						.class("import-preview-meta")
+						.attr("dir", "auto")
+						.children(
+							[preview.byline, preview.source]
+								.filter((part): part is string => part !== null)
+								.join(" · ")
+						),
+				h.p
+					.class("import-preview-excerpt")
+					.attr("dir", "auto")
+					.children(preview.excerpt),
+				h.p
+					.class("import-preview-stats tabular")
+					.children(
+						`${preview.sentences} ${preview.sentences === 1 ? "sentence" : "sentences"} · Private to you`
+					)
+			),
+			Option.getOrUndefined(
+				Option.map(adding.problem, (reason) =>
+					h.p.class("import-error").attr("role", "alert").children(reason)
+				)
+			),
+			h.div.class("dialog-actions").children(
+				h.button
+					.attr("type", "button")
+					.class("btn btn-secondary")
+					.disabled(adding.isSaving)
+					.on("click", ShelfPageMessage.ReturnedToImportDraft())
+					.children("Back to edit"),
+				h.button
+					.attr("type", "button")
+					.class("btn btn-primary")
+					.disabled(adding.isSaving)
+					.on("click", ShelfPageMessage.ConfirmedSaveImport())
+					.children(adding.isSaving ? "Saving…" : "Save to shelf")
+			),
+		],
+	});
+
+const addImportComposeView = (h: H, adding: AddImportDraft) => [
+	h.div.class("import-form-row").children(
+		h.label.class("import-field").children(
+			h.span.class("import-label").children("Format"),
+			h.select
+				.class("select select-compact")
+				.on("change", ({ value }) =>
+					ShelfPageMessage.ChangedImportFormat({
+						format: importFormatOf(value),
+					})
+				)
+				.children(
+					IMPORT_FORMATS.map(([value, label]) =>
+						h.option
+							.attr("value", value)
+							.selected(adding.format === value)
+							.children(label)
+					)
+				)
+		),
+		h.label.class("import-field").children(
+			h.span.class("import-label").children("Kind"),
+			h.select
+				.class("select select-compact")
+				.on("change", ({ value }) =>
+					ShelfPageMessage.ChangedImportKind({ kind: importKindOf(value) })
+				)
+				.children(
+					IMPORT_KINDS.map(([value, label]) =>
+						h.option
+							.attr("value", value)
+							.selected(adding.kind === value)
+							.children(label)
+					)
+				)
+		),
+		h.label.class("import-file-btn btn btn-secondary btn-sm").children(
+			h.span.children("Choose file"),
+			h.input
+				.class("sr-only")
+				.attrs({
+					type: "file",
+					accept: ".txt,.md,.markdown,text/plain,text/markdown",
+				})
+				.onMount(ReadImportFile())
+		)
+	),
+	h.label.class("import-field").children(
+		h.span.class("import-label").children("Text or Markdown"),
+		h.textarea
+			.id(ADD_IMPORT_TEXT_ID)
+			.class("input import-textarea")
+			.attrs({
+				rows: "8",
+				placeholder: "Paste an essay, note, or Markdown here…",
+			})
+			.value(adding.text)
+			.on("input", ({ value }) => ShelfPageMessage.ChangedImportText({ value }))
+	),
+	h.div.class("import-meta-grid").children(
+		h.label.class("import-field").children(
+			h.span.class("import-label").children("Title (optional)"),
+			h.input
+				.class("input input-compact")
+				.attrs({ type: "text", placeholder: "Inferred from first heading" })
+				.value(adding.title)
+				.on("input", ({ value }) =>
+					ShelfPageMessage.ChangedImportTitle({ value })
+				)
+		),
+		h.label.class("import-field").children(
+			h.span.class("import-label").children("Byline (optional)"),
+			h.input
+				.class("input input-compact")
+				.attrs({ type: "text", placeholder: "Author or writer" })
+				.value(adding.byline)
+				.on("input", ({ value }) =>
+					ShelfPageMessage.ChangedImportByline({ value })
+				)
+		),
+		h.label.class("import-field").children(
+			h.span.class("import-label").children("Source (optional)"),
+			h.input
+				.class("input input-compact")
+				.attrs({ type: "text", placeholder: "Publication or site" })
+				.value(adding.source)
+				.on("input", ({ value }) =>
+					ShelfPageMessage.ChangedImportSource({ value })
+				)
+		)
+	),
+	Option.getOrUndefined(
+		Option.map(adding.problem, (reason) =>
+			h.p.class("import-error").attr("role", "alert").children(reason)
+		)
+	),
+	h.div.class("dialog-actions").children(
+		h.button
+			.attr("type", "button")
+			.class("btn btn-secondary")
+			.on("click", ShelfPageMessage.ClosedAddImport())
+			.children("Cancel"),
+		h.button
+			.attr("type", "button")
+			.class("btn btn-primary")
+			.disabled(adding.isStaging)
+			.on("click", ShelfPageMessage.RequestedPreviewImport())
+			.children(adding.isStaging ? "Preparing preview…" : "Preview")
+	),
+];
+
+const addImportDialogView = (h: H, adding: AddImportDraft) =>
+	adding.isOpen &&
+	h.dialog
+		.id(ADD_IMPORT_DIALOG_ID)
+		.class("confirm-dialog import-dialog")
+		.attrs({ "aria-labelledby": "add-import-title" })
+		.modal(true)
+		.on("cancel", () => ShelfPageMessage.ClosedAddImport())
+		.onMount(
+			ConfirmBackdrop().pipe(
+				Mount.map(() => ShelfPageMessage.ClosedAddImport())
+			)
+		)
+		.children(
+			h.div.class("confirm-dialog-panel import-dialog-panel").children(
+				h.h2
+					.class("dialog-title")
+					.id("add-import-title")
+					.children(
+						Option.isSome(adding.staged)
+							? "Review before saving"
+							: "Add to Prosody"
+					),
+				h.p
+					.class("dialog-body")
+					.children("Saved privately to your shelf. Only you can read it."),
+				Option.isSome(adding.staged)
+					? addImportPreviewView(h, adding)
+					: addImportComposeView(h, adding)
+			)
+		);
+
+const headerView = (h: H, status: string, showAdd: boolean) =>
 	h.div
 		.class("page-header")
 		.children(
 			h.h1.class("page-title").children("The shelf"),
-			h.span
-				.class("page-count tabular")
-				.attr("aria-live", "polite")
-				.children(status)
+			h.div
+				.class("shelf-header-actions")
+				.children(
+					h.span
+						.class("page-count tabular")
+						.attr("aria-live", "polite")
+						.children(status),
+					showAdd && addImportButtonView(h)
+				)
 		);
 
 const openingView = (h: H) =>
 	h.section
 		.attrs({ "aria-busy": "true", "aria-label": "Opening the shelf" })
 		.children(
-			headerView(h, "Opening the shelf…"),
+			headerView(h, "Opening the shelf…", false),
 			h.div
 				.class("book-grid")
 				.attr("aria-hidden", "true")
@@ -735,20 +988,23 @@ const shelfView = (h: H, hub: HubShared, model: ShelfPageModel) => {
 				title: "Nothing on the shelf yet",
 				body: "Your library lives here. Books with text and audio joined are synced; books with one edition open to read, hear, or turn page by page. Each opens where you left it across your devices.",
 				action: [
+					canAddImport(hub) && addImportButtonView(h),
 					h.a
 						.class("btn btn-primary")
 						.attr("href", deskPath)
 						.children("Ask at the desk"),
 				],
-			})
+			}),
+			addImportDialogView(h, model.adding)
 		);
 	}
 
 	return h.div.children(
-		headerView(h, statusLineOf(hub, books.length)),
+		headerView(h, statusLineOf(hub, books.length), canAddImport(hub)),
 		offlineView(h, hub, model, books),
 		nightstandView(h, siftOf(hub, model), books),
-		libraryView(h, hub, model, books)
+		libraryView(h, hub, model, books),
+		addImportDialogView(h, model.adding)
 	);
 };
 
@@ -766,6 +1022,24 @@ export const ShelfPage = ShelfPageDef.make({
 		WentOnline: wentOnline,
 		ClickedWantMissing: clickedWantMissing,
 		AnsweredShelfWant: answeredShelfWant,
+		OpenedAddImport: openedAddImport,
+		ClosedAddImport: closedAddImport,
+		ChangedImportFormat: changedImportFormat,
+		ChangedImportKind: changedImportKind,
+		ChangedImportText: changedImportText,
+		ChangedImportTitle: changedImportTitle,
+		ChangedImportByline: changedImportByline,
+		ChangedImportSource: changedImportSource,
+		LoadedImportFile: loadedImportFile,
+		FailedImportFile: failedImportFile,
+		RequestedPreviewImport: requestedPreviewImport,
+		AllocatedRetryKey: allocatedRetryKey,
+		ReceivedStagedImport: receivedStagedImport,
+		FailedStageImport: failedStageImport,
+		ReturnedToImportDraft: returnedToImportDraft,
+		ConfirmedSaveImport: confirmedSaveImport,
+		StampedSaveImport: stampedSaveImport,
+		AnsweredSaveImport: answeredSaveImport,
 	},
 	subscriptions: () => [shelfShortcuts],
 	head: () => [Head.title("Prosody")],

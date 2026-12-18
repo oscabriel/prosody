@@ -45,6 +45,8 @@ While downloading, the book menu displays progress and a **Stop** button, and th
 
 To free space, open the book menu, click **Remove** and confirm. Removing a kept copy deletes only the browser cache on that device. Your reading place and the copy on your host stay untouched.
 
+Personal imports can be kept on your device the same way. They are stored separately per account and cleared automatically from the device if you sign out or switch accounts.
+
 ## Limits to keep in mind
 
 - **Phone audio is lightly tested.** Background playback, lock-screen controls and offline playback have only been verified on an iPhone in short runs of one to four minutes. Long sessions, interruptions (calls, other apps, Bluetooth) and Android playback are untested.

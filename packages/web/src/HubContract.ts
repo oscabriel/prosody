@@ -1,3 +1,4 @@
+import { PersonalWorkId } from "@prosody/domain/Import/Import.id";
 import { AuthorId } from "@prosody/domain/Library/Author.id";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { ReaderId } from "@prosody/domain/Reader.id";
@@ -15,6 +16,8 @@ import {
 	DeviceCopies,
 	DeviceCopy,
 	Flags,
+	ImportMetaMap,
+	ImportsState,
 	Me,
 	NightstandState,
 	Places,
@@ -68,6 +71,7 @@ export const RoomAnswer = Schema.Struct({
 export type RoomAnswer = typeof RoomAnswer.Type;
 
 export const HubShared = Schema.Struct({
+	session: Schema.String,
 	route: AppRoute,
 	auth: AuthState,
 	savedReader: Schema.Option(AuthUser),
@@ -86,6 +90,8 @@ export const HubShared = Schema.Struct({
 	error: Schema.Option(Schema.String),
 	nightstand: Schema.Option(NightstandState),
 	wanted: Schema.Option(WantedState),
+	imports: Schema.Option(ImportsState),
+	importMeta: ImportMetaMap,
 	canShare: Schema.Boolean,
 	roomAnswer: Schema.Option(RoomAnswer),
 });
@@ -122,6 +128,8 @@ const hubRequestCases = {
 	RequestedSetAside: { target: ReadingId, at: Schema.Int },
 	RequestedRealignNarration: { target: WorkId },
 	RequestedRemakeCopy: { target: WorkId },
+	RequestedRemoveImport: { target: PersonalWorkId },
+	RequestedRefreshImportMeta: {},
 } as const;
 
 export const HubRequest = UiSchema.TaggedEnum(hubRequestCases);
@@ -151,6 +159,8 @@ export const HUB_RECEIVES = [
 	"RequestedSetAside",
 	"RequestedRealignNarration",
 	"RequestedRemakeCopy",
+	"RequestedRemoveImport",
+	"RequestedRefreshImportMeta",
 ] as const;
 
 export type HubReceives = (typeof HUB_RECEIVES)[number];
@@ -229,6 +239,19 @@ export const HubMessage = UiSchema.TaggedEnum({
 	FailedWatchNightstand: { reason: Schema.String },
 	ReceivedWanted: { state: Schema.Option(WantedState), cursor: Schema.Finite },
 	FailedWatchWanted: { reason: Schema.String },
+	ReceivedImports: {
+		state: Schema.Option(ImportsState),
+		cursor: Schema.Finite,
+	},
+	FailedWatchImports: { reason: Schema.String },
+	ReceivedImportMeta: { items: ImportMetaMap },
+	FailedImportMeta: { reason: Schema.String },
+	RemovedImportAnswered: {
+		work: PersonalWorkId,
+		failure: Schema.Option(RoomCommandFailure),
+	},
+	StampedRemoveImport: { target: PersonalWorkId, at: Schema.Int },
+	OtherTabChangedAuth: { reader: Schema.NullOr(Schema.String) },
 	CopiedPart: { work: WorkId, done: Schema.Int, of: Schema.Int },
 	KeptCopy: { work: WorkId, copy: DeviceCopy },
 	FailedCopy: { work: WorkId, reason: Schema.String },

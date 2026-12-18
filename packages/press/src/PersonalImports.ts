@@ -327,10 +327,36 @@ export class PersonalImports extends Context.Service<
 		const removeQuietly = (target: string) =>
 			fs.remove(target, { recursive: true, force: true }).pipe(Effect.ignore);
 
+		const removeRetriesMatching = Effect.fnUntraced(function* (
+			reader: string,
+			matches: (record: typeof RetryRecord.Type) => boolean
+		) {
+			const retriesDir = privateDir("retries", reader);
+
+			const files = yield* fs
+				.readDirectory(retriesDir)
+				.pipe(Effect.orElseSucceed((): Array<string> => []));
+
+			for (const name of files) {
+				const target = path.join(retriesDir, name);
+				const raw = yield* fs.readFileString(target).pipe(Effect.option);
+
+				const decoded = Option.flatMap(raw, (json) =>
+					Schema.decodeOption(RetryRecordJson)(json)
+				);
+
+				if (Option.isNone(decoded) || matches(decoded.value)) {
+					yield* removeQuietly(target);
+				}
+			}
+		});
+
 		const expireReaderStaging = Effect.fnUntraced(function* (
-			readerDir: string,
+			reader: string,
 			now: number
 		) {
+			const readerDir = privateDir("staging", reader);
+
 			const uploads = yield* fs
 				.readDirectory(readerDir)
 				.pipe(Effect.orElseSucceed((): Array<string> => []));
@@ -355,6 +381,10 @@ export class PersonalImports extends Context.Service<
 
 				if (expired) {
 					yield* removeQuietly(folder);
+					yield* removeRetriesMatching(
+						reader,
+						(retry) => retry.uploadId === uploadId
+					);
 					removed += 1;
 				}
 			}
@@ -373,10 +403,7 @@ export class PersonalImports extends Context.Service<
 			let removed = 0;
 
 			for (const reader of readers) {
-				removed += yield* expireReaderStaging(
-					path.join(stagingRoot, reader),
-					now
-				);
+				removed += yield* expireReaderStaging(reader, now);
 			}
 
 			return removed;
@@ -423,6 +450,65 @@ export class PersonalImports extends Context.Service<
 			return `up-${hexOf(bytes)}`;
 		});
 
+		const reuseRetry = Effect.fnUntraced(function* (
+			request: StageImportRequest,
+			retryKey: string,
+			payloadDigest: string
+		) {
+			const previous = yield* readRetry(request.reader, retryKey);
+
+			if (Option.isNone(previous)) {
+				return Option.none<StagedImport>();
+			}
+
+			const held = previous.value;
+
+			const stillStaged = yield* fs
+				.exists(privateDir("staging", request.reader, held.uploadId))
+				.pipe(Effect.orElseSucceed(() => false));
+
+			const stillLive = yield* fs
+				.exists(privateDir("copies", request.reader, held.work))
+				.pipe(Effect.orElseSucceed(() => false));
+
+			if (!stillStaged && !stillLive) {
+				yield* removeQuietly(yield* retryPathOf(request.reader, retryKey));
+
+				return Option.none<StagedImport>();
+			}
+
+			const requestedTitle = cleanField(request.title, MAX_TITLE);
+			const requestedByline = cleanField(request.byline, MAX_META_FIELD);
+			const requestedSource = cleanField(request.source, MAX_META_FIELD);
+
+			const metadataChanged =
+				(requestedTitle !== null && requestedTitle !== held.preview.title) ||
+				requestedByline !== held.preview.byline ||
+				requestedSource !== held.preview.source;
+
+			if (
+				held.digest !== payloadDigest ||
+				held.format !== request.format ||
+				held.kind !== request.kind ||
+				metadataChanged
+			) {
+				return yield* new RetryKeyConflict({
+					reason: "retry key already used for different content",
+				});
+			}
+
+			return Option.some<StagedImport>({
+				uploadId: held.uploadId,
+				work: held.work,
+				importId: importOf(request.reader, held.work),
+				format: held.format,
+				kind: held.kind,
+				bytes: held.bytes,
+				digest: held.digest,
+				preview: held.preview,
+			});
+		});
+
 		const stage = Effect.fn("PersonalImports.stage")(function* (
 			request: StageImportRequest
 		): Effect.fn.Return<StagedImport, StageImportError> {
@@ -445,34 +531,13 @@ export class PersonalImports extends Context.Service<
 			const payloadDigest = `sha256:${yield* sha256Hex(payload)}`;
 			const now = yield* Clock.currentTimeMillis;
 
-			yield* expireReaderStaging(privateDir("staging", request.reader), now);
+			yield* expireReaderStaging(request.reader, now);
 
 			if (retryKey !== null) {
-				const previous = yield* readRetry(request.reader, retryKey);
+				const reused = yield* reuseRetry(request, retryKey, payloadDigest);
 
-				if (Option.isSome(previous)) {
-					const held = previous.value;
-
-					if (
-						held.digest !== payloadDigest ||
-						held.format !== request.format ||
-						held.kind !== request.kind
-					) {
-						return yield* new RetryKeyConflict({
-							reason: "retry key already used for different content",
-						});
-					}
-
-					return {
-						uploadId: held.uploadId,
-						work: held.work,
-						importId: importOf(request.reader, held.work),
-						format: held.format,
-						kind: held.kind,
-						bytes: held.bytes,
-						digest: held.digest,
-						preview: held.preview,
-					};
+				if (Option.isSome(reused)) {
+					return reused.value;
 				}
 			}
 
@@ -884,6 +949,13 @@ export class PersonalImports extends Context.Service<
 							privateDir("staging", request.reader, request.uploadId)
 						);
 					}
+
+					yield* removeRetriesMatching(
+						request.reader,
+						(retry) =>
+							retry.work === request.work ||
+							(request.uploadId !== null && retry.uploadId === request.uploadId)
+					);
 				})
 			);
 		});

@@ -1,4 +1,6 @@
 import { WantedKind } from "@prosody/domain/Acquisition/WantedFormat";
+import { ImportFormat, ImportKind } from "@prosody/domain/Import/Import.id";
+import { StagedImport } from "@prosody/domain/Import/ImportMeta";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Effect, Option, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
@@ -8,9 +10,47 @@ import { ShelfLayout } from "./Appearance.ts";
 import { focusSelector } from "./Dom.ts";
 import { HubKey, HubRequest } from "./HubContract.ts";
 import { DEFAULT_SHELF_UI, ShelfFilter, ShelfSort, ShelfUi } from "./Model.ts";
-import { WantBookOutcome } from "./Prosody.ts";
+import { SaveImportOutcome, WantBookOutcome } from "./Prosody.ts";
 
 export const SHELF_SEARCH_ID = "shelf-search";
+
+export const ADD_IMPORT_DIALOG_ID = "add-import-dialog";
+
+export const ADD_IMPORT_TEXT_ID = "add-import-text";
+
+export const AddImportDraft = Schema.Struct({
+	isOpen: Schema.Boolean,
+	format: ImportFormat,
+	kind: ImportKind,
+	text: Schema.String,
+	title: Schema.String,
+	byline: Schema.String,
+	source: Schema.String,
+	retrySeq: Schema.Int,
+	retryKey: Schema.String,
+	isStaging: Schema.Boolean,
+	isSaving: Schema.Boolean,
+	staged: Schema.Option(StagedImport),
+	problem: Schema.Option(Schema.String),
+});
+
+export type AddImportDraft = typeof AddImportDraft.Type;
+
+export const EMPTY_ADD_IMPORT: AddImportDraft = AddImportDraft.make({
+	isOpen: false,
+	format: "markdown",
+	kind: "article",
+	text: "",
+	title: "",
+	byline: "",
+	source: "",
+	retrySeq: 0,
+	retryKey: "",
+	isStaging: false,
+	isSaving: false,
+	staged: Option.none(),
+	problem: Option.none(),
+});
 
 export const ShelfPageProps = Schema.Struct({});
 
@@ -24,6 +64,7 @@ export const ShelfPageModel = Schema.Struct({
 	filter: ShelfUi.fields.filter,
 	showAllOffline: ShelfUi.fields.showAllOffline,
 	wanting: Schema.Option(WorkId),
+	adding: AddImportDraft,
 });
 
 export type ShelfPageModel = typeof ShelfPageModel.Type;
@@ -34,6 +75,7 @@ export const INITIAL_SHELF_PAGE: ShelfPageModel = ShelfPageModel.make({
 	filter: DEFAULT_SHELF_UI.filter,
 	showAllOffline: DEFAULT_SHELF_UI.showAllOffline,
 	wanting: Option.none(),
+	adding: EMPTY_ADD_IMPORT,
 });
 
 export const ShelfPageMessage = UiSchema.TaggedEnum({
@@ -53,6 +95,28 @@ export const ShelfPageMessage = UiSchema.TaggedEnum({
 		title: Schema.String,
 		outcome: WantBookOutcome,
 	},
+	OpenedAddImport: {},
+	ClosedAddImport: {},
+	ChangedImportFormat: { format: ImportFormat },
+	ChangedImportKind: { kind: ImportKind },
+	ChangedImportText: { value: Schema.String },
+	ChangedImportTitle: { value: Schema.String },
+	ChangedImportByline: { value: Schema.String },
+	ChangedImportSource: { value: Schema.String },
+	LoadedImportFile: {
+		name: Schema.String,
+		format: ImportFormat,
+		text: Schema.String,
+	},
+	FailedImportFile: { reason: Schema.String },
+	RequestedPreviewImport: {},
+	AllocatedRetryKey: { retryKey: Schema.String },
+	ReceivedStagedImport: { staged: StagedImport, retryKey: Schema.String },
+	FailedStageImport: { reason: Schema.String, retryKey: Schema.String },
+	ReturnedToImportDraft: {},
+	ConfirmedSaveImport: {},
+	StampedSaveImport: { at: Schema.Int },
+	AnsweredSaveImport: { outcome: SaveImportOutcome },
 });
 
 export type ShelfPageMessage = typeof ShelfPageMessage.Type;
