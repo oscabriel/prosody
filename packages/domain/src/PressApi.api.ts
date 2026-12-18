@@ -21,6 +21,8 @@ export class PressApi extends Domain.Api("PressApi", {
 		"RecordShelved",
 		"RecordNotShelved",
 		"RecordAuthorReleases",
+		"RecordImport",
+		"RecordImportFailed",
 	],
 	views: ["WatchedAuthors"],
 }) {}

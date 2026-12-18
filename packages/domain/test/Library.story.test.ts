@@ -6,6 +6,7 @@ import { Downloads } from "../src/Acquisition/Downloads.external.ts";
 import { Indexer } from "../src/Acquisition/Indexer.external.ts";
 import { Wanted } from "../src/Acquisition/Wanted.view.ts";
 import { Actor } from "../src/Actor.context.ts";
+import { Importer } from "../src/Import/Importer.external.ts";
 import {
 	CatalogueWork,
 	WorkCatalogued,
@@ -42,7 +43,7 @@ const { given, provide, rejected, then, view, when } = Story;
 
 const story = Story.make(Prosody, {
 	layer: ProsodyHandlers,
-	stub: [Indexer, Downloads, Metadata, Stacks, Aligner, Copier],
+	stub: [Indexer, Downloads, Metadata, Stacks, Aligner, Copier, Importer],
 });
 
 const carl = Work.ref("w-carl");

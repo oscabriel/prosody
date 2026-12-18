@@ -2,6 +2,7 @@ import * as Domain from "@alchemy.run/domain";
 import { Effect, Schema } from "effect";
 
 import { asReader } from "../Session.middleware.ts";
+import { ClearReading, ReadingCleared } from "./ClearReading.command.ts";
 import { BookFinished, FinishBook } from "./FinishBook.command.ts";
 import { KeepPlace, PlaceKept, StalePlace } from "./KeepPlace.command.ts";
 import { BookOpened, OpenBook } from "./OpenBook.command.ts";
@@ -15,18 +16,25 @@ const State = Schema.Struct({
 	stage: Stage.pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed<Stage>("unopened"))
 	),
+	clearedAt: Schema.NullOr(Schema.Int).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(null))
+	),
 }).annotate({ identifier: "ReadingState" });
 
 export class Reading extends Domain.Aggregate("Reading", {
 	id: ReadingId,
 	state: State,
-	initial: { place: null, stage: "unopened" },
-	commands: [KeepPlace, OpenBook, FinishBook, SetAside],
+	initial: { place: null, stage: "unopened", clearedAt: null },
+	commands: [KeepPlace, OpenBook, FinishBook, SetAside, ClearReading],
 	keyOf: (cmd) => cmd.reading,
 	decide: {
 		KeepPlace: Effect.fn(function* (reading, cmd, { id }) {
 			const { device } = yield* asReader(readerOf(id));
-			const { place } = reading;
+			const { place, clearedAt } = reading;
+
+			if (clearedAt !== null && clearedAt >= cmd.at) {
+				return yield* new StalePlace({ keptAt: clearedAt });
+			}
 
 			if (place !== null && place.at > cmd.at) {
 				return yield* new StalePlace({ keptAt: place.at });
@@ -80,6 +88,13 @@ export class Reading extends Domain.Aggregate("Reading", {
 
 			return [new BookSetAside({ at: cmd.at, device })];
 		}),
+		ClearReading: (reading, cmd) =>
+			reading.place === null &&
+			reading.stage === "unopened" &&
+			reading.clearedAt !== null &&
+			reading.clearedAt >= cmd.at
+				? []
+				: [new ReadingCleared({ at: cmd.at })],
 	},
 	evolve: {
 		PlaceKept: (reading, e) => ({
@@ -96,5 +111,11 @@ export class Reading extends Domain.Aggregate("Reading", {
 		BookOpened: (reading) => ({ ...reading, stage: "reading" as const }),
 		BookFinished: (reading) => ({ ...reading, stage: "finished" as const }),
 		BookSetAside: (reading) => ({ ...reading, stage: "setAside" as const }),
+		ReadingCleared: (reading, e) => ({
+			place: null,
+			stage: "unopened" as const,
+			clearedAt:
+				reading.clearedAt === null ? e.at : Math.max(reading.clearedAt, e.at),
+		}),
 	},
 }) {}

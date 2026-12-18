@@ -191,6 +191,17 @@ layer(Stand)("a reading copy's file", (test) => {
 		})
 	);
 
+	test.effect("refuses personal import work ids on the shared copy route", () =>
+		Effect.gen(function* () {
+			const response = yield* served(
+				"http://localhost/copies/w-p0123456789ab/contents.json",
+				{}
+			);
+
+			assert.strictEqual(response.status, 404);
+		})
+	);
+
 	test.effect("carries a weak entity tag and its modification time", () =>
 		Effect.gen(function* () {
 			const response = yield* served(AUDIO, {});

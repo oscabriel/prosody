@@ -4,6 +4,7 @@ import { describe, it } from "@effect/vitest";
 import { Downloads } from "../src/Acquisition/Downloads.external.ts";
 import { Indexer } from "../src/Acquisition/Indexer.external.ts";
 import { Actor } from "../src/Actor.context.ts";
+import { Importer } from "../src/Import/Importer.external.ts";
 import { Metadata } from "../src/Library/Metadata.external.ts";
 import { SHELF, Shelf } from "../src/Library/Shelf.view.ts";
 import { Shelfmark } from "../src/Library/Shelfmark.ts";
@@ -42,7 +43,7 @@ const { advance, call, given, provide, rejected, succeed, then, view, when } =
 
 const story = Story.make(Prosody, {
 	layer: ProsodyHandlers,
-	stub: [Indexer, Downloads, Metadata, Stacks, Aligner, Copier],
+	stub: [Indexer, Downloads, Metadata, Stacks, Aligner, Copier, Importer],
 });
 
 const carl = Narration.ref("w-carl");

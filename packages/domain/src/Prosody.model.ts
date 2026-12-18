@@ -22,6 +22,9 @@ import {
 	WatchedAuthors,
 	WatchedAuthorsLive,
 } from "./Acquisition/WatchedAuthors.view.ts";
+import { Importing, ImportingLive } from "./Import/Importing.policy.ts";
+import { Imports, ImportsLive } from "./Import/Imports.view.ts";
+import { PersonalImport } from "./Import/PersonalImport.aggregate.ts";
 import { Cataloguing, CataloguingLive } from "./Library/Cataloguing.policy.ts";
 import { Shelf, ShelfLive } from "./Library/Shelf.view.ts";
 import { ShelfmarkClaim } from "./Library/ShelfmarkClaim.aggregate.ts";
@@ -45,8 +48,9 @@ export class Prosody extends Domain.Model("Prosody", {
 		Narration,
 		Copy,
 		Reading,
+		PersonalImport,
 	],
-	views: [Wanted, WatchedAuthors, Shelf, Place, Nightstand],
+	views: [Wanted, WatchedAuthors, Shelf, Place, Nightstand, Imports],
 	policies: [
 		Naming,
 		ReleaseSearch,
@@ -59,6 +63,7 @@ export class Prosody extends Domain.Model("Prosody", {
 		Shelving,
 		Alignment,
 		ReadingCopy,
+		Importing,
 	],
 }) {}
 
@@ -74,9 +79,11 @@ export const ProsodyHandlers = Layer.mergeAll(
 	ShelvingLive,
 	AlignmentLive,
 	ReadingCopyLive,
+	ImportingLive,
 	WantedLive,
 	WatchedAuthorsLive,
 	ShelfLive,
 	PlaceLive,
-	NightstandLive
+	NightstandLive,
+	ImportsLive
 );

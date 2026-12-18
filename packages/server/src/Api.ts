@@ -32,8 +32,10 @@ import {
 	publicUrlOnHost,
 } from "./Host.ts";
 import { plainFetch } from "./Http.ts";
+import { ImportOwnership, ImportRoutes } from "./ImportRoutes.ts";
 import { OidcClient } from "./Oidc.ts";
 import { isPage, PageImage, servePage } from "./Page.ts";
+import { PressImportClient, ReaderCleanup } from "./PressImporter.ts";
 import ProsodyLive, { Database } from "./ProsodyLive.ts";
 import {
 	isEarlyData,
@@ -52,6 +54,8 @@ const healthy = HttpServerResponse.text("ok", {
 });
 
 const AuthLive = AuthRoutes.layer.pipe(
+	Layer.provide(ReaderCleanup.layer),
+	Layer.provideMerge(PressImportClient.layer),
 	Layer.provideMerge(Sessions.layer),
 	Layer.provideMerge(Layer.mergeAll(AuthStore.layer, OidcClient.layer)),
 	Layer.provideMerge(AuthSettings.layer),
@@ -62,11 +66,14 @@ const AuthLive = AuthRoutes.layer.pipe(
 	])
 );
 
-const RoutesLive = CatalogueRoutes.layer.pipe(
-	Layer.provide(Catalogue.layer),
-	Layer.provide(FetchHttpClient.layer),
-	Layer.provideMerge(AuthLive)
-);
+const RuntimeLive = Layer.mergeAll(
+	CatalogueRoutes.layer.pipe(
+		Layer.provide(Catalogue.layer),
+		Layer.provide(FetchHttpClient.layer)
+	),
+	ImportRoutes.layer.pipe(Layer.provide(ImportOwnership.layer)),
+	SessionLive
+).pipe(Layer.provideMerge(Layer.mergeAll(AuthLive, ProsodyLive)));
 
 export default class Api extends Docker.Service<Api>()(
 	"Api",
@@ -125,6 +132,7 @@ export default class Api extends Docker.Service<Api>()(
 		const plain = yield* plainFetch;
 		const auth = yield* AuthRoutes;
 		const catalogue = yield* CatalogueRoutes;
+		const imports = yield* ImportRoutes;
 		const sessions = yield* Sessions;
 
 		return {
@@ -146,6 +154,14 @@ export default class Api extends Docker.Service<Api>()(
 
 				if (path === "/catalogue" || path.startsWith("/catalogue/")) {
 					return yield* catalogue.fetch;
+				}
+
+				if (
+					path === "/imports" ||
+					path.startsWith("/imports/") ||
+					path.startsWith("/private/")
+				) {
+					return yield* imports.fetch;
 				}
 
 				if (path.startsWith("/api")) {
@@ -187,8 +203,5 @@ export default class Api extends Docker.Service<Api>()(
 				])
 			),
 		};
-	}).pipe(
-		Effect.provide([ProsodyLive, SessionLive]),
-		Effect.provide(RoutesLive)
-	)
+	}).pipe(Effect.provide(RuntimeLive))
 ) {}

@@ -29,6 +29,12 @@ import {
 import { WithdrawWant } from "../src/Acquisition/WithdrawWant.command.ts";
 import { Actor } from "../src/Actor.context.ts";
 import type { ActorInfo } from "../src/Actor.context.ts";
+import { Importer } from "../src/Import/Importer.external.ts";
+import {
+	Imports,
+	ImportsLive,
+	judgeImports,
+} from "../src/Import/Imports.view.ts";
 import { WorkCatalogued } from "../src/Library/CatalogueWork.command.ts";
 import { CorrectTitle } from "../src/Library/CorrectTitle.command.ts";
 import { Metadata } from "../src/Library/Metadata.external.ts";
@@ -71,7 +77,7 @@ const { given, provide, rejected, when } = Story;
 
 const story = Story.make(Prosody, {
 	layer: ProsodyHandlers,
-	stub: [Indexer, Downloads, Metadata, Stacks, Aligner, Copier],
+	stub: [Indexer, Downloads, Metadata, Stacks, Aligner, Copier, Importer],
 });
 
 const alice = ReaderId.make("u-alice");
@@ -319,12 +325,32 @@ describe("who may read", () => {
 		)
 	);
 
+	it.effect("a reader's imports, only that reader", () =>
+		Effect.gen(function* () {
+			yield* judgeImports(read(alice)).pipe(
+				Effect.provideService(Actor, actor(alice, "reader"))
+			);
+
+			const errors = yield* Effect.forEach(
+				[actor(bob, "reader"), actor(bob, "admin")],
+				(who) =>
+					Effect.flip(
+						judgeImports(read(alice)).pipe(Effect.provideService(Actor, who))
+					),
+				{ concurrency: 1 }
+			);
+
+			assert.deepStrictEqual(errors, [new Forbidden(), new Forbidden()]);
+		})
+	);
+
 	it.effect("each view with the judge its layer gives it", () =>
 		Effect.gen(function* () {
 			const judges = yield* Effect.all(
 				[
 					Place.Validator,
 					Nightstand.Validator,
+					Imports.Validator,
 					Wanted.Validator,
 					Shelf.Validator,
 				],
@@ -334,6 +360,7 @@ describe("who may read", () => {
 			const expected: ReadonlyArray<unknown> = [
 				judgePlace,
 				judgeNightstand,
+				judgeImports,
 				judgeWanted,
 				judgeShelf,
 			];
@@ -342,7 +369,15 @@ describe("who may read", () => {
 				judges.map(({ validate }) => validate),
 				expected
 			);
-		}).pipe(Effect.provide([PlaceLive, NightstandLive, WantedLive, ShelfLive]))
+		}).pipe(
+			Effect.provide([
+				PlaceLive,
+				NightstandLive,
+				ImportsLive,
+				WantedLive,
+				ShelfLive,
+			])
+		)
 	);
 });
 

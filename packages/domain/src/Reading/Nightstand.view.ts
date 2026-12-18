@@ -34,6 +34,12 @@ const within = (progress: number | null): number | null =>
 
 const Stand = Schema.Struct({ works: Schema.Record(Schema.String, Standing) });
 
+const withoutWork = (
+	works: Readonly<Record<string, Standing>>,
+	work: string
+): Record<string, Standing> =>
+	Object.fromEntries(Object.entries(works).filter(([key]) => key !== work));
+
 const moved = (
 	stand: typeof Stand.Type,
 	reading: ReadingId,
@@ -78,6 +84,9 @@ export class Nightstand extends Domain.View("Nightstand", {
 			moved(stand, source.id, "finished", e),
 		BookSetAside: (stand, e, { source }) =>
 			moved(stand, source.id, "setAside", e),
+		ReadingCleared: (stand, _e, { source }) => ({
+			works: withoutWork(stand.works, workOf(source.id)),
+		}),
 	},
 }) {}
 

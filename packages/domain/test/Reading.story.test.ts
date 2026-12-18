@@ -5,6 +5,7 @@ import { Schema } from "effect";
 import { Downloads } from "../src/Acquisition/Downloads.external.ts";
 import { Indexer } from "../src/Acquisition/Indexer.external.ts";
 import { Actor } from "../src/Actor.context.ts";
+import { Importer } from "../src/Import/Importer.external.ts";
 import { Metadata } from "../src/Library/Metadata.external.ts";
 import { Stacks } from "../src/Library/Stacks.external.ts";
 import { WorkId } from "../src/Library/Work.id.ts";
@@ -37,7 +38,7 @@ const { given, provide, rejected, then, view, when } = Story;
 
 const story = Story.make(Prosody, {
 	layer: ProsodyHandlers,
-	stub: [Indexer, Downloads, Metadata, Stacks, Aligner, Copier],
+	stub: [Indexer, Downloads, Metadata, Stacks, Aligner, Copier, Importer],
 });
 
 const alice = ReaderId.make("u-alice");

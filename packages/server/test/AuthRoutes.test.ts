@@ -33,6 +33,7 @@ import {
 } from "../src/AuthStore.ts";
 import { sha256Base64Url } from "../src/Crypto.ts";
 import { OidcClient, OidcFailed } from "../src/Oidc.ts";
+import { ReaderCleanup } from "../src/PressImporter.ts";
 import { Sessions } from "../src/Session.ts";
 import { FakeAuthStore } from "./FakeAuthStore.ts";
 
@@ -65,6 +66,7 @@ const PickyStore = Layer.effect(
 
 const routesWith = (settings: Readonly<Record<string, string>> = {}) =>
 	AuthRoutes.layer.pipe(
+		Layer.provide(ReaderCleanup.noop),
 		Layer.provideMerge(Sessions.layer),
 		Layer.provideMerge(PickyStore),
 		Layer.provideMerge(OidcClient.layer),
@@ -116,6 +118,7 @@ const FakeIdp = Layer.sync(OidcClient, () => {
 
 const withIdp = layer(
 	AuthRoutes.layer.pipe(
+		Layer.provide(ReaderCleanup.noop),
 		Layer.provideMerge(Sessions.layer),
 		Layer.provideMerge(FakeAuthStore),
 		Layer.provideMerge(FakeIdp),

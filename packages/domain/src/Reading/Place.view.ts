@@ -24,6 +24,7 @@ export class Place extends Domain.View("Place", {
 				device: e.device,
 			},
 		}),
+		ReadingCleared: () => ({ place: null }),
 	},
 }) {}
 

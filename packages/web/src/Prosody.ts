@@ -9,6 +9,8 @@ import { UnwatchAuthor as UnwatchAuthorCommand } from "@prosody/domain/Acquisiti
 import { WantBook as WantBookCommand } from "@prosody/domain/Acquisition/WantBook.command";
 import { WatchAuthor as WatchAuthorCommand } from "@prosody/domain/Acquisition/WatchAuthor.command";
 import { WithdrawWant as WithdrawWantCommand } from "@prosody/domain/Acquisition/WithdrawWant.command";
+import { RemoveImport as RemoveImportCommand } from "@prosody/domain/Import/RemoveImport.command";
+import { SaveImport as SaveImportCommand } from "@prosody/domain/Import/SaveImport.command";
 import { CorrectTitle as CorrectTitleCommand } from "@prosody/domain/Library/CorrectTitle.command";
 import { RealignNarration as RealignNarrationCommand } from "@prosody/domain/Narration/RealignNarration.command";
 import { ReaderApi } from "@prosody/domain/ReaderApi.api";
@@ -516,6 +518,31 @@ export class SetAside extends Command.Service<SetAside>()("SetAside", {
 	);
 }
 
+export const SaveImportOutcome = outcomeOf(SaveImportCommand);
+
+export class SaveImport extends Command.Service<SaveImport>()("SaveImport", {
+	args: argsOf(SaveImportCommand.rpc.payloadSchema.fields.input),
+	success: SaveImportOutcome,
+}) {
+	static readonly layer = this.toLayer(
+		performWith(SaveImportCommand, (client) => client.SaveImport)
+	);
+}
+
+export const RemoveImportOutcome = outcomeOf(RemoveImportCommand);
+
+export class RemoveImport extends Command.Service<RemoveImport>()(
+	"RemoveImport",
+	{
+		args: argsOf(RemoveImportCommand.rpc.payloadSchema.fields.input),
+		success: RemoveImportOutcome,
+	}
+) {
+	static readonly layer = this.toLayer(
+		performWith(RemoveImportCommand, (client) => client.RemoveImport)
+	);
+}
+
 export const DomainCommands = Layer.mergeAll(
 	WantBook.layer,
 	WithdrawWant.layer,
@@ -533,7 +560,9 @@ export const DomainCommands = Layer.mergeAll(
 	KeepPlace.layer,
 	OpenBook.layer,
 	FinishBook.layer,
-	SetAside.layer
+	SetAside.layer,
+	SaveImport.layer,
+	RemoveImport.layer
 ).pipe(Layer.provide([ReaderClient.layer, CommandLedger.layer]));
 
 export interface WatchHandlers<State, E, Msg> {

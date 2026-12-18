@@ -15,6 +15,8 @@ export const ReaderHttp = DomainHttp.toHttpApi(ReaderApi, {
 		"Place.watch",
 		"Nightstand.get",
 		"Nightstand.watch",
+		"Imports.get",
+		"Imports.watch",
 		"WantBook",
 		"WithdrawWant",
 		"SearchAgain",
@@ -32,6 +34,8 @@ export const ReaderHttp = DomainHttp.toHttpApi(ReaderApi, {
 		"OpenBook",
 		"FinishBook",
 		"SetAside",
+		"SaveImport",
+		"RemoveImport",
 	],
 });
 

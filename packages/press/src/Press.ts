@@ -1,10 +1,16 @@
 import * as Docker from "@alchemy.run/docker";
 import * as Cluster from "@alchemy.run/effect-cluster";
+import {
+	PrepareImportRequest,
+	ReclaimImportRequest,
+} from "@prosody/domain/Import/Importer.external";
+import { StageImportRequest } from "@prosody/domain/Import/ImportMeta";
 import { Shelfmark } from "@prosody/domain/Library/Shelfmark";
 import { ShelveRequest } from "@prosody/domain/Library/Stacks.external";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { AlignRequest } from "@prosody/domain/Narration/Aligner.external";
 import { PressApi } from "@prosody/domain/PressApi.api";
+import { ReaderId } from "@prosody/domain/Reader.id";
 import { CopyRequest } from "@prosody/domain/Reading/Copier.external";
 import { editionToCopy } from "@prosody/domain/Reading/CopyEdition.command";
 import { Catalogue } from "@prosody/server/Catalogue";
@@ -23,6 +29,7 @@ import { sourceFingerprint } from "@prosody/server/Source";
 import { ServerHost } from "alchemy/Runtime/ServerHost";
 import {
 	Array,
+	Clock,
 	DateTime,
 	Effect,
 	Layer,
@@ -31,8 +38,9 @@ import {
 	Redacted,
 	Ref,
 	Schedule,
+	Schema,
 } from "effect";
-import { Digest } from "effect/crypto";
+import { Digest, SecureRandom } from "effect/crypto";
 import {
 	FetchHttpClient,
 	HttpServerRequest,
@@ -40,7 +48,8 @@ import {
 } from "effect/http";
 
 import { watchAuthors } from "./AuthorWatch.ts";
-import { isCopy, Pending } from "./Pending.ts";
+import { isCopy, isPrepareImport, Pending } from "./Pending.ts";
+import { PersonalImports } from "./PersonalImports.ts";
 import { COPIES, LIBRARY, ReadingCopies } from "./ReadingCopies.ts";
 import type { Book } from "./Stacks.ts";
 import { Stacks } from "./Stacks.ts";
@@ -72,10 +81,17 @@ interface Report {
 const PressLive = Layer.mergeAll(
 	Stacks.layer,
 	ReadingCopies.layer,
+	PersonalImports.layer,
 	Pending.layer,
 	GrabTorrents.layer,
 	Catalogue.layer
-).pipe(Layer.provide([Digest.layerWebCrypto, FetchHttpClient.layer]));
+).pipe(
+	Layer.provide([
+		Digest.layerWebCrypto,
+		SecureRandom.layerWebCrypto,
+		FetchHttpClient.layer,
+	])
+);
 
 const freshConnections = Effect.provideService(FetchHttpClient.RequestInit, {
 	keepalive: false,
@@ -124,6 +140,7 @@ export default class Press extends Docker.Service<Press>()(
 		const host = yield* ServerHost;
 		const stacks = yield* Stacks;
 		const copies = yield* ReadingCopies;
+		const personalImports = yield* PersonalImports;
 		const last = yield* Ref.make(Option.none<Report>());
 		const pending = yield* Pending;
 		const grabTorrents = yield* GrabTorrents;
@@ -283,6 +300,63 @@ export default class Press extends Docker.Service<Press>()(
 			yield* pending.done(request);
 		}, Effect.scoped);
 
+		const prepareImport = Effect.fn("Press.prepareImport")(function* (
+			request: PrepareImportRequest
+		) {
+			const press = yield* model;
+			const { importId, attempt } = request;
+
+			yield* Effect.log("importing", { work: request.work, attempt });
+
+			yield* personalImports.prepare(request).pipe(
+				Effect.matchEffect({
+					onSuccess: (made) =>
+						Effect.gen(function* () {
+							const at = yield* Clock.currentTimeMillis;
+
+							yield* persistently(
+								press.RecordImport({
+									importId,
+									attempt,
+									revision: made.revision,
+									sections: made.sections,
+									sentences: made.sentences,
+									bytes: made.bytes,
+									at,
+								})
+							);
+							yield* Effect.log("imported", {
+								work: request.work,
+								sections: made.sections,
+								sentences: made.sentences,
+							});
+						}),
+					onFailure: ({ reason }) =>
+						Effect.gen(function* () {
+							const at = yield* Clock.currentTimeMillis;
+
+							yield* persistently(
+								press.RecordImportFailed({ importId, attempt, reason, at })
+							);
+							yield* Effect.logWarning("not imported", {
+								work: request.work,
+								reason,
+							});
+						}),
+				})
+			);
+
+			yield* pending.done(request);
+		}, Effect.scoped);
+
+		const reclaimImport = Effect.fn("Press.reclaimImport")(function* (
+			request: ReclaimImportRequest
+		) {
+			yield* personalImports.reclaim(request);
+			yield* pending.done(request);
+			yield* Effect.log("reclaimed import", { work: request.work });
+		});
+
 		const shelve = Effect.fn("Press.shelve")(function* (
 			request: ShelveRequest
 		) {
@@ -377,6 +451,27 @@ export default class Press extends Docker.Service<Press>()(
 			)
 		);
 
+		yield* host.run(
+			Queue.take(pending.importing).pipe(
+				Effect.flatMap((request) =>
+					(isPrepareImport(request)
+						? prepareImport(request)
+						: reclaimImport(request)
+					).pipe(Effect.catchCause(Effect.logError))
+				),
+				Effect.forever,
+				freshConnections
+			)
+		);
+
+		yield* host.run(
+			personalImports.expireAbandoned.pipe(
+				Effect.catchCause(Effect.logWarning),
+				Effect.repeat(Schedule.spaced("6 hours")),
+				Effect.asVoid
+			)
+		);
+
 		yield* host.run(pending.prepareNext(prepare).pipe(Effect.forever));
 
 		yield* host.run(
@@ -423,6 +518,100 @@ export default class Press extends Docker.Service<Press>()(
 					);
 
 					return HttpServerResponse.empty({ status: 202 });
+				}
+
+				if (request.method === "POST" && route === "/imports/stage") {
+					const input = yield* HttpServerRequest.schemaBodyJson(
+						StageImportRequest
+					).pipe(Effect.option);
+
+					if (Option.isNone(input)) {
+						return HttpServerResponse.jsonUnsafe(
+							{ error: "Invalid import request" },
+							{ status: 400 }
+						);
+					}
+
+					return yield* personalImports.stage(input.value).pipe(
+						Effect.map((staged) =>
+							HttpServerResponse.jsonUnsafe(staged, { status: 200 })
+						),
+						Effect.catchTags({
+							ImportTooLarge: ({ limit }) =>
+								Effect.succeed(
+									HttpServerResponse.jsonUnsafe(
+										{ error: `Upload exceeds ${limit} byte limit` },
+										{ status: 413 }
+									)
+								),
+							InvalidImport: ({ reason }) =>
+								Effect.succeed(
+									HttpServerResponse.jsonUnsafe(
+										{ error: reason },
+										{ status: 400 }
+									)
+								),
+							RetryKeyConflict: ({ reason }) =>
+								Effect.succeed(
+									HttpServerResponse.jsonUnsafe(
+										{ error: reason },
+										{ status: 409 }
+									)
+								),
+							QuotaExceeded: ({ scope }) =>
+								Effect.succeed(
+									HttpServerResponse.jsonUnsafe(
+										{
+											error:
+												scope === "reader"
+													? "Your private storage limit has been reached"
+													: "Host private storage limit has been reached",
+										},
+										{ status: 507 }
+									)
+								),
+							ImportUnmade: ({ reason }) =>
+								Effect.succeed(
+									HttpServerResponse.jsonUnsafe(
+										{ error: reason },
+										{ status: 500 }
+									)
+								),
+						})
+					);
+				}
+
+				if (request.method === "POST" && route === "/imports/prepare") {
+					yield* pending.enqueue(
+						yield* HttpServerRequest.schemaBodyJson(PrepareImportRequest)
+					);
+
+					return HttpServerResponse.empty({ status: 202 });
+				}
+
+				if (request.method === "POST" && route === "/imports/reclaim") {
+					yield* pending.enqueue(
+						yield* HttpServerRequest.schemaBodyJson(ReclaimImportRequest)
+					);
+
+					return HttpServerResponse.empty({ status: 202 });
+				}
+
+				if (
+					request.method === "DELETE" &&
+					route.startsWith("/imports/reader/")
+				) {
+					const reader = Schema.decodeOption(ReaderId)(
+						route.slice("/imports/reader/".length)
+					);
+
+					if (Option.isNone(reader)) {
+						return HttpServerResponse.empty({ status: 400 });
+					}
+
+					yield* personalImports.reclaimReader(reader.value);
+
+					return HttpServerResponse.empty({ status: 204 });
 				}
 
 				return yield* HttpServerResponse.json(

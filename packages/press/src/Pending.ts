@@ -1,3 +1,7 @@
+import {
+	PrepareImportRequest,
+	ReclaimImportRequest,
+} from "@prosody/domain/Import/Importer.external";
 import { ShelveRequest } from "@prosody/domain/Library/Stacks.external";
 import { AlignRequest } from "@prosody/domain/Narration/Aligner.external";
 import { CopyRequest } from "@prosody/domain/Reading/Copier.external";
@@ -16,7 +20,13 @@ import type { PlatformError } from "effect";
 
 import { COPIES } from "./ReadingCopies.ts";
 
-const PressRequest = Schema.Union([AlignRequest, CopyRequest, ShelveRequest]);
+const PressRequest = Schema.Union([
+	AlignRequest,
+	CopyRequest,
+	ShelveRequest,
+	PrepareImportRequest,
+	ReclaimImportRequest,
+]);
 
 type PressRequest = typeof PressRequest.Type;
 
@@ -24,7 +34,19 @@ export const isCopy = Schema.is(CopyRequest);
 
 const isShelve = Schema.is(ShelveRequest);
 
+export const isPrepareImport = Schema.is(PrepareImportRequest);
+
+export const isReclaimImport = Schema.is(ReclaimImportRequest);
+
 export const nameOf = (request: PressRequest) => {
+	if (isPrepareImport(request)) {
+		return `${request.importId.replace(":", "_")}.${request.attempt}.import.json`;
+	}
+
+	if (isReclaimImport(request)) {
+		return `${request.importId.replace(":", "_")}.reclaim.json`;
+	}
+
 	if (isShelve(request)) {
 		return `${request.grab}.shelve.json`;
 	}
@@ -53,6 +75,9 @@ export class Pending extends Context.Service<
 		readonly preparing: Queue.Queue<AlignRequest>;
 		readonly waiting: Queue.Queue<AlignRequest | CopyRequest>;
 		readonly shelving: Queue.Queue<ShelveRequest>;
+		readonly importing: Queue.Queue<
+			PrepareImportRequest | ReclaimImportRequest
+		>;
 		readonly enqueue: (
 			request: PressRequest
 		) => Effect.Effect<void, PlatformError.PlatformError | Schema.SchemaError>;
@@ -72,9 +97,18 @@ export class Pending extends Context.Service<
 		const preparing = yield* Queue.unbounded<AlignRequest>();
 		const waiting = yield* Queue.unbounded<AlignRequest | CopyRequest>();
 		const shelving = yield* Queue.unbounded<ShelveRequest>();
+
+		const importing = yield* Queue.unbounded<
+			PrepareImportRequest | ReclaimImportRequest
+		>();
+
 		const asked = yield* Ref.make(HashSet.empty<string>());
 
 		const queued = (request: PressRequest) => {
+			if (isPrepareImport(request) || isReclaimImport(request)) {
+				return Queue.offer(importing, request);
+			}
+
 			if (isShelve(request)) {
 				return Queue.offer(shelving, request);
 			}
@@ -145,6 +179,7 @@ export class Pending extends Context.Service<
 			preparing,
 			waiting,
 			shelving,
+			importing,
 			enqueue,
 			prepareNext,
 			resume,

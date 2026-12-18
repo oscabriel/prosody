@@ -1,0 +1,75 @@
+import { Schema } from "effect";
+
+import { ReaderId } from "../Reader.id.ts";
+import {
+	ImportFormat,
+	ImportId,
+	ImportKind,
+	PersonalWorkId,
+} from "./Import.id.ts";
+
+export const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+
+export const MAX_READER_PRIVATE_BYTES = 50 * 1024 * 1024;
+
+export const MAX_HOST_PRIVATE_BYTES = 1024 * 1024 * 1024;
+
+export const ImportPreview = Schema.Struct({
+	title: Schema.String,
+	byline: Schema.NullOr(Schema.String),
+	source: Schema.NullOr(Schema.String),
+	excerpt: Schema.String,
+	language: Schema.NullOr(Schema.String),
+	format: ImportFormat,
+	kind: ImportKind,
+	sections: Schema.Int,
+	sentences: Schema.Int,
+});
+
+export type ImportPreview = typeof ImportPreview.Type;
+
+export const ImportDisplayMeta = Schema.Struct({
+	work: PersonalWorkId,
+	title: Schema.String,
+	byline: Schema.NullOr(Schema.String),
+	source: Schema.NullOr(Schema.String),
+	excerpt: Schema.String,
+	language: Schema.NullOr(Schema.String),
+	format: ImportFormat,
+	kind: ImportKind,
+	revision: Schema.String,
+	sections: Schema.Int,
+	sentences: Schema.Int,
+	bytes: Schema.Int,
+	createdAt: Schema.Int,
+	updatedAt: Schema.Int,
+});
+
+export type ImportDisplayMeta = typeof ImportDisplayMeta.Type;
+
+export const StageImportRequest = Schema.Struct({
+	reader: ReaderId,
+	format: ImportFormat,
+	kind: ImportKind,
+	text: Schema.String,
+	title: Schema.NullOr(Schema.String),
+	byline: Schema.NullOr(Schema.String),
+	language: Schema.NullOr(Schema.String),
+	source: Schema.NullOr(Schema.String),
+	retryKey: Schema.NullOr(Schema.String),
+});
+
+export type StageImportRequest = typeof StageImportRequest.Type;
+
+export const StagedImport = Schema.Struct({
+	uploadId: Schema.String,
+	work: PersonalWorkId,
+	importId: ImportId,
+	format: ImportFormat,
+	kind: ImportKind,
+	bytes: Schema.Int,
+	digest: Schema.String,
+	preview: ImportPreview,
+});
+
+export type StagedImport = typeof StagedImport.Type;

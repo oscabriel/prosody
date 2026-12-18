@@ -12,6 +12,8 @@ import {
 	NotWanted,
 	WithdrawWant as WithdrawWantCommand,
 } from "@prosody/domain/Acquisition/WithdrawWant.command";
+import { RemoveImport as RemoveImportCommand } from "@prosody/domain/Import/RemoveImport.command";
+import { SaveImport as SaveImportCommand } from "@prosody/domain/Import/SaveImport.command";
 import { CorrectTitle as CorrectTitleCommand } from "@prosody/domain/Library/CorrectTitle.command";
 import { RealignNarration as RealignNarrationCommand } from "@prosody/domain/Narration/RealignNarration.command";
 import { ReaderApi } from "@prosody/domain/ReaderApi.api";
@@ -51,7 +53,9 @@ import {
 	ReaderClient,
 	ReleasePayload,
 	RemakeCopy,
+	RemoveImport,
 	ResumeGrab,
+	SaveImport,
 	SearchAgain,
 	SetAside,
 	UnwatchAuthor,
@@ -278,6 +282,8 @@ const PAIRS = [
 	[OpenBook, OpenBookCommand],
 	[FinishBook, FinishBookCommand],
 	[SetAside, SetAsideCommand],
+	[SaveImport, SaveImportCommand],
+	[RemoveImport, RemoveImportCommand],
 ] as const;
 
 describe("the domain commands", () => {

@@ -8,6 +8,7 @@ import { GrabTorrents } from "./GrabTorrents.ts";
 import { OpenLibraryMetadata } from "./OpenLibraryMetadata.ts";
 import { PressAligner } from "./PressAligner.ts";
 import { PressCopier } from "./PressCopier.ts";
+import { PressImporter } from "./PressImporter.ts";
 import { PressStacks } from "./PressStacks.ts";
 import { ProwlarrIndexer, ProwlarrSettings } from "./ProwlarrIndexer.ts";
 import { QBittorrentSettings } from "./QBittorrent.ts";
@@ -34,7 +35,8 @@ export default Prosody.layer(ProsodyHandlers).pipe(
 			OpenLibraryMetadata,
 			PressStacks,
 			PressAligner,
-			PressCopier
+			PressCopier,
+			PressImporter
 		)
 	),
 	Layer.provide(DomainCluster.layerEntities()),

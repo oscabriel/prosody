@@ -5,7 +5,7 @@ import { ReaderHttp } from "../src/Http.ts";
 
 const { paths } = OpenApi.fromApi(ReaderHttp.api);
 
-const VIEWS = ["Shelf", "Nightstand", "Place", "Wanted"];
+const VIEWS = ["Shelf", "Nightstand", "Place", "Wanted", "Imports"];
 
 const COMMANDS = [
 	"WantBook",
@@ -25,6 +25,8 @@ const COMMANDS = [
 	"OpenBook",
 	"FinishBook",
 	"SetAside",
+	"SaveImport",
+	"RemoveImport",
 ];
 
 describe("the reader's HTTP API", () => {
@@ -43,7 +45,13 @@ describe("the reader's HTTP API", () => {
 	it("keeps what is for the press alone off the list", () => {
 		const published = Object.keys(paths);
 
-		for (const name of ["WatchedAuthors", "RecordAuthorReleases"]) {
+		for (const name of [
+			"WatchedAuthors",
+			"RecordAuthorReleases",
+			"RecordImport",
+			"RecordImportFailed",
+			"ClearReading",
+		]) {
 			expect(published.filter((path) => path.includes(name))).toStrictEqual([]);
 		}
 	});

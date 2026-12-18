@@ -22,6 +22,8 @@ export class ReaderApi extends Domain.Api("ReaderApi", {
 		"OpenBook",
 		"FinishBook",
 		"SetAside",
+		"SaveImport",
+		"RemoveImport",
 	],
-	views: ["Wanted", "Shelf", "Place", "Nightstand"],
+	views: ["Wanted", "Shelf", "Place", "Nightstand", "Imports"],
 }) {}

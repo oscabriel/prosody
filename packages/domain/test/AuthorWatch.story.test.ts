@@ -27,6 +27,7 @@ import {
 } from "../src/Acquisition/WatchAuthor.command.ts";
 import { WatchedAuthors } from "../src/Acquisition/WatchedAuthors.view.ts";
 import { Actor } from "../src/Actor.context.ts";
+import { Importer } from "../src/Import/Importer.external.ts";
 import { AuthorId } from "../src/Library/Author.id.ts";
 import { Metadata } from "../src/Library/Metadata.external.ts";
 import { SHELF } from "../src/Library/Shelf.view.ts";
@@ -43,7 +44,7 @@ const { given, provide, rejected, then, view, when } = Story;
 
 const story = Story.make(Prosody, {
 	layer: ProsodyHandlers,
-	stub: [Indexer, Downloads, Metadata, Stacks, Aligner, Copier],
+	stub: [Indexer, Downloads, Metadata, Stacks, Aligner, Copier, Importer],
 });
 
 const asKeeper = provide(Actor, {

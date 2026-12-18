@@ -69,6 +69,7 @@ import {
 	WantWithdrawn,
 } from "../src/Acquisition/WithdrawWant.command.ts";
 import { Actor } from "../src/Actor.context.ts";
+import { Importer } from "../src/Import/Importer.external.ts";
 import { WorkCatalogued } from "../src/Library/CatalogueWork.command.ts";
 import { ShelfmarkClaimed } from "../src/Library/ClaimShelfmark.command.ts";
 import {
@@ -92,7 +93,7 @@ const { call, fail, given, provide, rejected, succeed, then, view, when } =
 
 const story = Story.make(Prosody, {
 	layer: ProsodyHandlers,
-	stub: [Indexer, Downloads, Metadata, Stacks, Aligner, Copier],
+	stub: [Indexer, Downloads, Metadata, Stacks, Aligner, Copier, Importer],
 });
 
 const work = WorkId.make("w-hailmary");

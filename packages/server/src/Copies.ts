@@ -1,9 +1,14 @@
-import { Data, Effect, FileSystem, Option } from "effect";
+import { Context, Data, Effect, FileSystem, Option } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 
 export const COPIES = "/copies";
 
-const SERVED =
+export const CopiesRoot = Context.Reference<string>(
+	"@prosody/server/CopiesRoot",
+	{ defaultValue: () => COPIES }
+);
+
+export const SERVED =
 	/^(?:contents\.json|timeline\.json|cover\.jpg|text\/.+|pictures\/[^/]+|audio\/[^/]+)$/u;
 
 const WORK = /^w-[0-9a-f]{12}$/u;
@@ -94,9 +99,108 @@ export const etagMatches = (
 		.some((tag) => tag.trim() !== "" && opaque(tag) === opaque(etag));
 };
 
+export const serveFileAt = Effect.fn("Copies.serveFileAt")(
+	function* (filePath: string, fileName: string, cacheControl: string) {
+		const request = yield* HttpServerRequest.HttpServerRequest;
+		const fs = yield* FileSystem.FileSystem;
+
+		if (!METHODS.has(request.method)) {
+			return notFound;
+		}
+
+		const info = yield* fs.stat(filePath).pipe(Effect.option);
+
+		if (Option.isNone(info) || info.value.type !== "File") {
+			return notFound;
+		}
+
+		const size = Number(info.value.size);
+
+		const contentType = TYPES.get(
+			fileName.split(".").at(-1)?.toLowerCase() ?? ""
+		);
+
+		const etag = etagOf(size, info.value.mtime);
+
+		const headers: Record<string, string> = Option.match(info.value.mtime, {
+			onNone: () => ({
+				"accept-ranges": "bytes",
+				"cache-control": cacheControl,
+				etag,
+			}),
+			onSome: (modified) => ({
+				"accept-ranges": "bytes",
+				"cache-control": cacheControl,
+				etag,
+				"last-modified": modified.toUTCString(),
+			}),
+		});
+
+		if (etagMatches(request.headers["if-none-match"], etag)) {
+			return HttpServerResponse.empty({ status: 304, headers });
+		}
+
+		const typed =
+			contentType === undefined
+				? headers
+				: { ...headers, "content-type": contentType };
+
+		const requested = rangeOf(request.headers.range, size);
+
+		if (request.method === "HEAD") {
+			return Requested.$match(requested, {
+				Whole: () =>
+					HttpServerResponse.empty({
+						status: 200,
+						headers: { ...typed, "content-length": String(size) },
+					}),
+				Unsatisfiable: ({ size: whole }) =>
+					HttpServerResponse.empty({
+						status: 416,
+						headers: { ...headers, "content-range": `bytes */${whole}` },
+					}),
+				Part: ({ offset, length, size: whole }) =>
+					HttpServerResponse.empty({
+						status: 206,
+						headers: {
+							...typed,
+							"content-length": String(length),
+							"content-range": `bytes ${offset}-${offset + length - 1}/${whole}`,
+						},
+					}),
+			});
+		}
+
+		const response = yield* Requested.$match(requested, {
+			Whole: () => HttpServerResponse.file(filePath, { contentType, headers }),
+			Unsatisfiable: ({ size: whole }) =>
+				Effect.succeed(
+					HttpServerResponse.empty({
+						status: 416,
+						headers: { ...headers, "content-range": `bytes */${whole}` },
+					})
+				),
+			Part: ({ offset, length, size: whole }) =>
+				HttpServerResponse.file(filePath, {
+					contentType,
+					status: 206,
+					offset,
+					bytesToRead: length,
+					headers: {
+						...headers,
+						"content-range": `bytes ${offset}-${offset + length - 1}/${whole}`,
+					},
+				}),
+		});
+
+		return HttpServerResponse.setHeaders(response, headers);
+	},
+	Effect.catchCause(() => Effect.succeed(notFound))
+);
+
 export const serveCopy = Effect.gen(function* () {
 	const request = yield* HttpServerRequest.HttpServerRequest;
-	const fs = yield* FileSystem.FileSystem;
+	const root = yield* CopiesRoot;
 
 	const route = decodeURIComponent(
 		new URL(request.url, "http://localhost").pathname
@@ -116,87 +220,5 @@ export const serveCopy = Effect.gen(function* () {
 		return notFound;
 	}
 
-	const path = `${COPIES}/${work}/${file}`;
-	const info = yield* fs.stat(path).pipe(Effect.option);
-
-	if (Option.isNone(info) || info.value.type !== "File") {
-		return notFound;
-	}
-
-	const size = Number(info.value.size);
-	const contentType = TYPES.get(file.split(".").at(-1)?.toLowerCase() ?? "");
-	const etag = etagOf(size, info.value.mtime);
-
-	const headers: Record<string, string> = Option.match(info.value.mtime, {
-		onNone: () => ({
-			"accept-ranges": "bytes",
-			"cache-control": "no-cache",
-			etag,
-		}),
-		onSome: (modified) => ({
-			"accept-ranges": "bytes",
-			"cache-control": "no-cache",
-			etag,
-			"last-modified": modified.toUTCString(),
-		}),
-	});
-
-	if (etagMatches(request.headers["if-none-match"], etag)) {
-		return HttpServerResponse.empty({ status: 304, headers });
-	}
-
-	const typed =
-		contentType === undefined
-			? headers
-			: { ...headers, "content-type": contentType };
-
-	const requested = rangeOf(request.headers.range, size);
-
-	if (request.method === "HEAD") {
-		return Requested.$match(requested, {
-			Whole: () =>
-				HttpServerResponse.empty({
-					status: 200,
-					headers: { ...typed, "content-length": String(size) },
-				}),
-			Unsatisfiable: ({ size: whole }) =>
-				HttpServerResponse.empty({
-					status: 416,
-					headers: { ...headers, "content-range": `bytes */${whole}` },
-				}),
-			Part: ({ offset, length, size: whole }) =>
-				HttpServerResponse.empty({
-					status: 206,
-					headers: {
-						...typed,
-						"content-length": String(length),
-						"content-range": `bytes ${offset}-${offset + length - 1}/${whole}`,
-					},
-				}),
-		});
-	}
-
-	const response = yield* Requested.$match(requested, {
-		Whole: () => HttpServerResponse.file(path, { contentType, headers }),
-		Unsatisfiable: ({ size: whole }) =>
-			Effect.succeed(
-				HttpServerResponse.empty({
-					status: 416,
-					headers: { ...headers, "content-range": `bytes */${whole}` },
-				})
-			),
-		Part: ({ offset, length, size: whole }) =>
-			HttpServerResponse.file(path, {
-				contentType,
-				status: 206,
-				offset,
-				bytesToRead: length,
-				headers: {
-					...headers,
-					"content-range": `bytes ${offset}-${offset + length - 1}/${whole}`,
-				},
-			}),
-	});
-
-	return HttpServerResponse.setHeaders(response, headers);
+	return yield* serveFileAt(`${root}/${work}/${file}`, file, "no-cache");
 }).pipe(Effect.catchCause(() => Effect.succeed(notFound)));

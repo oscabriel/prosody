@@ -21,6 +21,7 @@ import {
 	identityOf,
 	OidcClient,
 } from "../src/Oidc.ts";
+import { ReaderCleanup } from "../src/PressImporter.ts";
 import { Sessions } from "../src/Session.ts";
 import { FakeAuthStore } from "./FakeAuthStore.ts";
 
@@ -587,6 +588,7 @@ layer(oidcWith({ OIDC_INTERNAL_URL: INTERNAL }), { buildPerTest: true })(
 );
 
 const Routes = AuthRoutes.layer.pipe(
+	Layer.provide(ReaderCleanup.noop),
 	Layer.provideMerge(Sessions.layer),
 	Layer.provideMerge(FakeAuthStore),
 	Layer.provideMerge(oidcWith()),

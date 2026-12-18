@@ -265,6 +265,14 @@ The words for fetching a wanted book are in [`docs/acquiring/GLOSSARY.md`](docs/
 
 ## External systems
 
+**Personal import**:
+A document a reader saves for their own use (`PersonalImport` aggregate in `packages/domain/src/Import/PersonalImport.aggregate.ts`, listed per reader in `Imports` in `packages/domain/src/Import/Imports.view.ts`). Each save gets a disjoint `PersonalWorkId` (`w-p<12 hex>`) paired with its owner's `ReaderId` (`ImportId`), stays off the shared shelf and library walk, and keeps its files under `/copies/.private/` behind authenticated `/private/` and `/imports/` routes.
+_Avoid_: Upload (for the saved item), private book
+
+**Importer**:
+The `Importer` external system (`packages/domain/src/Import/Importer.external.ts`) through which the model asks the press to prepare a staged personal import into a private reading copy or reclaim removed files, backed by `packages/press/src/PersonalImports.ts`.
+_Avoid_: Converter, uploader
+
 **Metadata**:
 The `Metadata` external system (`packages/domain/src/Library/Metadata.external.ts`) that looks up a work's title, author, and `Description` from external book and audiobook catalogues (`packages/server/src/OpenLibraryMetadata.ts`).
 _Avoid_: Scraper, provider
@@ -284,7 +292,7 @@ _Avoid_: Converter, transcoder
 ## Runtime parts
 
 **Model**:
-The `Prosody` domain model (`packages/domain/src/Prosody.model.ts`): its aggregates (`Want`, `Grab`, `Work`, `ShelfmarkClaim`, `Narration`, `Copy`, `Reading`), views (`Wanted`, `Shelf`, `Place`, `Nightstand`), and policies.
+The `Prosody` domain model (`packages/domain/src/Prosody.model.ts`): its aggregates (`Want`, `Grab`, `AuthorWatch`, `Work`, `ShelfmarkClaim`, `Narration`, `Copy`, `Reading`, `PersonalImport`), views (`Wanted`, `WatchedAuthors`, `Shelf`, `Place`, `Nightstand`, `Imports`), and policies.
 _Avoid_: Backend, server, database
 
 **Runner**:
@@ -292,7 +300,7 @@ The `Runners` container pool (`packages/server/src/ProsodyLive.ts`) that hosts t
 _Avoid_: Worker, node
 
 **Api**:
-The `Api` service (`packages/server/src/Api.ts`): serves the web app, `/auth/*` sign-in and account routes, the desk's book search and author pages at `/catalogue/*`, `ReaderApi` at `/api`, reading copy files at `/copies/` (mounted read-only), `/health`, and `PressApi` at `/press` (refused if relayed via `x-forwarded-for`).
+The `Api` service (`packages/server/src/Api.ts`): serves the web app, `/auth/*` sign-in and account routes, the desk's book search and author pages at `/catalogue/*`, private import upload, metadata and file routes at `/imports/*` and `/private/*`, `ReaderApi` at `/api`, reading copy files at `/copies/` (mounted read-only), `/health`, and `PressApi` at `/press` (refused if relayed via `x-forwarded-for`).
 _Avoid_: Backend, gateway
 
 **Session**:
@@ -300,7 +308,7 @@ The `Session` RPC middleware (`packages/domain/src/Session.middleware.ts`, imple
 _Avoid_: Login, auth
 
 **Press**:
-The `Press` service (`packages/press/src/Press.ts`): the only part that mounts the library or writes reading copies. It walks the library, shelves fetched books, and builds reading copies, implementing `Stacks`, `Aligner`, and `Copier`.
+The `Press` service (`packages/press/src/Press.ts`): the only part that mounts the library or writes reading copies. It walks the library, shelves fetched books, builds reading copies and prepares personal imports, implementing `Stacks`, `Aligner`, `Copier`, and `Importer`.
 _Avoid_: Worker, processor, scanner
 
 **Relay**:
@@ -310,3 +318,13 @@ _Avoid_: Proxy, ingress
 **Host**:
 The machine Prosody is deployed to, configured via `.env` and read by `packages/server/src/Host.ts`.
 _Avoid_: Server, box, any machine's own name
+
+## Proposed terms for narration
+
+These terms belong to the [implementation plan](docs/imports-and-narration.md). They describe proposed features.
+
+**Text revision**:
+One fixed version of the words, their order and their sentence identifiers. Several voices can read the same text revision.
+
+**Generated narration**:
+Speech made from a text revision, with timings for following the sentences. It leaves the work's audio edition available for a published audiobook.
