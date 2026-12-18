@@ -1,8 +1,9 @@
 import { isTag } from "domhandler";
 import type { AnyNode, Element } from "domhandler";
-import { strFromU8 } from "fflate";
 import { parseDocument } from "htmlparser2";
 
+import type { Document } from "./Document.ts";
+import { fromEpub } from "./Document.ts";
 import type { Book } from "./Epub.ts";
 import { resolve } from "./Epub.ts";
 import { headingOf } from "./Sections.ts";
@@ -14,15 +15,19 @@ export interface TitledSection {
 	readonly sentences: number;
 }
 
+export interface MarkedSentence {
+	readonly key: string;
+	readonly text: string;
+}
+
 export interface MarkedSections {
 	readonly markups: ReadonlyMap<string, string>;
 	readonly sections: ReadonlyArray<TitledSection>;
-	readonly sentences: ReadonlyArray<{
-		readonly key: string;
-		readonly text: string;
-	}>;
+	readonly sentences: ReadonlyArray<MarkedSentence>;
 	readonly assets: ReadonlyArray<string>;
 }
+
+const EMPTY_FILES: ReadonlyMap<string, Uint8Array> = new Map();
 
 const DROPPED = new Set(["script", "style", "link", "meta", "title"]);
 
@@ -67,8 +72,8 @@ const referencesOf = (element: Element): Array<string> =>
 					: [];
 			});
 
-export const assetsOf = (
-	book: Book,
+export const assetsIn = (
+	files: ReadonlyMap<string, Uint8Array>,
 	path: string,
 	markup: string
 ): Array<string> => {
@@ -95,45 +100,51 @@ export const assetsOf = (
 
 			const target = resolve(path, href.split("?")[0] ?? "");
 
-			return target === "" || target.endsWith("/") || !book.files.has(target)
+			return target === "" || target.endsWith("/") || !files.has(target)
 				? []
 				: [target];
 		})
 	);
 };
 
-export const markSections = (book: Book): MarkedSections => {
+export const assetsOf = (
+	book: Book,
+	path: string,
+	markup: string
+): Array<string> => assetsIn(book.files, path, markup);
+
+export const markDocument = (document: Document): MarkedSections => {
 	const markups = new Map<string, string>();
 	const sections: Array<TitledSection> = [];
 	const assets = new Set<string>();
+	const files = document.files ?? EMPTY_FILES;
+	const skipUnread = document.skipUnread ?? false;
 
-	const sentences = book.sections
-		.filter((section) => section.narrated)
-		.flatMap((section) => {
-			const marked = mark(
-				strFromU8(book.files.get(section.path) ?? new Uint8Array()),
-				"ps-"
-			);
+	const sentences = document.sections.flatMap((section) => {
+		const marked = mark(section.markup, "ps-", { skipUnread });
 
-			markups.set(section.path, marked.markup);
+		markups.set(section.path, marked.markup);
 
-			if (marked.sentences.length > 0) {
-				sections.push({
-					path: section.path,
-					title: book.titles.get(section.path) ?? headingOf(marked.markup),
-					sentences: marked.sentences.length,
-				});
+		if (marked.sentences.length > 0) {
+			sections.push({
+				path: section.path,
+				title: section.title ?? headingOf(marked.markup),
+				sentences: marked.sentences.length,
+			});
 
-				for (const asset of assetsOf(book, section.path, marked.markup)) {
-					assets.add(asset);
-				}
+			for (const asset of assetsIn(files, section.path, marked.markup)) {
+				assets.add(asset);
 			}
+		}
 
-			return marked.sentences.map((sentence) => ({
-				key: `${section.path}#${sentence.id}`,
-				text: sentence.text,
-			}));
-		});
+		return marked.sentences.map((sentence) => ({
+			key: `${section.path}#${sentence.id}`,
+			text: sentence.text,
+		}));
+	});
 
 	return { markups, sections, sentences, assets: [...assets].toSorted() };
 };
+
+export const markSections = (book: Book): MarkedSections =>
+	markDocument(fromEpub(book));

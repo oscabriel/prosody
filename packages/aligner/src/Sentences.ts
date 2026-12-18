@@ -14,6 +14,10 @@ export interface Marked {
 	readonly sentences: ReadonlyArray<Sentence>;
 }
 
+export interface MarkOptions {
+	readonly skipUnread?: boolean | undefined;
+}
+
 const INLINE = new Set([
 	"a",
 	"abbr",
@@ -352,7 +356,8 @@ const headingLevel = (node: AnyNode): number | undefined => {
 const markIn = (
 	node: ParentNode,
 	nextId: () => string,
-	sentences: Array<Sentence>
+	sentences: Array<Sentence>,
+	skipUnread: boolean
 ) => {
 	let run: Array<ChildNode> = [];
 
@@ -385,7 +390,11 @@ const markIn = (
 
 		flush();
 
-		if (level !== undefined && UNREAD_HEADING.test(textOf(child))) {
+		if (
+			skipUnread &&
+			level !== undefined &&
+			UNREAD_HEADING.test(textOf(child))
+		) {
 			skipBelow = level;
 			continue;
 		}
@@ -393,22 +402,27 @@ const markIn = (
 		if (
 			isTag(child) &&
 			!SKIP.has(child.name.toLowerCase()) &&
-			!isNotes(child)
+			!(skipUnread && isNotes(child))
 		) {
-			markIn(child, nextId, sentences);
+			markIn(child, nextId, sentences, skipUnread);
 		}
 	}
 
 	flush();
 };
 
-export const mark = (xhtml: string, prefix: string): Marked => {
+export const mark = (
+	xhtml: string,
+	prefix: string,
+	options?: MarkOptions
+): Marked => {
 	const document = parseDocument(xhtml, {
 		xmlMode: true,
 		decodeEntities: false,
 	});
 
 	const sentences: Array<Sentence> = [];
+	const skipUnread = options?.skipUnread ?? true;
 	let count = 0;
 
 	const nextId = () => {
@@ -438,7 +452,7 @@ export const mark = (xhtml: string, prefix: string): Marked => {
 	const body = find(document.children);
 
 	if (body) {
-		markIn(body, nextId, sentences);
+		markIn(body, nextId, sentences, skipUnread);
 	}
 
 	return {
