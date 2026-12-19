@@ -94,7 +94,7 @@ export const Room = Schema.Struct({
 	pageIndex: Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
 	pageCount: Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
 	landAt: PageLanding.pipe(
-		Schema.withConstructorDefault(Effect.succeed<PageLanding>("start"))
+		Schema.withConstructorDefault(Effect.succeed<PageLanding>("marked"))
 	),
 	found: Schema.Option(Sentence).pipe(
 		Schema.withConstructorDefault(Effect.succeedNone)

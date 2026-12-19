@@ -13,9 +13,7 @@ import { PressApi } from "@prosody/domain/PressApi.api";
 import { ReaderId } from "@prosody/domain/Reader.id";
 import { CopyRequest } from "@prosody/domain/Reading/Copier.external";
 import { editionToCopy } from "@prosody/domain/Reading/CopyEdition.command";
-import { Catalogue } from "@prosody/server/Catalogue";
 import { API_ALIAS, Front, PRESS_ALIAS } from "@prosody/server/Front";
-import { GrabTorrents } from "@prosody/server/GrabTorrents";
 import {
 	copiesOnHost,
 	downloadsOnHost,
@@ -32,7 +30,6 @@ import {
 	Clock,
 	DateTime,
 	Effect,
-	Layer,
 	Option,
 	Queue,
 	Redacted,
@@ -40,7 +37,6 @@ import {
 	Schedule,
 	Schema,
 } from "effect";
-import { Digest, SecureRandom } from "effect/crypto";
 import {
 	FetchHttpClient,
 	HttpServerRequest,
@@ -48,11 +44,10 @@ import {
 } from "effect/http";
 
 import { watchAuthors } from "./AuthorWatch.ts";
-import { isCopy, isPrepareImport, Pending } from "./Pending.ts";
-import { PersonalImports } from "./PersonalImports.ts";
-import { COPIES, LIBRARY, ReadingCopies } from "./ReadingCopies.ts";
+import { isCopy, isPrepareImport } from "./Pending.ts";
+import { pressRuntime } from "./PressRuntime.ts";
+import { COPIES, LIBRARY } from "./ReadingCopies.ts";
 import type { Book } from "./Stacks.ts";
-import { Stacks } from "./Stacks.ts";
 import { watchDownloads } from "./Watch.ts";
 
 const DOWNLOADS = "/downloads";
@@ -77,21 +72,6 @@ interface Report {
 	readonly refused: ReadonlyArray<string>;
 	readonly unreadable: ReadonlyArray<string>;
 }
-
-const PressLive = Layer.mergeAll(
-	Stacks.layer,
-	ReadingCopies.layer,
-	PersonalImports.layer,
-	Pending.layer,
-	GrabTorrents.layer,
-	Catalogue.layer
-).pipe(
-	Layer.provide([
-		Digest.layerWebCrypto,
-		SecureRandom.layerWebCrypto,
-		FetchHttpClient.layer,
-	])
-);
 
 const freshConnections = Effect.provideService(FetchHttpClient.RequestInit, {
 	keepalive: false,
@@ -138,13 +118,17 @@ export default class Press extends Docker.Service<Press>()(
 	}).pipe(Effect.provide(Database)),
 	Effect.gen(function* () {
 		const host = yield* ServerHost;
-		const stacks = yield* Stacks;
-		const copies = yield* ReadingCopies;
-		const personalImports = yield* PersonalImports;
+
+		const {
+			stacks,
+			copies,
+			personalImports,
+			pending,
+			grabTorrents,
+			catalogue,
+		} = yield* pressRuntime;
+
 		const last = yield* Ref.make(Option.none<Report>());
-		const pending = yield* Pending;
-		const grabTorrents = yield* GrabTorrents;
-		const catalogue = yield* Catalogue;
 
 		yield* Effect.orDie(QBittorrentSettings);
 
@@ -619,5 +603,5 @@ export default class Press extends Docker.Service<Press>()(
 				);
 			}).pipe(Effect.orDie),
 		};
-	}).pipe(Effect.provide(PressLive))
+	})
 ) {}

@@ -338,6 +338,31 @@ export const RemoveCopy = Command.make(
 		).pipe(Effect.ignore, Effect.as(HubMessage.RemovedCopy({ work })))
 );
 
+export const prunePrivateCopies = (
+	reader: ReaderId,
+	works: ReadonlyArray<string>
+) =>
+	attempt(async () => {
+		const names = await caches.keys();
+		const present = new Set(works);
+		await Promise.all(
+			names
+				.filter((name) => {
+					const owner = privateCacheOwner(name);
+
+					return owner?.reader === reader && !present.has(owner.work);
+				})
+				.map(async (name) => await caches.delete(name))
+		);
+	}).pipe(Effect.ignore);
+
+export const PrunePrivateCopies = Command.make(
+	"PrunePrivateCopies",
+	{ args: { reader: ReaderId, works: Schema.Array(Schema.String) } },
+	({ reader, works }) =>
+		prunePrivateCopies(reader, works).pipe(Effect.as(Component.noop))
+);
+
 export const DropCopy = Command.make(
 	"DropCopy",
 	{ args: { work: WorkId, reader: Schema.NullOr(ReaderId) } },
@@ -386,7 +411,7 @@ export const keptCopy = (
 ): HubModel => ({
 	...model,
 	copies: { ...model.copies, [work]: copy },
-	copying: Option.none(),
+	copying: Option.filter(model.copying, (active) => active.work !== work),
 });
 
 export const removeCopy = (model: HubModel, work: WorkId): HubNext =>

@@ -19,7 +19,7 @@ import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
 import { savedLastRoom, saveLastRoom } from "../src/Appearance.ts";
-import { savedCopiesFor } from "../src/DeviceCopies.ts";
+import { prunePrivateCopies, savedCopiesFor } from "../src/DeviceCopies.ts";
 import {
 	appView,
 	hubShared,
@@ -51,6 +51,7 @@ import { clearPrivateDeviceData } from "../src/PrivateDevice.ts";
 import { outcomeOfCall } from "../src/Prosody.ts";
 import { RoomPage } from "../src/Room.ts";
 import { isAlone, isPreparing } from "../src/Rooms.ts";
+import { closing, hubChanged } from "../src/RoomUpdate.ts";
 import { AppRoute } from "../src/Route.ts";
 import { ShelfPage } from "../src/Shelf.ts";
 import {
@@ -72,6 +73,7 @@ import {
 	signedOutHubModel,
 	textContents,
 } from "./Fixtures.ts";
+import { installMemoryCaches } from "./MemoryCaches.ts";
 import { adminAda, readerBea } from "./Readers.ts";
 
 const ESSAY_WORK = PersonalWorkId.make("w-p0123456789ab");
@@ -190,119 +192,6 @@ interface Named {
 
 const namesOf = (commands: ReadonlyArray<Named>) =>
 	commands.map((command) => command.name);
-
-const keyOfRequest = (request: RequestInfo | URL): string =>
-	request instanceof Request ? request.url : String(request);
-
-const tick = async () => {
-	await Promise.resolve();
-};
-
-const makeMemoryCache = (entries: Map<string, Response>): Cache => ({
-	add: async () => {
-		await tick();
-	},
-	addAll: async () => {
-		await tick();
-	},
-	delete: async (request) => {
-		await tick();
-
-		return entries.delete(keyOfRequest(request));
-	},
-	keys: async () => {
-		await tick();
-
-		return [...entries.keys()].map((url) => new Request(url));
-	},
-	match: async (request) => {
-		await tick();
-
-		return entries.get(keyOfRequest(request))?.clone();
-	},
-	matchAll: async () => {
-		await tick();
-
-		return [];
-	},
-	put: async (request, response) => {
-		await tick();
-		entries.set(keyOfRequest(request), response);
-	},
-});
-
-const installMemoryCaches = () => {
-	const stores = new Map<string, Map<string, Response>>();
-
-	const storage: CacheStorage = {
-		delete: async (name) => {
-			await tick();
-
-			return stores.delete(name);
-		},
-		has: async (name) => {
-			await tick();
-
-			return stores.has(name);
-		},
-		keys: async () => {
-			await tick();
-
-			return [...stores.keys()];
-		},
-		match: async (request) => {
-			await tick();
-
-			const key = keyOfRequest(request);
-			let found: Response | undefined;
-
-			for (const entries of stores.values()) {
-				const hit = entries.get(key);
-
-				if (hit !== undefined) {
-					found = hit.clone();
-					break;
-				}
-			}
-
-			return found;
-		},
-		open: async (name) => {
-			await tick();
-
-			const existing = stores.get(name);
-
-			if (existing !== undefined) {
-				return makeMemoryCache(existing);
-			}
-
-			const created = new Map<string, Response>();
-
-			stores.set(name, created);
-
-			return makeMemoryCache(created);
-		},
-	};
-
-	const previous = Object.getOwnPropertyDescriptor(globalThis, "caches");
-
-	Object.defineProperty(globalThis, "caches", {
-		value: storage,
-		configurable: true,
-		writable: true,
-	});
-
-	return {
-		storage,
-		restore: () => {
-			if (previous === undefined) {
-				Reflect.deleteProperty(globalThis, "caches");
-			} else {
-				Object.defineProperty(globalThis, "caches", previous);
-			}
-		},
-	};
-};
 
 const SeededHub = Html.component({
 	name: "Hub",
@@ -702,6 +591,129 @@ describe("account isolation and offline cache scoping", () => {
 		assert.deepStrictEqual(namesOf(otherTabSwitch.commands), ["FetchMe"]);
 	});
 
+	it.effect(
+		"clears an interrupted private download after reload only when its reader loses the import",
+		() =>
+			Effect.gen(function* () {
+				const { restore } = installMemoryCaches();
+
+				try {
+					const partial = privateCacheOf(BEA_ID, ESSAY_WORK);
+
+					const retained = [
+						privateCacheOf(BEA_ID, POST_WORK),
+						privateCacheOf(ADA_ID, ESSAY_WORK),
+						cacheOf(CARL),
+					];
+
+					yield* Effect.promise(async () => {
+						await Promise.all(
+							[partial, ...retained].map(async (name) => {
+								const cache = await caches.open(name);
+								await cache.put("/contents.json", new Response("{}"));
+							})
+						);
+					});
+					const copies = yield* savedCopiesFor(Option.some(BEA_ID));
+					assert.deepStrictEqual(copies, {});
+
+					const reloaded = hubModelAs(readerBea, {
+						copies,
+						copying: Option.none(),
+					});
+
+					const unloaded = hubUpdate(
+						reloaded,
+						HubMessage.ReceivedImports({ state: Option.none(), cursor: 0 }),
+						[]
+					);
+
+					assert.deepStrictEqual(unloaded.commands, []);
+
+					const removed = hubUpdate(
+						reloaded,
+						HubMessage.ReceivedImports({
+							state: Option.some({ items: {} }),
+							cursor: 1,
+						}),
+						[]
+					);
+
+					assert.deepStrictEqual(namesOf(removed.commands), [
+						"PrunePrivateCopies",
+					]);
+					yield* prunePrivateCopies(BEA_ID, [POST_WORK]);
+					assert.deepStrictEqual(
+						yield* Effect.promise(async () => await caches.keys()),
+						retained
+					);
+				} finally {
+					restore();
+				}
+			})
+	);
+
+	it("drops a first download removed elsewhere and ignores a late completion", () => {
+		const copy = { title: "On Walking Far", author: "Clara", bytes: 5 };
+
+		const model = hubModelAs(readerBea, {
+			imports: Option.some({ items: { [ESSAY_WORK]: ESSAY_ENTRY } }),
+			importMeta: { [ESSAY_WORK]: ESSAY_META },
+			copies: {},
+			copying: Option.some({
+				work: ESSAY_ID,
+				title: copy.title,
+				author: copy.author,
+				done: 0,
+				of: 0,
+				problem: null,
+			}),
+		});
+
+		const stopped = hubUpdate(model, HubMessage.StoppedCopy(), []);
+		assert.deepStrictEqual(namesOf(stopped.commands), ["DropCopy"]);
+
+		const completed = hubUpdate(
+			stopped.model,
+			HubMessage.KeptCopy({ work: ESSAY_ID, copy }),
+			[]
+		);
+
+		assert.isUndefined(completed.model.copies[ESSAY_ID]);
+
+		const afterStop = hubUpdate(
+			completed.model,
+			HubMessage.ReceivedImports({
+				state: Option.some({ items: {} }),
+				cursor: 1,
+			}),
+			[]
+		);
+
+		assert.deepStrictEqual(namesOf(afterStop.commands), ["PrunePrivateCopies"]);
+
+		const removed = hubUpdate(
+			model,
+			HubMessage.ReceivedImports({
+				state: Option.some({ items: {} }),
+				cursor: 1,
+			}),
+			[]
+		);
+
+		assert.deepStrictEqual(removed.model.copying, Option.none());
+		assert.deepStrictEqual(namesOf(removed.commands), ["PrunePrivateCopies"]);
+		assert.isUndefined(removed.model.importMeta[ESSAY_WORK]);
+
+		const late = hubUpdate(
+			removed.model,
+			HubMessage.KeptCopy({ work: ESSAY_ID, copy }),
+			[]
+		);
+
+		assert.isUndefined(late.model.copies[ESSAY_ID]);
+	});
+
 	it("waits for removal confirmation before clearing metadata and prunes orphaned kept copies", () => {
 		const model = hubModelAs(readerBea, {
 			imports: Option.some({ items: { [ESSAY_WORK]: ESSAY_ENTRY } }),
@@ -767,7 +779,7 @@ describe("account isolation and offline cache scoping", () => {
 
 		assert.deepStrictEqual(Object.keys(pruned.model.copies), [CARL]);
 		assert.deepStrictEqual(pruned.model.copying, Option.none());
-		assert.deepStrictEqual(namesOf(pruned.commands), ["DropCopy"]);
+		assert.deepStrictEqual(namesOf(pruned.commands), ["PrunePrivateCopies"]);
 
 		const lateMeta = hubUpdate(
 			signedOutHubModel(),
@@ -780,6 +792,20 @@ describe("account isolation and offline cache scoping", () => {
 });
 
 describe("private reading room metadata", () => {
+	it("leaves the room when another device removes its import", () => {
+		const was = hubSharedAs(readerBea, {
+			imports: Option.some({ items: { [ESSAY_WORK]: ESSAY_ENTRY } }),
+		});
+
+		const removed = { ...was, imports: Option.some({ items: {} }) };
+		const room = roomOf(ESSAY_ID, false, 1);
+		assert.deepStrictEqual(hubChanged(was, removed, room)[1], closing);
+		assert.deepStrictEqual(
+			hubChanged(was, { ...was, imports: Option.none() }, room)[1],
+			[]
+		);
+	});
+
 	it("resolves import title, byline and preparing state without shared shelf entries", () => {
 		const hub = hubSharedAs(readerBea, {
 			imports: Option.some({

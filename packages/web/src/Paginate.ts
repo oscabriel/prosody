@@ -112,6 +112,21 @@ const scrolled = (event: Event): void => {
 	}
 };
 
+export const landingPage = (
+	land: string | undefined,
+	count: number,
+	marked: number | undefined
+): number | undefined => {
+	if (land === "start") {
+		return 0;
+	}
+
+	return land === "end" ? count - 1 : marked;
+};
+
+const markedId = (pager: Pager) =>
+	markedIn(pager, "found")?.id ?? markedIn(pager, "sentence")?.id ?? "";
+
 const start = (
 	element: HTMLElement,
 	synced: Synced,
@@ -169,37 +184,18 @@ const start = (
 		}
 	};
 
-	const anchored = (pager: Pager, count: number): boolean => {
+	const anchorPage = (pager: Pager, count: number): number | undefined => {
 		const span =
 			state.anchor === ""
 				? null
 				: pager.pages.querySelector(`#${CSS.escape(state.anchor)}`);
 
-		if (span === null) {
-			return false;
-		}
-
-		const page = Math.min(count - 1, pageOf(pager, span));
-
-		if (
-			page === pageNow(pager) &&
-			count === Number(pager.viewport.dataset.count)
-		) {
-			return false;
-		}
-
-		send(RoomMessage.MeasuredPages({ count, page }));
-
-		return true;
+		return span === null ? undefined : Math.min(count - 1, pageOf(pager, span));
 	};
 
 	const watch = (pager: Pager, isNew: boolean): void => {
 		const { viewport } = pager;
 		const article = pager.pages.querySelector("article");
-
-		if (isNew) {
-			state.articles += 1;
-		}
 
 		const turned = `${pageNow(pager)} ${state.articles}`;
 
@@ -236,6 +232,7 @@ const start = (
 		const pager = pagerIn(element);
 
 		if (pager === undefined) {
+			window.clearTimeout(state.settle);
 			state.article = null;
 
 			return;
@@ -243,9 +240,11 @@ const start = (
 
 		const { viewport } = pager;
 		const article = pager.pages.querySelector("article");
-		const isLandingEnd = viewport.dataset.land === "end";
+		const { land } = viewport.dataset;
 
-		if (isLandingEnd && (article?.childElementCount ?? 0) === 0) {
+		if (article === null || !article.hasChildNodes()) {
+			window.clearTimeout(state.settle);
+
 			return;
 		}
 
@@ -264,18 +263,27 @@ const start = (
 		state.layoutKey = layoutKey;
 		state.isResized = false;
 
-		if (isLandingEnd) {
-			if (isNew) {
-				state.articles += 1;
-			}
-
-			send(RoomMessage.MeasuredPages({ count, page: count - 1 }));
-
-			return;
+		if (isNew) {
+			window.clearTimeout(state.settle);
+			state.articles += 1;
+			state.anchor = markedId(pager);
 		}
 
-		if (isRelaid && anchored(pager, count)) {
-			return;
+		const isExplicit = land === "start" || land === "end";
+
+		if (isExplicit || isNew || isRelaid) {
+			const page = landingPage(land, count, anchorPage(pager, count));
+
+			if (
+				page !== undefined &&
+				(isExplicit ||
+					page !== pageNow(pager) ||
+					count !== Number(viewport.dataset.count))
+			) {
+				send(RoomMessage.MeasuredPages({ count, page }));
+
+				return;
+			}
 		}
 
 		if (count !== Number(viewport.dataset.count)) {

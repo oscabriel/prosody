@@ -13,6 +13,7 @@ import {
 	PRIVATE_ROOT,
 } from "../src/PersonalImports.ts";
 import type { PrivateStorageLimits } from "../src/PersonalImports.ts";
+import { pressRuntime } from "../src/PressRuntime.ts";
 import { CopiesFolder } from "../src/ReadingCopies.ts";
 
 const alice = ReaderId.make("u-alice");
@@ -55,6 +56,44 @@ const ESSAY = [
 	"",
 	"<script>alert('xss')</script>",
 ].join("\n");
+
+layer(BunServices.layer)("the press runtime", (test) => {
+	test.effect(
+		"prepares a queued import after the press finishes registering handlers",
+		() =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+
+				const root = yield* fs.makeTempDirectoryScoped({
+					prefix: "prosody-runtime-",
+				});
+
+				const { personalImports: imports } = yield* pressRuntime.pipe(
+					Effect.provideService(CopiesFolder, root)
+				);
+
+				const staged = yield* imports.stage({
+					reader: alice,
+					format: "markdown",
+					kind: "article",
+					text: ESSAY,
+					title: null,
+					byline: null,
+					language: "en",
+					source: null,
+					retryKey: "after-registration",
+				});
+
+				const prepared = yield* imports.prepare({
+					...staged,
+					reader: alice,
+					attempt: 1,
+				});
+
+				assert.strictEqual(prepared.sentences, staged.preview.sentences);
+			})
+	);
+});
 
 layer(makeEnv())("PersonalImports in the press", (test) => {
 	test.effect(

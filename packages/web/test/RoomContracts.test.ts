@@ -151,7 +151,7 @@ describe("the paged canvas of a pair", () => {
 				.toHaveAttributes({
 					"data-page": "0",
 					"data-count": "3",
-					"data-land": "start",
+					"data-land": "marked",
 					"data-look": lookOf(DEFAULT_APPEARANCE),
 					"data-playing": "true",
 					"data-following": "true",

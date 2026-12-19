@@ -316,7 +316,12 @@ export const searchResult = (room: Room, sentence: Sentence): Step =>
 			);
 
 			return [
-				{ ...turned, found: Option.some(sentence), chromeHidden: false },
+				{
+					...turned,
+					landAt: "marked",
+					found: Option.some(sentence),
+					chromeHidden: false,
+				},
 				[
 					...fetches,
 					Show.make({ id: spanOf(sentence), block: "center" }),

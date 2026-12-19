@@ -16,7 +16,6 @@ import {
 	Option,
 	Predicate,
 	Queue,
-	Schema,
 	Stream,
 } from "effect";
 import { Command, Head, Router, Subscription } from "effect/ui";
@@ -43,6 +42,7 @@ import {
 	DropCopy,
 	keepCopy,
 	keptCopy,
+	PrunePrivateCopies,
 	removeCopy,
 	startCopy,
 	withoutCopy,
@@ -426,7 +426,18 @@ export const hubUpdate = (
 				: stay(model),
 		LostConnection: () => lostConnection(model),
 		RequestedCopy: (asked) => stay(startCopy(model, asked)),
-		StoppedCopy: () => stay({ ...model, copying: Option.none() }),
+		StoppedCopy: () => {
+			const stopped = { ...model, copying: Option.none() };
+			const work = Option.getOrUndefined(model.copying)?.work;
+			const reader = Option.getOrUndefined(readerIn(model));
+
+			return work !== undefined &&
+				isPersonalWork(work) &&
+				reader !== undefined &&
+				!(work in model.copies)
+				? doing(stopped, DropCopy.make({ work, reader }))
+				: stay(stopped);
+		},
 		RequestedRemoveCopy: ({ work }) => removeCopy(model, work),
 		ChangedAppearance: ({ appearance }) => changeAppearance(model, appearance),
 		ResetAppearance: () => changeAppearance(model, DEFAULT_APPEARANCE),
@@ -626,51 +637,34 @@ export const hubUpdate = (
 				? askWhoIsSignedIn(model)
 				: watchFailed(model, reason, isListening),
 		ReceivedImports: ({ state }) => {
-			const orphaned = Option.match(state, {
-				onNone: (): Array<PersonalWorkId> => [],
-				onSome: ({ items }) =>
-					Object.keys(model.copies).flatMap((work) => {
-						if (!isPersonalWork(work) || work in items) {
-							return [];
-						}
+			if (Option.isNone(state)) {
+				return stay({ ...model, imports: state });
+			}
 
-						const parsed = Schema.decodeOption(PersonalWorkId)(work);
-
-						return Option.isSome(parsed) ? [parsed.value] : [];
-					}),
-			});
-
-			const prunedCopies =
-				orphaned.length === 0
-					? model.copies
-					: Object.fromEntries(
-							Object.entries(model.copies).filter(
-								([work]) => !orphaned.some((drop) => drop === work)
-							)
-						);
+			const { items } = state.value;
+			const retained = (work: string) => !isPersonalWork(work) || work in items;
 
 			const next: HubModel = {
 				...model,
 				imports: state,
-				copies: prunedCopies,
-				copying: Option.filter(
-					model.copying,
-					(active) =>
-						!orphaned.some((drop) => workIdOfPersonal(drop) === active.work)
+				importMeta: Object.fromEntries(
+					Object.entries(model.importMeta).filter(([id]) => id in items)
 				),
+				copies: Object.fromEntries(
+					Object.entries(model.copies).filter(([work]) => retained(work))
+				),
+				copying: Option.filter(model.copying, ({ work }) => retained(work)),
 			};
 
-			const needsMeta = Option.exists(state, ({ items }) =>
-				Object.values(items).some((entry) => {
-					const held = model.importMeta[entry.work];
+			const needsMeta = Object.values(items).some((entry) => {
+				const held = model.importMeta[entry.work];
 
-					return (
-						entry.status === "ready" &&
-						(held === undefined ||
-							(entry.revision !== null && held.revision !== entry.revision))
-					);
-				})
-			);
+				return (
+					entry.status === "ready" &&
+					(held === undefined ||
+						(entry.revision !== null && held.revision !== entry.revision))
+				);
+			});
 
 			const commands: Array<HubCommand> = [];
 
@@ -681,11 +675,9 @@ export const hubUpdate = (
 			const reader = Option.getOrUndefined(readerIn(model));
 
 			if (reader !== undefined) {
-				for (const work of orphaned) {
-					commands.push(
-						DropCopy.make({ work: workIdOfPersonal(work), reader })
-					);
-				}
+				commands.push(
+					PrunePrivateCopies.make({ reader, works: Object.keys(items) })
+				);
 			}
 
 			return commands.length > 0 ? doing(next, ...commands) : stay(next);
@@ -697,12 +689,15 @@ export const hubUpdate = (
 		CopiedPart: ({ work, done, of }) =>
 			stay(changeCopying(model, work, (copying) => ({ ...copying, done, of }))),
 		KeptCopy: ({ work, copy }) =>
-			stay(
-				showToast(
-					keptCopy(model, work, copy),
-					`${copy.title} kept on this device`
-				)
-			),
+			!isPersonalWork(work) ||
+			Option.exists(model.copying, (active) => active.work === work)
+				? stay(
+						showToast(
+							keptCopy(model, work, copy),
+							`${copy.title} kept on this device`
+						)
+					)
+				: stay(model),
 		FailedCopy: ({ work, reason }) =>
 			stay(
 				changeCopying(model, work, (copying) => ({

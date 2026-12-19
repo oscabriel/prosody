@@ -1,4 +1,7 @@
-import { PersonalWorkId } from "@prosody/domain/Import/Import.id";
+import {
+	isPersonalWork,
+	PersonalWorkId,
+} from "@prosody/domain/Import/Import.id";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import type { KeptPlace } from "@prosody/domain/Reading/Sentence";
 import { Match, Option, Schema } from "effect";
@@ -163,18 +166,28 @@ export const reseated = (room: Room, isKept: boolean): Step =>
 				isAudible(room) ? [Reseek.make({ time: room.time })] : [],
 			];
 
-const relaid = (was: Appearance, now: Appearance, room: Room): Step => [
-	room,
+const relaid = (was: Appearance, now: Appearance, room: Room): Step =>
 	was.readingMode === now.readingMode
-		? []
-		: placeShown(room).map((id) => Show.make({ id, block: "start" })),
-];
+		? [room, []]
+		: [
+				{ ...room, landAt: "marked" },
+				placeShown(room).map((id) => Show.make({ id, block: "start" })),
+			];
 
 export const hubChanged = (
 	was: HubShared,
 	hub: HubShared,
 	room: Room
 ): Step => {
+	if (
+		isPersonalWork(room.work) &&
+		Option.exists(hub.imports, ({ items }) => !(room.work in items)) &&
+		(Option.exists(was.imports, ({ items }) => room.work in items) ||
+			was.copies[room.work] !== undefined)
+	) {
+		return [room, closing];
+	}
+
 	const isBack =
 		(!was.isOnline && hub.isOnline) || (!isSignedIn(was) && isSignedIn(hub));
 
@@ -653,10 +666,7 @@ const executeConfirm = (
 				onNone: (): Step => [room, []],
 				onSome: (work): Step => [
 					room,
-					[
-						HubRequest.RequestedRemoveImport({ target: work }),
-						Nav.Shelf.replace().pipe(Command.asNoop),
-					],
+					[HubRequest.RequestedRemoveImport({ target: work }), ...closing],
 				],
 			});
 		},
@@ -699,7 +709,10 @@ const fetchedSection = (room: Room, path: string, html: string): Step => [
 		sections: { ...room.sections, [path]: Section.Fetched({ html }) },
 	},
 	Option.match(
-		Option.filter(room.sentence, (sentence) => sectionOf(sentence) === path),
+		Option.filter(
+			Option.orElse(room.found, () => room.sentence),
+			(sentence) => room.landAt === "marked" && sectionOf(sentence) === path
+		),
 		{
 			onNone: () => [],
 			onSome: (sentence) => [

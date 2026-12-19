@@ -421,7 +421,7 @@ export const AudioStatus = Schema.Literals([
 
 export type AudioStatus = typeof AudioStatus.Type;
 
-export const PageLanding = Schema.Literals(["start", "end"]);
+export const PageLanding = Schema.Literals(["marked", "start", "end"]);
 
 export type PageLanding = typeof PageLanding.Type;
 

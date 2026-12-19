@@ -615,8 +615,18 @@ a.book-card-link:focus-visible {
 
 .import-meta-grid {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
 	gap: var(--space-2);
+}
+
+.import-meta-grid > :first-child {
+	grid-column: 1 / -1;
+}
+
+@media (max-width: 27rem) {
+	.import-textarea {
+		height: 10rem;
+	}
 }
 
 .import-preview {

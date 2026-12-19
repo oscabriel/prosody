@@ -324,7 +324,11 @@ export const returnToChapter = (room: Room): Step =>
 			);
 
 			return [
-				turned,
+				{
+					...turned,
+					landAt: Option.isSome(kept) ? "marked" : "start",
+					found: Option.none(),
+				},
 				[
 					...fetches,
 					Option.match(kept, {
@@ -414,7 +418,13 @@ const turnedTo = (room: Room, index: number): Step =>
 			);
 
 			return [
-				{ ...turned, chromeHidden: false },
+				{
+					...turned,
+					landAt: "start",
+					pageIndex: 0,
+					found: Option.none(),
+					chromeHidden: false,
+				},
 				[...fetches, ToTop.make(), ...focus],
 			];
 		},
@@ -574,7 +584,7 @@ export const measuredPages = (
 			...room,
 			pageCount: pages,
 			pageIndex: Math.min(pages - 1, Math.max(0, page)),
-			landAt: "start",
+			landAt: "marked",
 		},
 		[],
 	];

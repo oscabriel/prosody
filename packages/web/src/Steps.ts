@@ -135,7 +135,7 @@ export const turnTo = (room: Room, index: number): Step =>
 							shown: index,
 							pageIndex: 0,
 							pageCount: 1,
-							landAt: "start",
+							landAt: "marked",
 							found: Option.none(),
 						};
 
@@ -164,6 +164,7 @@ export const goTo = (room: Room, sentence: Sentence): Step =>
 			return [
 				{
 					...turned,
+					landAt: "marked",
 					found: Option.none(),
 					sentence: Option.some(sentence),
 					time: start ?? room.time,

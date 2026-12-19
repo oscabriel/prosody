@@ -45,7 +45,7 @@ While downloading, the book menu displays progress and a **Stop** button, and th
 
 To free space, open the book menu, click **Remove** and confirm. Removing a kept copy deletes only the browser cache on that device. Your reading place and the copy on your host stay untouched.
 
-Personal imports can be kept on your device the same way. They are stored separately per account and cleared automatically from the device if you sign out or switch accounts.
+Personal imports can be kept on your device the same way. They are stored separately per account and cleared automatically from the device if you sign out or switch accounts. Stopping a first download of a personal import clears the partial copy. If you remove an import from your shelf on another device, this device closes the open import, stops any download and clears the kept copy when it receives the change.
 
 ## Limits to keep in mind
 

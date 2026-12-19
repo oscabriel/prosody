@@ -552,16 +552,7 @@ const toTop: Effect.Effect<TextResult> = afterPaint.pipe(
 		scrollsItself(JUMP);
 		window.scrollTo({ top: 0 });
 
-		if (viewportIn(document) === undefined) {
-			return Component.noop;
-		}
-
-		const pager = pagerIn(document);
-
-		return RoomMessage.MeasuredPages({
-			count: pager === undefined ? 1 : countOf(pager),
-			page: 0,
-		});
+		return Component.noop;
 	})
 );
 

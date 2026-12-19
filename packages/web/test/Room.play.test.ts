@@ -375,7 +375,7 @@ describe("turning back a page in a paged text", () => {
 				yield* TestClock.adjust("3 seconds");
 				yield* play.expect(viewport).toHaveAttributes({
 					"data-page": "0",
-					"data-land": "start",
+					"data-land": "marked",
 				});
 				yield* play.mounted(Paginate, RoomMessage.TurnedTextPage({ by: -1 }));
 				yield* play.expect(viewport).toHaveAttributes({
@@ -390,7 +390,7 @@ describe("turning back a page in a paged text", () => {
 				yield* play.expect(viewport).toHaveAttributes({
 					"data-page": "2",
 					"data-count": "3",
-					"data-land": "start",
+					"data-land": "marked",
 				});
 			}).pipe(withText)
 	);

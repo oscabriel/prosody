@@ -20,13 +20,13 @@ import { isDockTucked, offersBackToAudio } from "../src/Listening.ts";
 import { announced, nowPlaying } from "../src/LockScreen.ts";
 import { Book, Section } from "../src/Model.ts";
 import type { RoomKey } from "../src/Model.ts";
-import { Paginate } from "../src/Paginate.ts";
+import { landingPage, Paginate } from "../src/Paginate.ts";
 import { returnPillOf, RoomPage } from "../src/Room.ts";
 import { RoomMessage } from "../src/RoomContract.ts";
 import type { Room } from "../src/RoomContract.ts";
 import { Flick } from "../src/RoomParts.ts";
 import { searchBook, sentencesIn } from "../src/RoomSearch.ts";
-import { updateRoom } from "../src/RoomUpdate.ts";
+import { hubChanged, updateRoom } from "../src/RoomUpdate.ts";
 import { isCommand, roomOf } from "../src/Steps.ts";
 import type { Commands, RoomCommand, Step } from "../src/Steps.ts";
 import { Read } from "../src/Text.ts";
@@ -201,6 +201,29 @@ describe("turning the pages of a text", () => {
 		expect(room.landAt).toBe("start");
 	});
 
+	it("restores the marked page but enters the same chapter at its start when turning or choosing it", () => {
+		const sentence = Option.some(at("ch2.xhtml", "ps-2"));
+		const restored = inText({ shown: 1, sentence });
+		expect(landingPage(restored.landAt, 7, 5)).toBe(5);
+
+		const [forward] = turn(
+			inText({ sentence, pageIndex: 2, returnChapter: Option.some(1) }),
+			1
+		);
+
+		expect(forward.sentence).toStrictEqual(sentence);
+		expect(landingPage(forward.landAt, 7, 5)).toBe(0);
+		const [picked] = update(restored, RoomMessage.ClickedChapter({ index: 1 }));
+		expect(landingPage(picked.landAt, 7, 5)).toBe(0);
+
+		const [, commands] = update(
+			forward,
+			RoomMessage.FetchedSection({ work: MOBY, path: "ch2.xhtml", html: CH2 })
+		);
+
+		expect(namesOf(commands)).not.toContain("Show");
+	});
+
 	it("turns back from the first page onto the last page of the chapter before", () => {
 		const [back] = turn(inText({ shown: 1, pageIndex: 0, pageCount: 4 }), -1);
 
@@ -210,10 +233,13 @@ describe("turning the pages of a text", () => {
 		);
 
 		expect(back.shown).toBe(0);
-		expect(back.landAt).toBe("end");
+		expect([back.landAt, landingPage(back.landAt, 7, 2)]).toStrictEqual([
+			"end",
+			6,
+		]);
 		expect(room.pageIndex).toBe(6);
 		expect(room.pageCount).toBe(7);
-		expect(room.landAt).toBe("start");
+		expect(room.landAt).toBe("marked");
 	});
 
 	it("goes no further than the first page or the last", () => {
@@ -232,6 +258,26 @@ describe("turning the pages of a text", () => {
 
 		expect(room.pageIndex).toBe(1);
 		expect(room.pageCount).toBe(2);
+	});
+
+	it("returns to the sentence reached after opening a chapter in scroll mode", () => {
+		const [opened] = stepIn(
+			scrolling,
+			inText(),
+			RoomMessage.ClickedChapter({ index: 0 })
+		);
+
+		const [read] = stepIn(
+			scrolling,
+			opened,
+			RoomMessage.ReadTo({ id: "ps-2", at: 2000 })
+		);
+
+		const [paged, orders] = hubChanged(scrolling, online, read);
+		expect(opened.landAt).toBe("start");
+		expect(paged.sentence).toStrictEqual(Option.some(at("ch1.xhtml", "ps-2")));
+		expect(landingPage(paged.landAt, 3, 2)).toBe(2);
+		expect(namesOf(orders)).toContain("Show");
 	});
 
 	it("turns with the arrow and page keys, but not while scrolling", () => {
