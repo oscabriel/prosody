@@ -12,7 +12,13 @@ import { RoomMessage } from "./RoomContract.ts";
 import type { Room } from "./RoomContract.ts";
 import { closed, isOpen, openerId, opened, panelId } from "./RoomPanels.ts";
 import { ariaBool, sheetHeadView } from "./RoomParts.ts";
-import { chapterOf, titleOf, turnTo, withRoom } from "./Steps.ts";
+import {
+	chapterOf,
+	hasListeningPlace,
+	titleOf,
+	turnTo,
+	withRoom,
+} from "./Steps.ts";
 import type { Step } from "./Steps.ts";
 import { Show } from "./Text.ts";
 import { indexOf, sectionOf, sentenceOf, spanOf } from "./Timeline.ts";
@@ -306,7 +312,7 @@ export const searchResult = (room: Room, sentence: Sentence): Step =>
 			const [turned, fetches] = turnTo(
 				{
 					...left,
-					isFollowing: !room.isPlaying,
+					isFollowing: !hasListeningPlace(room),
 					returnChapter:
 						room.isPlaying || index === place
 							? room.returnChapter

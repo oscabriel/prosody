@@ -1,5 +1,8 @@
 const keyOfRequest = (request: RequestInfo | URL): string =>
-	request instanceof Request ? request.url : String(request);
+	new URL(
+		request instanceof Request ? request.url : String(request),
+		"https://example.com"
+	).href;
 
 const tick = async () => {
 	await Promise.resolve();
@@ -34,6 +37,11 @@ const makeMemoryCache = (entries: Map<string, Response>): Cache => ({
 	},
 	put: async (request, response) => {
 		await tick();
+
+		if (response.status === 206) {
+			throw new TypeError("Partial response (status code 206) is unsupported");
+		}
+
 		entries.set(keyOfRequest(request), response);
 	},
 });
@@ -57,8 +65,14 @@ export const installMemoryCaches = () => {
 
 			return [...stores.keys()];
 		},
-		match: async (request) => {
+		match: async (request, options) => {
 			await tick();
+
+			const { cacheName } = options ?? {};
+
+			if (cacheName !== undefined) {
+				return stores.get(cacheName)?.get(keyOfRequest(request))?.clone();
+			}
 
 			const key = keyOfRequest(request);
 			let found: Response | undefined;

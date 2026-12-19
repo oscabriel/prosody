@@ -23,6 +23,13 @@ export const UploadImportInput = Schema.Struct({
 
 export type UploadImportInput = typeof UploadImportInput.Type;
 
+export const CaptureArticleInput = Schema.Struct({
+	url: Schema.String,
+	retryKey: Schema.String,
+});
+
+export type CaptureArticleInput = typeof CaptureArticleInput.Type;
+
 export const ImportMetaResponse = Schema.Struct({
 	items: Schema.Record(Schema.String, ImportDisplayMeta),
 });
@@ -39,6 +46,8 @@ const ImportMetaResponseJson = Schema.fromJsonString(ImportMetaResponse);
 
 const UPLOAD_TIMEOUT = Duration.seconds(30);
 
+const CAPTURE_TIMEOUT = Duration.seconds(60);
+
 const OFFLINE_MESSAGE =
 	"Could not reach Prosody. Check your connection and try again.";
 
@@ -53,33 +62,30 @@ export class ImportApi extends Context.Service<
 		readonly upload: (
 			input: UploadImportInput
 		) => Effect.Effect<StagedImport, ImportApiError>;
+		readonly capture: (
+			input: CaptureArticleInput
+		) => Effect.Effect<StagedImport, ImportApiError>;
 		readonly metadata: Effect.Effect<ImportMetaMap, ImportApiError>;
 	}
 >()("prosody/ImportApi", {
 	make: Effect.gen(function* () {
 		const client = yield* HttpClient.HttpClient;
 
-		const upload = Effect.fn("ImportApi.upload")(function* (
-			input: UploadImportInput
+		const staging = Effect.fnUntraced(function* (
+			request: HttpClientRequest.HttpClientRequest,
+			timeout: Duration.Duration
 		) {
-			const response = yield* client
-				.execute(
-					HttpClientRequest.post("/imports/upload").pipe(
-						HttpClientRequest.setHeader("idempotency-key", input.retryKey),
-						HttpClientRequest.bodyJsonUnsafe(input)
-					)
+			const response = yield* client.execute(request).pipe(
+				Effect.timeout(timeout),
+				Effect.tapError(Effect.logError),
+				Effect.mapError(
+					() =>
+						new ImportApiError({
+							reason: OFFLINE_MESSAGE,
+							status: 0,
+						})
 				)
-				.pipe(
-					Effect.timeout(UPLOAD_TIMEOUT),
-					Effect.tapError(Effect.logError),
-					Effect.mapError(
-						() =>
-							new ImportApiError({
-								reason: OFFLINE_MESSAGE,
-								status: 0,
-							})
-					)
-				);
+			);
 
 			const text = yield* response.text.pipe(
 				Effect.mapError(
@@ -113,6 +119,26 @@ export class ImportApi extends Context.Service<
 				}),
 			});
 		});
+
+		const upload = Effect.fn("ImportApi.upload")((input: UploadImportInput) =>
+			staging(
+				HttpClientRequest.post("/imports/upload").pipe(
+					HttpClientRequest.setHeader("idempotency-key", input.retryKey),
+					HttpClientRequest.bodyJsonUnsafe(input)
+				),
+				UPLOAD_TIMEOUT
+			)
+		);
+
+		const capture = Effect.fn("ImportApi.capture")(
+			(input: CaptureArticleInput) =>
+				staging(
+					HttpClientRequest.post("/imports/article").pipe(
+						HttpClientRequest.bodyJsonUnsafe(input)
+					),
+					CAPTURE_TIMEOUT
+				)
+		);
 
 		const metadata = Effect.gen(function* () {
 			const response = yield* client
@@ -161,7 +187,7 @@ export class ImportApi extends Context.Service<
 			return parsed.items;
 		}).pipe(Effect.withSpan("ImportApi.metadata"));
 
-		return { upload, metadata };
+		return { upload, capture, metadata };
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make);
@@ -177,6 +203,23 @@ export class StageImport extends Command.Service<StageImport>()("StageImport", {
 			const api = yield* ImportApi;
 
 			return (input) => api.upload(input);
+		})
+	);
+}
+
+export class StageArticle extends Command.Service<StageArticle>()(
+	"StageArticle",
+	{
+		args: CaptureArticleInput.fields,
+		success: StagedImport,
+		error: ImportApiError,
+	}
+) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const api = yield* ImportApi;
+
+			return (input) => api.capture(input);
 		})
 	);
 }
@@ -222,5 +265,6 @@ export class AllocateRetryKey extends Command.Service<AllocateRetryKey>()(
 export const ImportCommands = Layer.mergeAll(
 	AllocateRetryKey.layer,
 	StageImport.layer,
+	StageArticle.layer,
 	FetchImportMeta.layer
 );

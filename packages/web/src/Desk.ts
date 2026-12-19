@@ -936,6 +936,7 @@ const confirmedAction = DeskPageDef.update("ConfirmedAction", ($) =>
 				Remake: () => $.evolve({ confirm: Option.none() }),
 				RemoveCopy: () => $.evolve({ confirm: Option.none() }),
 				RemoveImport: () => $.evolve({ confirm: Option.none() }),
+				RemoveSpeech: () => $.evolve({ confirm: Option.none() }),
 				RevokeSession: () => $.evolve({ confirm: Option.none() }),
 				RevokeInvite: () => $.evolve({ confirm: Option.none() }),
 				RemoveReader: () => $.evolve({ confirm: Option.none() }),

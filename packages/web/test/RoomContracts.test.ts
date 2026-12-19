@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest";
+import { describe, it, vi } from "@effect/vitest";
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
 import { Sentence } from "@prosody/domain/Reading/Sentence";
@@ -122,8 +122,8 @@ const pagedPair = (room: Partial<Room> = {}) =>
 		s
 			.expectMount(ConfirmBackdrop())
 			.expectMount(Listen())
-			.expectMount(Paginate({ isSynced: true }))
-			.expectMount(Read({ html: CH1, paged: true }))
+			.expectMount(Paginate({ playsOnTap: true }))
+			.expectMount(Read({ html: CH1, paged: true, playsOnTap: true }))
 			.expectMount(Scrub())
 	);
 
@@ -209,13 +209,17 @@ describe("the paged canvas of a pair", () => {
 
 	it.effect("keeps the player's resume time, rate and floor on the audio", () =>
 		Effect.gen(function* () {
-			const s = yield* pagedPair({ rate: 1.25 });
+			const s = yield* pagedPair({
+				rate: 1.25,
+				time: 12.75,
+				hasListened: true,
+			});
 
 			s.expect(byId("prosody-player")).toHaveAttributes({
 				preload: "metadata",
-				"data-resume-time": "10",
+				"data-resume-time": "12.75",
 				"data-rate": "1.25",
-				"data-floor": "10",
+				"data-floor": "12.75",
 			});
 		})
 	);
@@ -241,6 +245,50 @@ describe("the paged canvas of a pair", () => {
 				.toExist()
 				.expect(Locator.className("room-peek-zone"))
 				.toHaveAttribute("aria-hidden", "true")
+				.expect(Locator.className("page-line"))
+				.toHaveAttribute("class", "page-line is-hidden");
+		})
+	);
+
+	it.effect("turns pages with buttons at the edges, and plays on a tap", () =>
+		Effect.gen(function* () {
+			const s = yield* pagedPair({ pageCount: 3 });
+
+			s.expect(both(byId("room-main"), Locator.className("plays-on-tap")))
+				.toExist()
+				.expect(HtmlLocator.role("button", { name: "Previous page" }))
+				.toExist()
+				.click(HtmlLocator.role("button", { name: "Next page" }))
+				.expect(Locator.className("reader-pager-viewport"))
+				.toHaveAttributes({ "data-page": "1" });
+		})
+	);
+
+	it.effect("turns nothing when a finger lands on a mouse arrow", () =>
+		Effect.gen(function* () {
+			yield* Effect.acquireRelease(
+				Effect.sync(() =>
+					vi.stubGlobal("matchMedia", () => ({ matches: true }))
+				),
+				() => Effect.sync(() => vi.unstubAllGlobals())
+			);
+
+			const s = yield* pagedPair({ pageCount: 3 });
+			const next = HtmlLocator.role("button", { name: "Next page" });
+
+			s.fire(next, "click", { pointerType: "touch" })
+				.expectIgnored()
+				.fire(next, "click", { pointerType: "" })
+				.expect(Locator.className("reader-pager-viewport"))
+				.toHaveAttributes({ "data-page": "1" });
+		})
+	);
+
+	it.effect("brings hidden controls back from the page line", () =>
+		Effect.gen(function* () {
+			const s = yield* pagedPair({ chromeHidden: true });
+
+			s.click(Locator.className("page-line"))
 				.expect(Locator.className("page-line"))
 				.toHaveAttribute("class", "page-line is-hidden");
 		})
@@ -365,8 +413,8 @@ describe("the speed and search panels", () => {
 
 			s.expectMount(ConfirmBackdrop())
 				.expectMount(Listen())
-				.expectMount(Paginate({ isSynced: true }))
-				.expectMount(Read({ html: CH1, paged: true }))
+				.expectMount(Paginate({ playsOnTap: true }))
+				.expectMount(Read({ html: CH1, paged: true, playsOnTap: true }))
 				.expectMount(Scrub())
 				.expect(byId("room-panel-speed"))
 				.toExist()
@@ -384,8 +432,8 @@ describe("the speed and search panels", () => {
 
 			s.expectMount(ConfirmBackdrop())
 				.expectMount(Listen())
-				.expectMount(Paginate({ isSynced: true }))
-				.expectMount(Read({ html: CH1, paged: true }))
+				.expectMount(Paginate({ playsOnTap: true }))
+				.expectMount(Read({ html: CH1, paged: true, playsOnTap: true }))
 				.expectMount(Scrub())
 				.expectMount(Flick())
 				.expect(byId("room-panel-search"))
@@ -406,8 +454,8 @@ describe("the book menu", () => {
 
 			s.expectMount(ConfirmBackdrop())
 				.expectMount(Listen())
-				.expectMount(Paginate({ isSynced: true }))
-				.expectMount(Read({ html: CH1, paged: true }))
+				.expectMount(Paginate({ playsOnTap: true }))
+				.expectMount(Read({ html: CH1, paged: true, playsOnTap: true }))
 				.expectMount(Scrub())
 				.expectMount(HideBrokenCover())
 				.expect(byId("room-panel-menu"))
@@ -450,7 +498,7 @@ describe("a text read by scrolling", () => {
 			);
 
 			s.expectMount(ConfirmBackdrop())
-				.expectMount(Read({ html: CH1, paged: false }))
+				.expectMount(Read({ html: CH1, paged: false, playsOnTap: false }))
 				.expect(both(byId("room-main"), Locator.className("no-player")))
 				.toExist()
 				.expect(both(byId("room-main"), Locator.className("is-paginated")))

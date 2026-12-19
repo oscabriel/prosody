@@ -1,3 +1,6 @@
+import { nearestTo } from "./Gestures.ts";
+import type { Point } from "./Gestures.ts";
+
 const VIEWPORT = ".reader-pager-viewport";
 
 const PAGES = ".reader-pages";
@@ -104,6 +107,32 @@ export const firstShownIn = (pager: Pager): string | undefined => {
 	return (
 		spans.find((span) => startsIn(pager, span)) ??
 		spans.find((span) => isShownIn(pager, span))
+	)?.id;
+};
+
+const isAhead = (pager: Pager, element: Element): boolean => {
+	const [first] = rectsOf(element);
+
+	return (
+		first !== undefined &&
+		first.left >= pager.viewport.getBoundingClientRect().right - EDGE
+	);
+};
+
+export const nearestShownIn = (pager: Pager, at: Point): string | undefined => {
+	const frame = pager.viewport.getBoundingClientRect();
+	const spans = [...pager.pages.querySelectorAll(SPANS)];
+
+	const shown = spans.flatMap((span) =>
+		rectsOf(span).flatMap((rect) =>
+			isInside(rect, frame) ? [[span, rect] as const] : []
+		)
+	);
+
+	return (
+		nearestTo(shown, at) ??
+		spans.find((span) => isAhead(pager, span)) ??
+		spans.at(-1)
 	)?.id;
 };
 

@@ -26,6 +26,7 @@ import { App } from "./Main.ts";
 import { savedPlaces } from "./Places.ts";
 import { syncWorkerReader } from "./PrivateDevice.ts";
 import { DomainCommands, ReaderClient } from "./Prosody.ts";
+import { goingBack } from "./RoomSubscriptions.ts";
 import { AppRoute, roomHref } from "./Route.ts";
 
 if (import.meta.env.PROD) {
@@ -121,5 +122,9 @@ if (root instanceof HTMLElement) {
 		])
 	);
 
-	Layer.launch(Main).pipe(Effect.runFork);
+	goingBack.pipe(
+		Effect.andThen(Layer.launch(Main)),
+		Effect.scoped,
+		Effect.runFork
+	);
 }

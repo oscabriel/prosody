@@ -5,7 +5,7 @@ section: Set up
 order: 6
 ---
 
-Prosody discovers shared library books by scanning (walking) your library directory: place a file in the right folder and it appears on everyone's shelf. Individual readers can also save their own plain text or Markdown pieces privately using **Add to Prosody** on the shelf.
+Prosody discovers shared library books by scanning (walking) your library directory: place a file in the right folder and it appears on everyone's shelf. Individual readers can also save articles, plain text and Markdown privately using **Add to Prosody** on the shelf.
 
 ## Folder layout
 
@@ -88,7 +88,9 @@ Choose **Watch author** on an author's page to hear about their new books. Proso
 
 ## Personal imports
 
-Any signed-in reader can choose **Add to Prosody** on the shelf to paste plain text or Markdown, or pick a `.txt` or `.md` file from their device.
+Choose **Add to Prosody** on the shelf. Under **Link**, paste a public article address and choose **Preview**. Check the excerpt and source, then choose **Save to shelf**. Prosody saves a snapshot, so you can still read it if the page changes or disappears. The preview shows how many images Prosody could download. A damaged image may still fail to display. If an image cannot be downloaded, Prosody keeps any caption or description it can read.
+
+The host opens the link without your browser cookies. If the preview fails, choose **Paste the text instead**. If it opens but misses part of the article, choose **Back to edit**, then **Text or file**. You can also start with **Text or file** to paste plain text or Markdown, or pick a `.txt` or `.md` file.
 
 - **Preview before saving.** Prosody shows the inferred title, optional byline and source, an excerpt and the sentence count before adding the item to your shelf.
 - **Private to your account.** Personal imports live outside the shared library folders and are visible only to the reader who saved them. Other accounts on the host, including admins, cannot see or open them.

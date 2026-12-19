@@ -288,6 +288,7 @@ export const stubImportApi = (overrides: Partial<ImportApiService> = {}) =>
 		ImportApi,
 		ImportApi.of({
 			upload: () => Effect.die("ImportApi.upload is not stubbed"),
+			capture: () => Effect.die("ImportApi.capture is not stubbed"),
 			metadata: Effect.succeed({}),
 			...overrides,
 		})

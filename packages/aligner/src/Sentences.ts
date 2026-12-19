@@ -151,7 +151,7 @@ const hasLink = (node: Element): boolean =>
 			((child.name === "a" && "href" in child.attribs) || hasLink(child))
 	);
 
-const saidOf = (node: AnyNode): string => {
+export const saidOf = (node: AnyNode): string => {
 	if (!isTag(node)) {
 		return textOf(node);
 	}

@@ -24,6 +24,7 @@ import { AuthState, Book, ConfirmAction, Section } from "./Model.ts";
 import type { Move, RoomKey } from "./Model.ts";
 import { moveRequestsOf, Stamp } from "./Nightstand.ts";
 import {
+	KeepLeaving,
 	Pause,
 	Reseek,
 	SaveRate,
@@ -48,6 +49,7 @@ import {
 	openedAfresh,
 	played,
 	playFrom,
+	playSentence,
 	readTo,
 	realigned,
 	remake,
@@ -57,6 +59,7 @@ import {
 	scrubbed,
 	showedPage,
 	skip,
+	spokenIn,
 	stampIn,
 	stepChapter,
 	switchedCopy,
@@ -79,6 +82,22 @@ import {
 	sleepAtChapterEnd,
 	sleepClocked,
 } from "./RoomSleep.ts";
+import {
+	cancelSpeech,
+	dismissSpeech,
+	failedSaveSpeech,
+	fetchedSpeech,
+	hearHeld,
+	isSpeechStarting,
+	keepAll,
+	listenAloud,
+	missedSpeech,
+	receivedSpeech,
+	removeSpeech,
+	savedSpeech,
+	startHeldBack,
+	stopKeeping,
+} from "./RoomSpeech.ts";
 import { Nav, roomHref } from "./Route.ts";
 import {
 	andThen,
@@ -86,6 +105,8 @@ import {
 	entryOf,
 	goTo,
 	goToPlace,
+	hasListeningPlace,
+	hearsAlong,
 	isElsewhere,
 	isNewerThanOwn,
 	keep,
@@ -212,16 +233,15 @@ export const hubChanged = (
 
 const heardTo = (room: Room, time: number): Room =>
 	Book.match(room.book, {
-		Open: ({ contents, timeline }) => {
-			const sentence =
-				activeKindIn(room, contents) === "synced" && time > 0
-					? sentenceAt(alignedOf(timeline), time)
-					: undefined;
-
-			return sentence === undefined
-				? room
-				: { ...room, sentence: Option.some(sentence) };
-		},
+		Open: ({ contents, timeline }) =>
+			activeKindIn(room, contents) === "synced"
+				? {
+						...room,
+						sentence: Option.fromUndefinedOr(
+							sentenceAt(alignedOf(timeline), time)
+						),
+					}
+				: room,
 		Opening: () => room,
 		Unmade: () => room,
 		Failed: () => room,
@@ -242,10 +262,15 @@ const pausedAt = (
 	time: number,
 	at: number
 ): Step => {
+	if (!room.isPlaying && !room.hasListened && hearsAlong(room)) {
+		return [{ ...room, startingListen: false }, []];
+	}
+
 	const [kept, orders] = keptOrSet(
 		heardTo(
 			{
 				...room,
+				hasListened: true,
 				isPlaying: false,
 				time,
 				pausedAt: Option.some(at),
@@ -262,21 +287,25 @@ const pausedAt = (
 	];
 };
 
-const pageHidden = (room: Room, at: number): Step =>
-	room.isPlaying && room.knowsPlace ? keptOrSet(room, at) : [room, []];
+const pageHidden = (room: Room, at: number, time = room.time): Step =>
+	room.isPlaying && room.knowsPlace
+		? keptOrSet(heardTo({ ...room, time }, time), at)
+		: [room, []];
 
 const pageVisible = (hub: HubShared, room: Room): Step => {
 	if (!isAudible(room)) {
 		return [room, []];
 	}
 
+	const follows = room.isFollowing && hearsAlong(room);
+
+	const [shown, fetches] =
+		follows && Book.guards.Open(room.book)
+			? spokenIn(room, room.book.contents)
+			: ([room, []] as const);
+
 	const shows = Option.match(
-		Option.filter(
-			room.sentence,
-			() =>
-				room.isFollowing &&
-				Option.exists(kindIn(room), (kind) => kind === "synced")
-		),
+		Option.filter(shown.sentence, () => follows),
 		{
 			onNone: () => [],
 			onSome: (sentence) => [
@@ -286,10 +315,11 @@ const pageVisible = (hub: HubShared, room: Room): Step => {
 	);
 
 	return [
-		room,
+		shown,
 		[
-			SyncPlayer.make({ isPlaying: room.isPlaying, time: room.time }),
-			...announceNow(hub, room),
+			SyncPlayer.make({ isPlaying: shown.isPlaying, time: shown.time }),
+			...announceNow(hub, shown),
+			...fetches,
 			...shows,
 		],
 	];
@@ -321,6 +351,9 @@ export const closedAfter = (hub: HubShared, room: Room, move: Move): Step => {
 		],
 	];
 };
+
+const closeWith = (room: Room, move: Move): Step =>
+	andThen([room, [KeepLeaving.make()]], (left) => stampIn(left, move));
 
 const stamped = (hub: HubShared, room: Room, move: Move, at: number): Step => {
 	if (move === "open") {
@@ -670,6 +703,7 @@ const executeConfirm = (
 				],
 			});
 		},
+		RemoveSpeech: () => removeSpeech(hub, room),
 		Withdraw: (): Step => [room, []],
 		Abandon: (): Step => [room, []],
 		Release: (): Step => [room, []],
@@ -679,7 +713,7 @@ const executeConfirm = (
 		RemoveReader: (): Step => [room, []],
 	});
 
-const pressedSentence = (room: Room, id: string, at: number): Step =>
+const movedTo = (room: Room, id: string, at: number): Step =>
 	keepIn(room, (open) =>
 		Book.match(open.book, {
 			Open: ({ contents }): Option.Option<Kept> => {
@@ -702,6 +736,25 @@ const pressedSentence = (room: Room, id: string, at: number): Step =>
 			Failed: () => Option.none(),
 		})
 	);
+
+const pressedSentence = (
+	hub: HubShared,
+	room: Room,
+	id: string,
+	at: number
+): Step => {
+	if (!room.knowsPlace) {
+		return [room, []];
+	}
+
+	if (hearsAlong(room)) {
+		return playSentence(room, id, at);
+	}
+
+	return id === ""
+		? [room, []]
+		: andThen(movedTo(room, id, at), (moved) => listenAloud(hub, moved));
+};
 
 const fetchedSection = (room: Room, path: string, html: string): Step => [
 	{
@@ -732,8 +785,14 @@ const reasonOfWatch = (reason: string): HubRequest =>
 
 const answeredBy = (hub: HubShared, room: Room, message: RoomMessage): Step =>
 	RoomMessage.match(message, {
-		Played: (): Step =>
-			andThen(played(room), (next) => [next, announceNow(hub, next)]),
+		Played: ({ at }): Step =>
+			andThen(played(room), (next) => {
+				const [started, saves] = room.startingListen
+					? keptOrSet(next, at)
+					: ([next, []] as const);
+
+				return [started, [...saves, ...announceNow(hub, started)]];
+			}),
 		Paused: ({ time, at }) => pausedAt(hub, room, time, at),
 		Ticked: ({ time, at }) => follow(room, time, at),
 		AudioWaiting: (): Step => [
@@ -744,10 +803,18 @@ const answeredBy = (hub: HubShared, room: Room, message: RoomMessage): Step =>
 			{ ...room, audioStatus: room.isPlaying ? "playing" : "idle" },
 			[],
 		],
-		AudioFailed: (): Step => [
-			{ ...room, isPlaying: false, audioStatus: "error" },
-			[toast("The audio could not play. Press play to try again.")],
-		],
+		AudioFailed: (): Step =>
+			isSpeechStarting(room)
+				? startHeldBack(room)
+				: [
+						{
+							...room,
+							startingListen: false,
+							isPlaying: false,
+							audioStatus: "error",
+						},
+						[toast("The audio could not play. Press play to try again.")],
+					],
 		AudioEnded: (): Step => [
 			{
 				...room,
@@ -758,13 +825,14 @@ const answeredBy = (hub: HubShared, room: Room, message: RoomMessage): Step =>
 			},
 			[],
 		],
-		PressedMediaChapter: ({ by }) => mediaChapter(room, by),
+		PressedMediaChapter: ({ by }): Step =>
+			room.knowsPlace ? mediaChapter(room, by) : [room, []],
 		ScrubbedAudio: ({ time }): Step => [
 			{ ...room, scrubbingTime: Option.some(time) },
 			[],
 		],
 		CommittedScrub: ({ time, at }) => scrubbed(room, time, at),
-		PressedSentence: ({ id, at }) => pressedSentence(room, id, at),
+		PressedSentence: ({ id, at }) => pressedSentence(hub, room, id, at),
 		ReadTo: ({ id, at, byHand }) => readTo(room, id, at, byHand),
 		MeasuredPages: ({ count, page }) => measuredPages(room, count, page),
 		CountedPages: ({ count }) => countedPages(room, count),
@@ -782,8 +850,11 @@ const answeredBy = (hub: HubShared, room: Room, message: RoomMessage): Step =>
 			{ ...room, chromeHidden: hidden && Option.isNone(room.openPanel) },
 			[],
 		],
-		YieldedFollow: (): Step => [{ ...room, isFollowing: false }, []],
-		PageHidden: ({ at }) => pageHidden(room, at),
+		YieldedFollow: (): Step => [
+			{ ...room, isFollowing: !hasListeningPlace(room) },
+			[],
+		],
+		PageHidden: ({ at, time }) => pageHidden(room, at, time),
 		PageVisible: () => pageVisible(hub, room),
 		SleepTimerTicked: ({ now }) => sleepClocked(room, now),
 		SleepTimerFired: () => fallAsleep(room),
@@ -808,6 +879,25 @@ const answeredBy = (hub: HubShared, room: Room, message: RoomMessage): Step =>
 				[],
 			]),
 		FetchedSections: ({ work, sections }) => fetchedBook(room, work, sections),
+		ReceivedSpeech: ({ work, turn, status }) =>
+			withRoom(room, work, (current) =>
+				receivedSpeech(hub, current, turn, status)
+			),
+		MissedSpeech: ({ work, ...missed }) =>
+			withRoom(room, work, (current) => missedSpeech(current, missed)),
+		FetchedSpeech: ({ work, ...fetched }) =>
+			withRoom(room, work, (current) => fetchedSpeech(current, fetched)),
+		SavedSpeech: ({ work, version }) =>
+			withRoom(room, work, (current) => savedSpeech(current, version)),
+		FailedSaveSpeech: ({ work, version, reason }) =>
+			withRoom(room, work, (current) =>
+				failedSaveSpeech(current, version, reason)
+			),
+		ClickedCancelSpeech: () => cancelSpeech(hub, room),
+		ClickedRetrySpeech: () => listenAloud(hub, room),
+		DismissedSpeech: () => dismissSpeech(room),
+		ClickedHearSpeech: () => hearHeld(room),
+		ClickedStopKeepSpeech: () => stopKeeping(hub, room),
 		Seated: (): Step => [room, []],
 		SwitchedUnsyncedMode: ({ mode }) => switchTo(hub, room, mode),
 		LeftAudio: ({ time, at }) => leftAudio(hub, room, time, at),
@@ -854,8 +944,8 @@ const answeredBy = (hub: HubShared, room: Room, message: RoomMessage): Step =>
 					),
 			}),
 		ClickedRealign: () => remake(hub, room),
-		ClickedFinish: () => stampIn(room, "finish"),
-		ClickedSetAside: () => stampIn(room, "setAside"),
+		ClickedFinish: () => closeWith(room, "finish"),
+		ClickedSetAside: () => closeWith(room, "setAside"),
 		DismissedEnd: (): Step => [{ ...room, audioEnded: false }, []],
 		DismissedElsewhere: (): Step => [{ ...room, elsewhere: Option.none() }, []],
 		ClickedOpenAgain: () => openAgain(room),
@@ -864,20 +954,13 @@ const answeredBy = (hub: HubShared, room: Room, message: RoomMessage): Step =>
 				return [room, []];
 			}
 
-			const entry = Option.getOrUndefined(entryOf(hub, room.work));
-
-			return [
-				room,
-				[
-					HubRequest.RequestedCopy({
-						work: room.work,
-						title: entry?.title ?? "",
-						author: entry?.author ?? "",
-					}),
-				],
-			];
+			return keepAll(hub, room);
 		},
-		ClickedStopCopy: (): Step => [room, [HubRequest.StoppedCopy()]],
+		ClickedStopCopy: () =>
+			andThen(stopKeeping(hub, room), (next) => [
+				next,
+				[HubRequest.StoppedCopy()],
+			]),
 		ClickedRemoveCopy: (): Step => [
 			room,
 			[HubRequest.RequestedRemoveCopy({ work: room.work })],

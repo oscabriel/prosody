@@ -5,11 +5,11 @@
 The reading room (`packages/web/src/Timeline.ts`, `packages/web/src/Rooms.ts`, `packages/web/src/Pages.ts`, `packages/web/src/Room.ts`, `packages/web/src/RoomUpdate.ts`, `packages/web/src/Places.ts`, `packages/web/src/RoomSubscriptions.ts`) follows six rules:
 
 - **Steady highlight**: `sentenceAt` picks the last aligned sentence whose `start <= time`, ignoring `end`, so the highlight holds through pauses.
-- **Unaligned text seek**: `startOf` plays from the first aligned sentence at or after the clicked sentence.
+- **Unaligned text seek**: For an explicit tap, `spokenNear` finds the nearest aligned sentence in the chapter, preferring the next one in a tie. A chapter without speech leaves the player in place.
 - **PDF page turns**: `Leaf` (`packages/web/src/Pages.ts`) emits `ShowedPage` only after a page stays on screen for 1 second, reading swipes and taps from `touchstart`/`touchend` (ignoring multi-touch and zoomed viewports) rather than pointer events; mouse clicks are read separately from pointer events with `pointerType === "mouse"`.
 - **No premature saves**: Nothing is saved before `room.knowsPlace` is true; playback saves every `KEEP_EVERY = 15_000` ms, on pause, on sentence click, on scrubber release, and on manual audio-alone seeks.
 - **Elsewhere banner**: Once `room.knowsPlace` is true, a newer `PlaceKept` from another device sets `room.elsewhere` (offering a jump) instead of pulling the reader away mid-read.
-- **Yielding**: During paired playback, the page auto-scrolls to the spoken sentence only while `room.isFollowing` is true. Manual scrolling dispatches `YieldedFollow` and clears it; the highlight continues advancing, and following resumes only when the reader clicks **Back to playing**, presses `F` or play, or taps a sentence.
+- **Yielding**: During paired playback, the page auto-scrolls to the spoken sentence only while `room.isFollowing` is true. Browsing away clears it even while paused. Returning to the spoken sentence, choosing **Back to audio**, pressing `F` or Play, or tapping a sentence resumes following. See [ADR 0064](0064-browsing-keeps-the-listening-place.md).
 
 ## Why
 

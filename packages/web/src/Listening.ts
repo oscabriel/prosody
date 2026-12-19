@@ -27,13 +27,15 @@ import { RoomMessage } from "./RoomContract.ts";
 import type { Room } from "./RoomContract.ts";
 import { isOpen, openerId, panelId, sheetOpenerId } from "./RoomPanels.ts";
 import { ariaBool, closeButtonView, fillOf, Flick } from "./RoomParts.ts";
-import { bookEnd, chapterBeside, chapterStartOf } from "./Rooms.ts";
+import { bookEnd, chapterBeside, rewindFloorOf } from "./Rooms.ts";
 import { SLEEP_CHOICES, sleepLabel, sleepTag } from "./RoomSleep.ts";
 import { FASTEST, rateLabel, SLOWEST } from "./RoomUpdate.ts";
-import { chapterOf, entryOf, titleOf } from "./Steps.ts";
+import { voiceKeepOf } from "./SpeechView.ts";
+import { chapterOf, entryOf, hasListeningPlace, titleOf } from "./Steps.ts";
 import { alignedOf, lengthOf, sectionBounds, timeIn } from "./Timeline.ts";
 import type { Stretch } from "./Timeline.ts";
 import { coverView } from "./Ui.ts";
+import { voiceUrlIn } from "./Voice.ts";
 
 type H = Html.H<RoomMessage>;
 
@@ -115,6 +117,14 @@ export const hearingOf = (
 	};
 };
 
+const audioUrlOf = (room: Room, audio: string): string =>
+	Option.getOrElse(voiceUrlIn(room), () =>
+		copyUrl(
+			room.work,
+			`audio/${encodeURIComponent(audio)}${room.isKeptHere ? "?kept" : ""}`
+		)
+	);
+
 export const audioView = (
 	h: H,
 	room: Room,
@@ -127,14 +137,11 @@ export const audioView = (
 		.key(PLAYER)
 		.id(PLAYER)
 		.attrs({
-			src: copyUrl(
-				room.work,
-				`audio/${encodeURIComponent(contents.audio)}${room.isKeptHere ? "?kept" : ""}`
-			),
+			src: audioUrlOf(room, contents.audio),
 			preload: "metadata",
 			"data-resume-time": String(room.time),
 			"data-rate": String(room.rate),
-			"data-floor": String(chapterStartOf(room, contents, timeline)),
+			"data-floor": String(rewindFloorOf(room, contents, timeline)),
 		})
 		.onMount(Listen());
 
@@ -273,7 +280,18 @@ const keepUtilityView = (
 		fromPlayerSheet: fromSheet,
 	});
 
-	if (keeping.kept !== undefined) {
+	const voice = voiceKeepOf(room);
+
+	if (keeping.kept !== undefined && voice === "keeping") {
+		return h.button
+			.id(id)
+			.class("util-btn is-active")
+			.attrs({ type: "button", "aria-label": "Keeping on this device" })
+			.on("click", () => toMenu)
+			.children(downloadIcon(h), h.span.children("Keeping…"));
+	}
+
+	if (keeping.kept !== undefined && voice !== "missing") {
 		return h.button
 			.id(id)
 			.class("util-btn is-active")
@@ -437,7 +455,9 @@ export const listeningView = (
 };
 
 export const offersBackToAudio = (room: Room): boolean =>
-	room.isPlaying && !room.isFollowing;
+	hasListeningPlace(room) &&
+	!room.isFollowing &&
+	(room.isPlaying || Option.isNone(room.returnChapter));
 
 export const isDockTucked = (room: Room): boolean =>
 	!room.isPlaying && room.chromeHidden;

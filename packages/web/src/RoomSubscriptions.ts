@@ -1,13 +1,15 @@
 import { Clock, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
 import { Subscription } from "effect/ui";
+import { HtmlSubscription } from "effect/ui/html";
 
 import { isPaged } from "./Appearance.ts";
 import type { Appearance } from "./Appearance.ts";
 import type { Kind } from "./Copy.ts";
 import type { RoomKey } from "./Model.ts";
+import { leavingRoom } from "./Player.ts";
 import { RoomMessage } from "./RoomContract.ts";
 import type { Room } from "./RoomContract.ts";
-import { kindIn } from "./Steps.ts";
+import { hasListeningPlace, kindIn } from "./Steps.ts";
 import { isJumpingItself, isScrollingItself, isVisible } from "./Text.ts";
 
 const SLEEP_TICK = Duration.seconds(20);
@@ -388,16 +390,27 @@ const yields: Stream.Stream<RoomMessage> = inBrowser(() => {
 
 const RESUME_AFTER = Duration.millis(150);
 
+const isAboutText = ({ type, addedNodes }: MutationRecord): boolean =>
+	type === "attributes" ||
+	[...addedNodes].some(
+		(node) =>
+			node instanceof Element &&
+			(node.matches("article") || node.querySelector("article") !== null)
+	);
+
 const sentenceChanges: Stream.Stream<boolean> = Stream.callback<boolean>(
 	(queue) =>
 		Effect.acquireRelease(
 			Effect.sync(() => {
-				const observer = new MutationObserver(() => {
-					Queue.offerUnsafe(queue, true);
+				const observer = new MutationObserver((records) => {
+					if (records.some(isAboutText)) {
+						Queue.offerUnsafe(queue, true);
+					}
 				});
 
 				observer.observe(document.body, {
 					subtree: true,
+					childList: true,
 					attributes: true,
 					attributeFilter: ["data-sentence"],
 				});
@@ -424,6 +437,22 @@ const resumes: Stream.Stream<RoomMessage> = inBrowser(() =>
 	Stream.as(RoomMessage.ResumedFollow())
 );
 
+export const WENT_BACK = "prosody:went-back";
+
+const tellWentBack = (): void => {
+	document.dispatchEvent(new CustomEvent(WENT_BACK));
+};
+
+export const goingBack = Effect.acquireRelease(
+	Effect.sync(() => {
+		window.addEventListener("popstate", tellWentBack, { capture: true });
+	}),
+	() =>
+		Effect.sync(() => {
+			window.removeEventListener("popstate", tellWentBack, { capture: true });
+		})
+);
+
 const lifecycle: Stream.Stream<RoomMessage> = inBrowser(() => {
 	const state = { wasHidden: false };
 
@@ -434,7 +463,7 @@ const lifecycle: Stream.Stream<RoomMessage> = inBrowser(() => {
 
 		state.wasHidden = true;
 
-		return Option.some(RoomMessage.PageHidden({ at: Date.now() }));
+		return Option.some(leavingRoom());
 	};
 
 	const showed = (): Option.Option<RoomMessage> => {
@@ -569,17 +598,13 @@ const isRead = (room: Room, context: RoomContext): boolean =>
 	Option.exists(kindIn(room), isReadKind);
 
 const isFollowed = (room: Room, context: RoomContext): boolean =>
-	!isPagedRead(room, context) &&
-	room.isPlaying &&
-	room.isFollowing &&
-	Option.exists(kindIn(room), isSyncedKind);
+	!isPagedRead(room, context) && room.isFollowing && hasListeningPlace(room);
 
 const isAway = (room: Room, context: RoomContext): boolean =>
 	!isPagedRead(room, context) &&
-	room.isPlaying &&
 	!room.isFollowing &&
 	Option.isNone(room.openPanel) &&
-	Option.exists(kindIn(room), isSyncedKind);
+	hasListeningPlace(room);
 
 const isAwake = (room: Room): boolean =>
 	room.isPlaying && Option.exists(kindIn(room), isSyncedKind);
@@ -603,4 +628,6 @@ export const roomSubscriptions = (
 			Option.getOrNull(room.sleepEndsAt),
 			sleeping
 		),
+	Option.isSome(kindIn(room)) &&
+		HtmlSubscription.onCustomEvent(WENT_BACK, leavingRoom),
 ];

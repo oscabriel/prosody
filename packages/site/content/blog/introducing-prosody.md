@@ -17,7 +17,7 @@ Prosody treats each book as one work in one catalogue, whether it has an EPUB, a
 - **Reads your folders as they are.** Point Prosody at a library organised by author and title (`ebooks/<Author>/<Title>/` and `audiobooks/<Author>/<Title>/`). The press scans the library every five minutes and catalogues what it finds without moving, renaming or modifying your files.
 - **Aligns pairs automatically.** When a work has both an EPUB and an M4B audiobook, Prosody aligns them sentence by sentence without being asked. On 8 CPU cores, a 21-hour audiobook takes about an hour.
 - **Opens single editions too.** A book does not need to be a pair. An EPUB alone opens to read, an M4B alone plays by its embedded chapters, and a PDF opens a page at a time.
-- **Syncs text and audio in the reading room.** While audio plays, the current sentence highlights in the text and the room turns pages (or scrolls) to keep up. Double-tapping a sentence in paginated mode (or clicking one in scroll mode) jumps the audio directly there.
+- **Syncs text and audio in the reading room.** While audio plays, the current sentence highlights in the text and the room turns pages (or scrolls) to keep up. Tap or click a sentence to start listening there.
 - **Keeps one place per book.** Your place is stored per work (as a sentence, a timestamp or a page) and follows you across devices. If you listen to an audiobook alone and add its ebook later, it opens at the sentence spoken at your saved timestamp.
 - **Works from a phone browser.** The web app installs to a home screen, integrates with lock-screen media controls, opens offline, and lets you keep a whole reading copy on the device.
 

@@ -7,17 +7,21 @@ import { Command, Component } from "effect/ui";
 
 import { doing } from "./Connection.ts";
 import type { HubNext } from "./Connection.ts";
-import { bodyOf, copyUrl, filesOf, isUnsyncedPair, kindOf } from "./Copy.ts";
+import { copyUrl, isUnsyncedPair, kindOf } from "./Copy.ts";
 import { HubMessage } from "./HubContract.ts";
 import type { HubModel } from "./HubContract.ts";
+import { dropSpeech } from "./KeptSpeech.ts";
+import { assetUrlsOf } from "./KeptText.ts";
 import { DeviceCopy } from "./Model.ts";
 import type { Copying, DeviceCopies } from "./Model.ts";
 import {
 	cacheFor,
+	isPrivateWorkId,
 	PIECE,
 	pieceOf,
 	privateCacheOwner,
 	recordOf,
+	speechCacheOwner,
 	workOfCache,
 } from "./OnDevice.ts";
 import { clearPrivateDeviceData, syncWorkerReader } from "./PrivateDevice.ts";
@@ -149,7 +153,7 @@ const keepText = (cache: Cache, work: string) =>
 			);
 		});
 
-		const { cover, sections: listed, pictures, assets } = contents.value;
+		const { cover, sections: listed, pictures } = contents.value;
 
 		const timeline =
 			kindOf(contents.value) === "synced"
@@ -181,38 +185,24 @@ const keepText = (cache: Cache, work: string) =>
 			{ concurrency: 6 }
 		);
 
-		const shown =
-			assets.length > 0
-				? [
-						assets.map((asset) =>
-							copyUrl(
-								work,
-								`text/${asset.split("/").map(encodeURIComponent).join("/")}`
-							)
-						),
-					]
+		const texts =
+			contents.value.assets.length > 0
+				? []
 				: yield* Effect.forEach(
 						sections,
-						(section) =>
+						(url) =>
 							attempt(async () => {
-								const response = await cache.match(section);
-								const xhtml = (await response?.text()) ?? "";
+								const response = await cache.match(url);
 
-								return filesOf(
-									bodyOf(xhtml, new URL(section, location.origin).href)
-								);
+								return { url, xhtml: (await response?.text()) ?? "" };
 							}),
 						{ concurrency: 1 }
 					);
 
-		const prefix = copyUrl(work, "");
-
-		const files = [
-			...new Set(shown.flat().filter((file) => file.startsWith(prefix))),
-		];
+		const files = assetUrlsOf(work, contents.value, texts);
 
 		yield* attempt(async () => {
-			await cache.addAll(files);
+			await cache.addAll([...files]);
 		});
 
 		return contents.value;
@@ -329,13 +319,24 @@ export const keepCopy = (
 		)
 	);
 
+const dropDeviceCopy = (work: WorkId, reader: ReaderId | null) =>
+	Effect.all(
+		[
+			attempt(
+				async () => await caches.delete(cacheFor(work, reader ?? undefined))
+			).pipe(Effect.ignore),
+			reader === null ? Effect.void : dropSpeech(reader, work),
+		],
+		{ concurrency: 2, discard: true }
+	);
+
 export const RemoveCopy = Command.make(
 	"RemoveCopy",
 	{ args: { work: WorkId, reader: Schema.NullOr(ReaderId) } },
 	({ work, reader }) =>
-		attempt(
-			async () => await caches.delete(cacheFor(work, reader ?? undefined))
-		).pipe(Effect.ignore, Effect.as(HubMessage.RemovedCopy({ work })))
+		dropDeviceCopy(work, reader).pipe(
+			Effect.as(HubMessage.RemovedCopy({ work }))
+		)
 );
 
 export const prunePrivateCopies = (
@@ -348,9 +349,13 @@ export const prunePrivateCopies = (
 		await Promise.all(
 			names
 				.filter((name) => {
-					const owner = privateCacheOwner(name);
+					const owner = privateCacheOwner(name) ?? speechCacheOwner(name);
 
-					return owner?.reader === reader && !present.has(owner.work);
+					return (
+						owner?.reader === reader &&
+						isPrivateWorkId(owner.work) &&
+						!present.has(owner.work)
+					);
 				})
 				.map(async (name) => await caches.delete(name))
 		);
@@ -367,9 +372,7 @@ export const DropCopy = Command.make(
 	"DropCopy",
 	{ args: { work: WorkId, reader: Schema.NullOr(ReaderId) } },
 	({ work, reader }) =>
-		attempt(
-			async () => await caches.delete(cacheFor(work, reader ?? undefined))
-		).pipe(Effect.ignore, Effect.as(Component.noop))
+		dropDeviceCopy(work, reader).pipe(Effect.as(Component.noop))
 );
 
 export interface CopyAsked {

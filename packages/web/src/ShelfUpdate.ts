@@ -18,8 +18,14 @@ export const ADD_IMPORT_DIALOG_ID = "add-import-dialog";
 
 export const ADD_IMPORT_TEXT_ID = "add-import-text";
 
+export const ImportMode = Schema.Literals(["link", "text"]);
+
+export type ImportMode = typeof ImportMode.Type;
+
 export const AddImportDraft = Schema.Struct({
 	isOpen: Schema.Boolean,
+	mode: ImportMode,
+	link: Schema.String,
 	format: ImportFormat,
 	kind: ImportKind,
 	text: Schema.String,
@@ -38,6 +44,8 @@ export type AddImportDraft = typeof AddImportDraft.Type;
 
 export const EMPTY_ADD_IMPORT: AddImportDraft = AddImportDraft.make({
 	isOpen: false,
+	mode: "link",
+	link: "",
 	format: "markdown",
 	kind: "article",
 	text: "",
@@ -97,6 +105,9 @@ export const ShelfPageMessage = UiSchema.TaggedEnum({
 	},
 	OpenedAddImport: {},
 	ClosedAddImport: {},
+	SelectedImportMode: { mode: ImportMode },
+	ChangedImportLink: { value: Schema.String },
+	ChosePastingInstead: {},
 	ChangedImportFormat: { format: ImportFormat },
 	ChangedImportKind: { kind: ImportKind },
 	ChangedImportText: { value: Schema.String },

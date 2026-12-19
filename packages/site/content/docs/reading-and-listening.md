@@ -39,17 +39,17 @@ The book fills the viewport beneath a top bar:
 
 Books with text open page by page by default (you can switch to continuous scrolling in **Aa**):
 
-- **Turn pages.** Tap the right or left quarter of the screen, swipe left or right, or press `PageDown` and `PageUp` (in text alone, `ArrowRight` and `ArrowLeft` also turn pages). With a mouse, an arrow appears at the edge you point at. Turning past the end of a chapter moves straight into the next one, and turning back from its first page lands on the previous chapter's last page.
-- **Show or hide controls.** Tap the middle half of the page. Press `Escape` to bring hidden controls back or close an open panel. In scroll mode, the top bar slides away as you scroll down and returns when you scroll up or move the pointer to the top edge.
+- **Turn pages.** Swipe left or right, or press `PageDown` and `PageUp` (in text alone, `ArrowRight` and `ArrowLeft` also turn pages). With a mouse, an arrow appears at the edge you point at. Click the arrow itself to turn a page. When listening is available, tapping the margin starts audio. Turning past the end of a chapter moves straight into the next one, and turning back from its first page lands on the previous chapter's last page.
+- **Show or hide controls.** When listening is available, swipe up to hide the controls and down to bring them back. While paused, tap the page number at the foot of the screen to bring the controls back. When listening is unavailable, tap anywhere on the page to show or hide the controls. Press `Escape` to bring hidden controls back or close an open panel. In scroll mode, the top bar slides away as you scroll down and returns when you scroll up or move the pointer to the top edge.
 
 ### Synced books
 
-A compact player stays docked at the bottom of the screen while listening, and tucks away with the top bar when you tap the middle of the page while paused:
+A compact player stays docked at the bottom of the screen while listening, and tucks away with the top bar when you swipe up on a page while paused:
 
-- **Play or pause.** Starts or pauses playback at your current place (or press `Space`). Resuming after a pause of 30 seconds or longer backs up 3 seconds so you catch the start of the thought. While playing, the spoken sentence highlights with a margin bar, and the room turns pages (or scrolls) to keep it in view.
-- **Look around while listening.** Turning to another page or scrolling the spoken sentence out of view pauses auto-following and shows **Back to audio** inside the player dock. Returning to the spoken page (or clicking **Back to audio** or pressing `F`) resumes following automatically.
-- **Jump audio to a sentence.** Double-tap or double-click a sentence in the middle of the page in paginated mode (or click any sentence in scroll mode) to move your place and seek the audio there.
-- **Read silently.** Turn pages or scroll without audio. Your place follows where you read without moving the audio until you press play again.
+- **Play or pause.** Starts or pauses playback at your current place (or press `Space`). Even after a long pause, Play resumes at the moment you stopped. While playing, the spoken sentence highlights with a margin bar, and the room turns pages (or scrolls) to keep it in view.
+- **Look around.** Turn pages, scroll or open another chapter, while the audio plays or while it is paused. Your listening place stays where it was, down to the moment you paused. **Back to audio** in the player dock takes you back to it, as does pressing `F` or turning back to that page yourself. Pressing play carries on from there.
+- **Play from a sentence.** Tap or click anywhere in the text to start playing from that sentence. In a margin or between lines, playback starts from the nearest sentence. Swiping, selecting text, pinching and pressing for longer leave the audio alone.
+- **Read silently.** Until you first listen to a book, your place follows the pages you read, and play starts from there. Once you have listened, your place is where the audio stopped.
 - **Skip and scrub.** Skip back 15 seconds or forward 30 seconds (`ArrowLeft` and `ArrowRight`), or drag the chapter scrubber. The dock shows elapsed chapter time, time remaining in the chapter at the current speed, and overall book progress.
 - **Speed.** Click the speed button to open a slider from `0.75×` to `2.5×` in `0.05×` steps and six presets (`0.8×`, `1×`, `1.25×`, `1.5×`, `1.75×`, `2×`). Your chosen speed stays on that device and carries over to every book you open there.
 - **Full player.** Click the chapter name in the dock to expand the full player sheet. It shows cover art, total time remaining in the book, previous and next chapter controls, and **Sleep** (pause after 15, 30, 45 or 60 minutes, or at the end of the chapter).
@@ -61,7 +61,7 @@ A compact player stays docked at the bottom of the screen while listening, and t
 
 A book with both an EPUB and an audiobook opens within seconds of arriving, before its text follows the audio. Until then, the top bar has a **Read** and **Listen** switch:
 
-- **Read** works like [text alone](#text-alone).
+- **Read** keeps your place in the text. Since the book already has an audiobook, Prosody leaves narration to **Listen**.
 - **Listen** works like [audio alone](#audio-alone). Going back to **Read** pauses the audio.
 
 Each side stays where you left it while the book is open. When you open the book again, it opens on the side you used last.
@@ -72,7 +72,13 @@ You can keep the book on your device once it is synced.
 
 ### Text alone
 
-An EPUB without an audiobook opens in the same reading room without the player dock, showing `Page <n> of <m>` and overall progress at the foot of the screen (or `Section <n> of <m>` in scroll mode). Reaching the end of the book offers a **Mark as finished** card. Your place is tracked by sentence.
+You can read an EPUB without an audiobook, or any [personal import](/docs/adding-books#personal-imports), at your own pace. Prosody keeps your place by sentence. The foot of the screen shows your page or section and overall progress.
+
+**To hear the text, tap or click a sentence.** The first time, the host prepares an English narration for your account. It can take a while for a long book. You can keep reading as the percentage rises, or choose **Cancel** to stop the job. If you leave the book, you can come back to it later.
+
+Once the recording is ready, the same player and highlighting work as in [synced books](#synced-books). If playback does not start automatically, press **Play**. You can [keep the recording offline](/docs/phone-and-offline#generated-narration) or choose **Remove narration…** in the book menu to delete the audio and keep the text.
+
+If an audiobook joins the shelf later, Prosody plays that recording when you open the book. You can still remove the generated voice from the book menu.
 
 ### Audio alone
 
@@ -107,14 +113,14 @@ Your place is saved as a page number once you stay on a page for a second.
 | `,`, `.` | Decrease or increase playback speed by `0.1×` | Synced books, audio alone |
 | `-`, `=`, `0` | Decrease, increase or reset text size | Synced books, text alone |
 | `G` | Open **Go to page** | PDFs |
-| `Alt+ArrowUp`, `Alt+ArrowDown`, `Enter` | Move focus between sentences and jump to the focused sentence | Synced books, text alone |
+| `Alt+ArrowUp`, `Alt+ArrowDown`, `Enter` | Move focus between sentences, then start listening from the focused sentence when available | Synced books, text alone |
 | `Escape` | Close an open panel or bring back hidden controls | Reading room |
 
 ## One place across devices
 
 Your place in each book lives on your host, not on a single device. Stop listening on your phone and the book opens at the same sentence on your laptop.
 
-- Reading and listening share one place in a synced book.
+- In a synced book, Prosody saves the sentence and the time within the recording. If the recording changes and the time falls outside that sentence, playback starts at the beginning of the sentence.
 - In a book that is not synced yet, your saved place is the sentence or the time you reached last.
 - If you start a book as **Audio alone** and later pair it with its EPUB, opening the synced book lands on the sentence spoken at your saved timestamp.
 - If two devices report different places, the newer timestamp wins.

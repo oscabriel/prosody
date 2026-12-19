@@ -11,6 +11,7 @@ import type {
 } from "@prosody/domain/Import/ImportMeta";
 import { ReaderId } from "@prosody/domain/Reader.id";
 import { Effect, FileSystem, Layer, Ref, Schema } from "effect";
+import { Digest } from "effect/crypto";
 import {
 	Etag,
 	HttpPlatform,
@@ -18,6 +19,7 @@ import {
 	HttpServerResponse,
 } from "effect/http";
 
+import { ArticleNotCaptured, Articles } from "../src/Articles.ts";
 import type { Authenticated } from "../src/AuthStore.ts";
 import { AuthStoreError } from "../src/AuthStore.ts";
 import { CopiesRoot } from "../src/Copies.ts";
@@ -150,6 +152,28 @@ const FakePressClient = Layer.succeed(
 	})
 );
 
+const FakeArticles = Layer.succeed(
+	Articles,
+	Articles.of({
+		capture: (link) =>
+			link.startsWith("https://example.com/")
+				? Effect.succeed({
+						source: link,
+						title: "On Walking Slowly",
+						byline: "Clara Reed",
+						language: "en",
+						html: "<p>Every morning I walk.</p>",
+						images: [{ path: "images/1.png", base64: "aGk=" }],
+						missingImages: 2,
+					})
+				: Effect.fail(
+						new ArticleNotCaptured({
+							problem: link.includes("slow") ? "locked" : "private-link",
+						})
+					),
+	})
+);
+
 const aliceMetaJson = Schema.encodeSync(
 	Schema.fromJsonString(ImportDisplayMeta)
 )({
@@ -200,12 +224,14 @@ const Stand = Layer.unwrap(
 			FakeSessions,
 			FakeOwnership,
 			FakePressClient,
+			FakeArticles,
+			Digest.layerWebCrypto,
 			Layer.succeed(CopiesRoot, root)
 		);
 
 		const platform = HttpPlatform.layer.pipe(Layer.provideMerge(base));
 
-		return ImportRoutes.layer.pipe(Layer.provideMerge(platform));
+		return ImportRoutes.layerWithArticles.pipe(Layer.provideMerge(platform));
 	})
 ).pipe(Layer.provide(BunFileSystem.layer));
 
@@ -214,7 +240,7 @@ const ask = (
 	options?: {
 		readonly method?: string;
 		readonly headers?: Record<string, string>;
-		readonly body?: string;
+		readonly body?: string | ReadableStream<Uint8Array>;
 	}
 ) =>
 	ImportRoutes.use((routes) =>
@@ -226,10 +252,21 @@ const ask = (
 					method: options?.method ?? "GET",
 					headers: options?.headers ?? {},
 					body: options?.body ?? null,
+					duplex: "half",
 				})
 			)
 		)
 	);
+
+const sendLink = (body: string) =>
+	ask("/imports/article", {
+		method: "POST",
+		headers: {
+			authorization: "Bearer alice",
+			"content-type": "application/json",
+		},
+		body,
+	});
 
 const textOf = (response: HttpServerResponse.HttpServerResponse) =>
 	Effect.promise(async () => await HttpServerResponse.toWeb(response).text());
@@ -408,6 +445,137 @@ layer(Stand)("private import routes", (test) => {
 
 				assert.strictEqual(tooLarge.status, 413);
 			})
+	);
+
+	test.effect(
+		"stages a captured article for the signed-in reader and binds retries to the link",
+		() =>
+			Effect.gen(function* () {
+				stagedCalls.length = 0;
+
+				const saved = yield* sendLink(
+					'{"url":"https://example.com/a?token=secret","retryKey":"key-1"}'
+				);
+
+				yield* sendLink(
+					'{"url":"https://example.com/a?token=secret","retryKey":"key-1"}'
+				);
+				yield* sendLink('{"url":"https://example.com/b","retryKey":"key-1"}');
+
+				assert.strictEqual(saved.status, 200);
+
+				const [first, repeat, other] = stagedCalls;
+
+				assert.strictEqual(first?.reader, alice);
+				assert.strictEqual(first?.format, "html");
+				assert.strictEqual(first?.kind, "article");
+				assert.strictEqual(first?.byline, "Clara Reed");
+				assert.strictEqual(first?.source, "https://example.com/a?token=secret");
+				assert.strictEqual(first?.missingImages, 2);
+				assert.strictEqual(first?.images?.length, 1);
+				assert.strictEqual(first?.retryKey, repeat?.retryKey);
+				assert.notStrictEqual(first?.retryKey, other?.retryKey);
+			})
+	);
+
+	test.effect("explains a failed capture without repeating the link", () =>
+		Effect.gen(function* () {
+			stagedCalls.length = 0;
+
+			const signedOut = yield* ask("/imports/article", {
+				method: "POST",
+				body: '{"url":"https://example.com/a"}',
+			});
+
+			const read = yield* ask("/imports/article", {
+				headers: { authorization: "Bearer alice" },
+			});
+
+			const damaged = yield* sendLink("{}");
+
+			const oversized = yield* sendLink(
+				`{"url":"https://example.com/${"a".repeat(10_000)}"}`
+			);
+
+			const hidden = yield* sendLink('{"url":"http://router.example/x"}');
+			const locked = yield* sendLink('{"url":"https://slow.example/x"}');
+
+			assert.strictEqual(signedOut.status, 401);
+			assert.strictEqual(read.status, 405);
+			assert.strictEqual(damaged.status, 400);
+			assert.strictEqual(oversized.status, 413);
+			assert.strictEqual(hidden.status, 400);
+			assert.strictEqual(locked.status, 422);
+			assert.notInclude(yield* textOf(hidden), "router");
+			assert.deepStrictEqual(stagedCalls, []);
+		})
+	);
+
+	test.effect("stops reading a body that passes its limit", () =>
+		Effect.gen(function* () {
+			stagedCalls.length = 0;
+
+			for (const [path, headers, limit] of [
+				["/imports/article", {}, 8192],
+				["/imports/article", { "content-length": "10" }, 8192],
+				["/imports/upload", {}, MAX_IMPORT_BYTES + 65_536],
+			] as const) {
+				let sent = 0;
+
+				const body = new ReadableStream<Uint8Array>({
+					pull: (controller) => {
+						sent += 4096;
+						controller.enqueue(new Uint8Array(4096).fill(0x61));
+					},
+				});
+
+				const response = yield* ask(path, {
+					method: "POST",
+					headers: { ...headers, authorization: "Bearer alice" },
+					body,
+				});
+
+				assert.strictEqual(response.status, 413);
+				assert.isAtMost(sent, limit + 4 * 4096);
+			}
+
+			const wide = yield* sendLink(
+				`{"url":"https://example.com/${"é".repeat(5000)}"}`
+			);
+
+			assert.strictEqual(wide.status, 413);
+			assert.deepStrictEqual(stagedCalls, []);
+		})
+	);
+
+	test.effect("keeps article markup out of the upload route", () =>
+		Effect.gen(function* () {
+			const response = yield* ask("/imports/upload", {
+				method: "POST",
+				headers: {
+					authorization: "Bearer alice",
+					"content-type": "application/json",
+				},
+				body: '{"format":"html","text":"<p>Hello there.</p>"}',
+			});
+
+			assert.strictEqual(response.status, 400);
+		})
+	);
+
+	test.effect("serves private files that cannot run or sniff as a page", () =>
+		Effect.gen(function* () {
+			const response = yield* ask(
+				`/private/${aliceWork}/text/section-1.xhtml`,
+				{ headers: { authorization: "Bearer alice" } }
+			);
+
+			assert.include(
+				response.headers["content-security-policy"] ?? "",
+				"default-src 'none'"
+			);
+			assert.strictEqual(response.headers["x-content-type-options"], "nosniff");
+		})
 	);
 
 	test.effect(

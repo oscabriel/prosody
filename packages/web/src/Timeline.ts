@@ -42,10 +42,14 @@ export const spanOf = (sentence: string): string =>
 export const indexOf = (contents: Contents, path: string): number =>
 	contents.sections.findIndex((section) => section.path === path);
 
+const SEEK_PRECISION = 0.000001;
+
 export const sentenceAt = (
 	aligned: ReadonlyArray<Aligned>,
 	time: number
 ): Sentence | undefined => {
+	const through = time + SEEK_PRECISION + Math.abs(time) * Number.EPSILON;
+
 	let low = 0;
 	let high = aligned.length - 1;
 	let found: Aligned | undefined;
@@ -54,7 +58,7 @@ export const sentenceAt = (
 		const middle = Math.floor((low + high) / 2);
 		const entry = aligned[middle];
 
-		if (entry !== undefined && entry.start <= time) {
+		if (entry !== undefined && entry.start <= through) {
 			found = entry;
 			low = middle + 1;
 		} else {
@@ -76,6 +80,33 @@ export const startOf = (
 	}
 
 	return timeline.slice(at).find(isAligned)?.start;
+};
+
+export const spokenNear = (
+	timeline: Timeline,
+	sentence: string
+): Sentence | undefined => {
+	const path = sectionOf(sentence);
+
+	const section = timeline.filter(
+		(entry) => sectionOf(entry.sentence) === path
+	);
+
+	const at = section.findIndex((entry) => entry.sentence === sentence);
+
+	if (at === -1) {
+		return undefined;
+	}
+
+	for (let by = 0; by < section.length; by += 1) {
+		for (const entry of [section[at + by], section[at - by]]) {
+			if (entry !== undefined && isAligned(entry)) {
+				return entry.sentence;
+			}
+		}
+	}
+
+	return undefined;
 };
 
 export const firstOn = (
@@ -160,6 +191,15 @@ export const bookDuration = (aligned: ReadonlyArray<Aligned>): number => {
 
 	return latest;
 };
+
+export const matchesTime = (
+	aligned: ReadonlyArray<Aligned>,
+	sentence: Sentence,
+	time: number
+): boolean =>
+	time >= 0 &&
+	time <= bookDuration(aligned) &&
+	sentenceAt(aligned, time) === sentence;
 
 export const lengthOf = (stretch: Stretch): number =>
 	Math.max(0, stretch.end - stretch.start);

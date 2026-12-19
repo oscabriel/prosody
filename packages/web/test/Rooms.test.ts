@@ -17,6 +17,7 @@ import { FocusPage } from "../src/Dom.ts";
 import { hubShared, hubUpdate, toastOverOf } from "../src/Hub.ts";
 import { HubKey, HubMessage, HubRequest } from "../src/HubContract.ts";
 import type { HubModel, HubShared } from "../src/HubContract.ts";
+import { offersBackToAudio } from "../src/Listening.ts";
 import { announced, nowPlaying } from "../src/LockScreen.ts";
 import { AuthState, Book, ConfirmAction, Section } from "../src/Model.ts";
 import type { RoomKey } from "../src/Model.ts";
@@ -31,7 +32,11 @@ import {
 	RememberRoom,
 	SeatRoom,
 } from "../src/Rooms.ts";
-import { chromeAfter, travelled } from "../src/RoomSubscriptions.ts";
+import {
+	chromeAfter,
+	roomSubscriptions,
+	travelled,
+} from "../src/RoomSubscriptions.ts";
 import { hubChanged, seat, updateRoom } from "../src/RoomUpdate.ts";
 import { AppRoute } from "../src/Route.ts";
 import { isCommand, requestsIn, roomOf } from "../src/Steps.ts";
@@ -74,6 +79,24 @@ const through = (
 	}
 
 	return step;
+};
+
+const ordersOf = (
+	hub: HubShared,
+	room: Room,
+	messages: ReadonlyArray<RoomMessage>
+): Commands => {
+	const all: Array<Commands[number]> = [];
+	let current = room;
+
+	for (const message of messages) {
+		const [next, orders] = stepIn(hub, current, message);
+
+		current = next;
+		all.push(...orders);
+	}
+
+	return all;
 };
 
 const namesOf = (orders: Commands): ReadonlyArray<string> =>
@@ -637,7 +660,27 @@ describe("skipping in a pair", () => {
 		);
 
 		expect(room.time).toBe(40);
-		expect(namesOf(orders)).toStrictEqual(["Seek"]);
+		expect(room.sentence).toStrictEqual(
+			Option.some(inSection("ch2.xhtml", "ps-2"))
+		);
+		expect(commandNamed(orders, "Seek")?.args).toStrictEqual({
+			time: 40,
+			play: false,
+		});
+	});
+
+	it("plays on from where a paused skip landed, and keeps it", () => {
+		const [room, orders] = through(online, inPair(), [
+			RoomMessage.ClickedSkip({ seconds: 21 }),
+			RoomMessage.Ticked({ time: 31, at: 2000 }),
+			RoomMessage.ClickedPlay(),
+		]);
+
+		expect(room.time).toBe(31);
+		expect(namesOf(orders)).toStrictEqual(["Play"]);
+		expect(room.kept).toMatchObject(
+			Option.some({ sentence: inSection("ch2.xhtml", "ps-2"), time: 31 })
+		);
 	});
 
 	it("stops at the beginning", () => {
@@ -697,7 +740,7 @@ describe("the scrubber", () => {
 		expect(keptIn(orders)).toStrictEqual([
 			{
 				sentence: inSection("ch2.xhtml", "ps-2"),
-				time: null,
+				time: 32,
 				page: null,
 				progress: 0.8,
 				at: 5000,
@@ -705,22 +748,14 @@ describe("the scrubber", () => {
 		]);
 	});
 
-	it("keeps no place before your place is known", () => {
-		const [room, orders] = stepIn(
-			online,
-			inPair({ knowsPlace: false }),
-			RoomMessage.CommittedScrub({ time: 32, at: 5000 })
-		);
+	it.each([
+		RoomMessage.CommittedScrub({ time: 32, at: 5000 }),
+		RoomMessage.ClickedSkip({ seconds: 30 }),
+		RoomMessage.ClickedPlay(),
+	])("waits for the saved place before acting on $_tag", (action) => {
+		const cold = inPair({ knowsPlace: false, sentence: Option.none() });
 
-		expect(room.time).toBe(32);
-		expect(keptIn(orders)).toStrictEqual([]);
-		expect(namesOf(orders)).toStrictEqual([
-			"Seek",
-			"FetchSection",
-			"FetchSection",
-			"Show",
-			"Announce",
-		]);
+		expect(stepIn(online, cold, action)).toStrictEqual([cold, []]);
 	});
 
 	it("goes no further than the book", () => {
@@ -1163,11 +1198,10 @@ describe("choosing a chapter from the contents", () => {
 	});
 
 	it("takes the new chapter as your place once you press a sentence in it", () => {
-		const [room, orders] = stepIn(
-			online,
-			lookedUp()[0],
-			RoomMessage.PressedSentence({ id: "ps-2", at: 4000 })
-		);
+		const [room, orders] = through(online, lookedUp()[0], [
+			RoomMessage.PressedSentence({ id: "ps-2", at: 4000 }),
+			RoomMessage.Played({ at: 4200 }),
+		]);
 
 		expect(room.returnChapter).toStrictEqual(Option.none());
 		expect(keptIn(orders).map(({ sentence }) => sentence)).toStrictEqual([
@@ -1238,6 +1272,326 @@ const sizesFrom = (room: Room, keys: ReadonlyArray<RoomKey>) => {
 
 	return sizes;
 };
+
+const listenedTo = (time: number): Room =>
+	stepIn(online, playing(), RoomMessage.Paused({ time, at: 2000 }))[0];
+
+const turn = (by: number) => RoomMessage.TurnedTextPage({ by });
+
+const placeAt = (sentence: Sentence | null, time: number | null) => ({
+	sentence,
+	time,
+	page: null,
+	progress: 0.4,
+	at: 2000,
+});
+
+const reopenedAt = (place: ReturnType<typeof placeAt>): Step =>
+	through(online, inPair({ sentence: Option.none(), knowsPlace: false }), [
+		RoomMessage.ReceivedPlace({
+			work: CARL,
+			state: Option.some({ place: { ...place, device: "studio" } }),
+			cursor: 1,
+		}),
+	]);
+
+describe("browsing away from where you paused", () => {
+	const second = inSection("ch1.xhtml", "ps-2");
+
+	it("keeps the sentence and the exact time through page turns and back", () => {
+		const paused = listenedTo(17.3);
+
+		const browse = [
+			turn(1),
+			RoomMessage.ReadTo({ id: "ps-1", at: 3000 }),
+			turn(-1),
+			RoomMessage.ReadTo({ id: "ps-1", at: 4000 }),
+			RoomMessage.MeasuredPages({ count: 5, page: 0 }),
+			RoomMessage.ReadTo({ id: "ps-1", at: 5000, byHand: true }),
+		];
+
+		const [room] = through(online, paused, browse);
+		const orders = ordersOf(online, paused, browse);
+
+		expect(room.sentence).toStrictEqual(Option.some(second));
+		expect(room.time).toBe(17.3);
+		expect(room.kept).toStrictEqual(paused.kept);
+		expect(new Set(namesOf(orders))).toStrictEqual(new Set(["FetchSection"]));
+	});
+
+	it("plays on from the exact time, back on the page being spoken", () => {
+		const [away] = through(online, listenedTo(17.3), [
+			turn(1),
+			RoomMessage.ReadTo({ id: "ps-1", at: 3000 }),
+		]);
+
+		const [, play] = stepIn(online, away, RoomMessage.ClickedPlay());
+
+		const [room, orders] = stepIn(
+			online,
+			away,
+			RoomMessage.Played({ at: 4000 })
+		);
+
+		expect(away.shown).toBe(1);
+		expect(namesOf(play)).toStrictEqual(["Play"]);
+		expect(room.shown).toBe(0);
+		expect(room.time).toBe(17.3);
+		expect(commandNamed(orders, "Show")?.args).toMatchObject({ id: "ps-2" });
+	});
+
+	it("goes back to it while paused, without playing or seeking", () => {
+		const [away] = stepIn(online, listenedTo(17.3), turn(1));
+
+		const [room, orders] = stepIn(
+			online,
+			away,
+			RoomMessage.ClickedBackToPlaying()
+		);
+
+		expect(offersBackToAudio(away)).toBeTruthy();
+		expect(offersBackToAudio(room)).toBeFalsy();
+		expect(room.shown).toBe(0);
+		expect(commandNamed(orders, "Follow")?.args).toStrictEqual({ id: "ps-2" });
+		expect(namesOf(orders)).not.toContain("Seek");
+	});
+
+	it("leaves the page you browsed to when the app comes back into view", () => {
+		const [, orders] = through(online, listenedTo(17.3), [
+			turn(1),
+			RoomMessage.PageVisible({ at: 5000 }),
+		]);
+
+		expect(namesOf(orders)).not.toContain("Show");
+	});
+
+	it("says the way back once, by the chapter after looking one up", () => {
+		const [away] = through(online, listenedTo(17.3), [
+			openToc,
+			RoomMessage.ClickedChapter({ index: 1 }),
+			turn(1),
+		]);
+
+		expect(away.returnChapter).toStrictEqual(Option.some(0));
+		expect(offersBackToAudio(away)).toBeFalsy();
+	});
+
+	it("watches for scrolling away and back while paused", () => {
+		const context = {
+			appearance: { ...DEFAULT_APPEARANCE, readingMode: "scroll" as const },
+		};
+
+		const keysOf = (room: Room) =>
+			roomSubscriptions(room, context).map((found) => found !== false);
+
+		const before = inPair();
+		const there = listenedTo(17.3);
+		const [away] = stepIn(online, there, RoomMessage.YieldedFollow());
+
+		expect(away.isFollowing).toBeFalsy();
+		expect([before, there, away].map((room) => keysOf(room)[4])).toStrictEqual([
+			false,
+			true,
+			false,
+		]);
+		expect([before, there, away].map((room) => keysOf(room)[5])).toStrictEqual([
+			false,
+			false,
+			true,
+		]);
+	});
+});
+
+describe("opening a pair where you paused", () => {
+	const second = inSection("ch1.xhtml", "ps-2");
+
+	it("seeks to the exact time kept inside the sentence", () => {
+		const [paused, kept] = stepIn(
+			online,
+			playing(),
+			RoomMessage.Paused({ time: 17.3, at: 2000 })
+		);
+
+		const [room, orders] = reopenedAt(placeAt(second, 17.3));
+
+		expect(keptIn(kept)).toStrictEqual([placeAt(second, 17.3)]);
+		expect(room.sentence).toStrictEqual(paused.sentence);
+		expect(commandNamed(orders, "Seek")?.args).toStrictEqual({
+			time: 17.3,
+			play: false,
+		});
+	});
+
+	it("still keeps to that time when you browse after opening it", () => {
+		const [room] = reopenedAt(placeAt(second, 17.3));
+
+		const [browsed, later] = through(online, room, [
+			turn(1),
+			RoomMessage.ReadTo({ id: "ps-1", at: 3000 }),
+		]);
+
+		expect(browsed.time).toBe(17.3);
+		expect(keptIn(later)).toStrictEqual([]);
+	});
+
+	it("takes the sentence over a time from another alignment", () => {
+		const [room] = reopenedAt(placeAt(second, 33));
+
+		expect(room.sentence).toStrictEqual(Option.some(second));
+		expect(room.time).toBe(14.5);
+	});
+
+	it("never saves the automatic seek to a replacement recording", () => {
+		const [room] = reopenedAt(placeAt(second, 33));
+
+		const [, echo] = stepIn(
+			online,
+			room,
+			RoomMessage.Ticked({ time: 14.5, at: 3000 })
+		);
+
+		expect(keptIn(echo)).toStrictEqual([]);
+
+		const [last] = reopenedAt(placeAt(inSection("ch2.xhtml", "ps-2"), 150));
+
+		expect(last.time).toBe(30);
+	});
+
+	it("saves a time before the first spoken sentence and reopens there", () => {
+		const [room] = stepIn(
+			online,
+			listenedTo(17.3),
+			RoomMessage.ClickedSkip({ seconds: -12 })
+		);
+
+		const [, saves] = stepIn(
+			online,
+			room,
+			RoomMessage.Ticked({ time: 5.3, at: 7000 })
+		);
+
+		expect(keptIn(saves)).toMatchObject([{ time: 5.3, sentence: null }]);
+
+		const [restored, orders] = reopenedAt(placeAt(null, 5.3));
+
+		expect(restored.time).toBe(5.3);
+		expect(commandNamed(orders, "Seek")?.args).toStrictEqual({
+			time: 5.3,
+			play: false,
+		});
+	});
+
+	it.each([
+		RoomMessage.Ticked({ time: 5.3, at: 7000 }),
+		RoomMessage.Paused({ time: 5.3, at: 7000 }),
+		RoomMessage.PageHidden({ time: 5.3, at: 7000 }),
+	])(
+		"clears the previous sentence on a seek into the introduction at $_tag",
+		(message) => {
+			const start = {
+				...listenedTo(17.3),
+				isPlaying: !RoomMessage.guards.Ticked(message),
+			};
+
+			const [room, saves] = stepIn(online, start, message);
+
+			expect(room.sentence).toStrictEqual(Option.none());
+			expect(keptIn(saves)).toMatchObject([{ time: 5.3, sentence: null }]);
+		}
+	);
+
+	it("reads on in silence from a place nobody has listened to", () => {
+		const [room] = reopenedAt(placeAt(inSection("ch1.xhtml", "ps-1"), null));
+		const [, orders] = stepIn(online, room, readOn);
+
+		expect(keptIn(orders)).toMatchObject([{ sentence: second, time: null }]);
+	});
+
+	it("offers a later time in the same sentence when it fits the recording", () => {
+		const [room] = stepIn(
+			online,
+			listenedTo(15),
+			RoomMessage.ReceivedPlace({
+				work: CARL,
+				state: Option.some({
+					place: { ...placeAt(second, 19), at: 9000, device: "phone" },
+				}),
+				cursor: 2,
+			})
+		);
+
+		expect(room.elsewhere).toMatchObject(Option.some({ time: 19 }));
+	});
+
+	it("ignores a sub-second change on another device in the same sentence", () => {
+		const [room] = stepIn(
+			online,
+			listenedTo(17.3),
+			RoomMessage.ReceivedPlace({
+				work: CARL,
+				state: Option.some({
+					place: { ...placeAt(second, 18), at: 9000, device: "phone" },
+				}),
+				cursor: 2,
+			})
+		);
+
+		expect(room.elsewhere).toStrictEqual(Option.none());
+	});
+});
+
+const tapped = (id: string) => RoomMessage.PressedSentence({ id, at: 6000 });
+
+describe("tapping a sentence in a pair", () => {
+	it("plays from it at once, whether paused or playing", () => {
+		for (const room of [inPair(), listenedTo(17.3), playing()]) {
+			const [next, orders] = stepIn(online, room, tapped("ps-2"));
+
+			expect(next.time).toBe(14.5);
+			expect(commandNamed(orders, "Seek")?.args).toStrictEqual({
+				time: 14.5,
+				play: true,
+			});
+
+			const [, started] = stepIn(
+				online,
+				next,
+				RoomMessage.Played({ at: 6100 })
+			);
+
+			expect(keptIn([...orders, ...started])).toMatchObject([
+				{ sentence: inSection("ch1.xhtml", "ps-2"), time: 14.5 },
+			]);
+		}
+	});
+
+	it("continues to track silent reading after the first play fails", () => {
+		const [asked, orders] = stepIn(online, inPair(), tapped("ps-2"));
+
+		expect(keptIn(orders)).toStrictEqual([]);
+
+		const [room, saved] = through(online, asked, [
+			RoomMessage.AudioFailed({ reason: "Offline" }),
+			RoomMessage.ReadTo({ id: "ps-1", at: 8100 }),
+		]);
+
+		expect(room.hasListened).toBeFalsy();
+		expect(keptIn(saved)).toMatchObject([
+			{ sentence: inSection("ch1.xhtml", "ps-1"), time: null },
+		]);
+	});
+
+	it("moves nothing in a part that is not read aloud", () => {
+		const paused = { ...listenedTo(17.3), shown: 2 };
+
+		for (const id of ["ps-1", ""]) {
+			const [room, orders] = stepIn(online, paused, tapped(id));
+
+			expect(room).toStrictEqual(paused);
+			expect(toastsIn(orders)).toStrictEqual(["This part has no audio."]);
+		}
+	});
+});
 
 describe("the keys of a room", () => {
 	it("play and pause on Space", () => {
@@ -1788,7 +2142,7 @@ const endedScene = (hub: HubShared) =>
 			)
 			.expectMount(ConfirmBackdrop())
 			.expectMount(Listen())
-			.expectMount(Paginate({ isSynced: true }))
+			.expectMount(Paginate({ playsOnTap: true }))
 			.expectMount(Scrub());
 	});
 
@@ -1875,6 +2229,19 @@ const placeFrom = (work: WorkId) =>
 	});
 
 describe("a place from the model", () => {
+	it("ignores a tap while waiting for the saved place", () => {
+		const cold = inPair({ knowsPlace: false, sentence: Option.none() });
+
+		const [room, orders] = stepIn(
+			online,
+			cold,
+			RoomMessage.PressedSentence({ id: "ps-1", at: 500 })
+		);
+
+		expect(room).toStrictEqual(cold);
+		expect(orders).toStrictEqual([]);
+	});
+
 	it("is not taken for another book than the one open", () => {
 		const cold = inPair({ knowsPlace: false, sentence: Option.none() });
 		const [room, orders] = stepIn(online, cold, placeFrom(ALICE));
@@ -2035,6 +2402,35 @@ describe("a room put away and brought back", () => {
 		expect(keptIn(orders).map(({ at }) => at)).toStrictEqual([3000]);
 	});
 
+	it("uses the player position when leaving between ticks, even across a sentence boundary", () => {
+		const [, orders] = stepIn(
+			online,
+			playing(),
+			RoomMessage.PageHidden({ at: 3000, time: 25.15 })
+		);
+
+		expect(keptIn(orders)).toMatchObject([
+			{ sentence: inSection("ch2.xhtml", "ps-1"), time: 25.15 },
+		]);
+	});
+
+	it("brings the matching chapter into view on returning across a boundary", () => {
+		const [hidden] = stepIn(
+			online,
+			playing(),
+			RoomMessage.PageHidden({ at: 3000, time: 25.15 })
+		);
+
+		const [room, orders] = stepIn(
+			online,
+			hidden,
+			RoomMessage.PageVisible({ at: 4000 })
+		);
+
+		expect(room.shown).toBe(1);
+		expect(namesOf(orders)).toContain("FetchSection");
+	});
+
 	it("keeps nothing when hidden while paused", () => {
 		const [, orders] = stepIn(
 			online,
@@ -2122,6 +2518,7 @@ describe("the room page as a story", () => {
 			s.given(
 				{
 					room: inPair({
+						hasListened: true,
 						sections: { "ch1.xhtml": fetched, "ch2.xhtml": fetched },
 					}),
 					seen: Option.some(online),
@@ -2136,7 +2533,7 @@ describe("the room page as a story", () => {
 						work: CARL,
 						place: {
 							sentence: inSection("ch1.xhtml", "ps-2"),
-							time: null,
+							time: 14.5,
 							page: null,
 							progress: 0.4,
 							at: 3000,

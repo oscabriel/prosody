@@ -1,4 +1,7 @@
 import {
+	ACTIVE_READER_KEY,
+	APP_CACHE,
+	FRESH,
 	isPrivateCache,
 	isPrivateWorkId,
 	pieceOf,
@@ -6,15 +9,15 @@ import {
 	privateCacheOf,
 	rangeOf,
 	sliceOf,
+	speechCacheOwner,
+	speechCachesFor,
+	speechPathOf,
+	speechUrl,
 } from "./OnDevice.ts";
 
 declare const self: ServiceWorkerGlobalScope;
 
 declare const SHELL: ReadonlyArray<string>;
-
-const APP = "app";
-
-const ACTIVE_READER_KEY = "/_prosody_active_reader";
 
 const PATIENCE = 3000;
 
@@ -31,7 +34,7 @@ const readActiveReader = async (): Promise<string | null> => {
 		return activeReader;
 	}
 
-	const cache = await caches.open(APP);
+	const cache = await caches.open(APP_CACHE);
 	const stored = await cache.match(ACTIVE_READER_KEY);
 
 	if (readerState !== "unloaded") {
@@ -60,7 +63,7 @@ const writeActiveReader = async (reader: string | null): Promise<void> => {
 	activeReader = reader;
 	readerState = reader === null || reader === "" ? "cleared" : "known";
 
-	const cache = await caches.open(APP);
+	const cache = await caches.open(APP_CACHE);
 
 	if (reader === null || reader === "") {
 		await cache.delete(ACTIVE_READER_KEY);
@@ -97,7 +100,7 @@ const soon = async (network: Promise<Response>): Promise<Response> => {
 };
 
 const page = async (request: Request): Promise<Response> => {
-	const cache = await caches.open(APP);
+	const cache = await caches.open(APP_CACHE);
 	const network = fetch(request);
 
 	try {
@@ -119,11 +122,12 @@ const built = async (request: Request): Promise<Response> => {
 	return kept ?? (await fetch(request));
 };
 
-const copyFile = async (request: Request): Promise<Response> => {
+const copyFile = async (request: Request, path: string): Promise<Response> => {
 	const network = fetch(request);
+	const isText = path.endsWith("/contents.json") || path.includes("/text/");
 
 	try {
-		return await soon(network);
+		return isText ? await network : await soon(network);
 	} catch {
 		return (await caches.match(request)) ?? (await network);
 	}
@@ -150,9 +154,11 @@ const privateFile = async (
 			return Response.error();
 		}
 
-		const cache = await caches.open(privateCacheOf(reader, work));
-
-		return (await cache.match(request)) ?? Response.error();
+		return (
+			(await caches.match(request, {
+				cacheName: privateCacheOf(reader, work),
+			})) ?? Response.error()
+		);
 	}
 };
 
@@ -160,7 +166,7 @@ const piecesFrom = (
 	path: string,
 	from: number,
 	to: number,
-	cache: Cache | null
+	scope: MultiCacheQueryOptions
 ): ReadableStream<Uint8Array> => {
 	const indexes = piecesOf(from, to);
 	let next = 0;
@@ -179,8 +185,7 @@ const piecesFrom = (
 
 			const key = pieceOf(path, index);
 
-			const piece =
-				cache === null ? await caches.match(key) : await cache.match(key);
+			const piece = await caches.match(key, scope);
 
 			if (piece === undefined) {
 				controller.error(new Error("A piece of the kept audio is missing"));
@@ -200,13 +205,11 @@ const piecesFrom = (
 const keptAudio = async (
 	request: Request,
 	path: string,
-	scoped: Cache | null
+	scope: MultiCacheQueryOptions
 ): Promise<Response> => {
 	const key = pieceOf(path, 0);
 
-	const first =
-		scoped === null ? await caches.match(key) : await scoped.match(key);
-
+	const first = await caches.match(key, scope);
 	const size = Number(first?.headers.get("content-range")?.split("/")[1]);
 
 	if (first === undefined || !Number.isFinite(size)) {
@@ -223,7 +226,7 @@ const keptAudio = async (
 		});
 	}
 
-	return new Response(piecesFrom(path, from, to, scoped), {
+	return new Response(piecesFrom(path, from, to, scope), {
 		status: header === null ? 200 : 206,
 		headers: {
 			"accept-ranges": "bytes",
@@ -245,20 +248,73 @@ const keptPrivateAudio = async (
 		return await fetch(path, { headers: request.headers });
 	}
 
-	const cache = await caches.open(privateCacheOf(reader, work));
+	return await keptAudio(request, path, {
+		cacheName: privateCacheOf(reader, work),
+	});
+};
 
-	return await keptAudio(request, path, cache);
+const keptSpeechCache = async (
+	pathname: string
+): Promise<string | undefined> => {
+	const reader = await readActiveReader();
+	const asked = speechPathOf(pathname);
+
+	if (reader === null || asked === undefined) {
+		return undefined;
+	}
+
+	const { version, work } = asked;
+
+	const names = speechCachesFor(await caches.keys(), reader, work).filter(
+		(name) =>
+			version === undefined || speechCacheOwner(name)?.version === version
+	);
+
+	const finished = await Promise.all(
+		names.map(
+			async (cacheName) =>
+				(await caches.match(speechUrl(work), { cacheName })) !== undefined
+		)
+	);
+
+	return names.findLast((_, index) => finished[index] === true);
+};
+
+const speechFile = async (
+	request: Request,
+	pathname: string
+): Promise<Response> => {
+	try {
+		return await fetch(request);
+	} catch {
+		const cacheName = await keptSpeechCache(pathname);
+
+		return cacheName === undefined
+			? Response.error()
+			: ((await caches.match(pathname, { cacheName })) ?? Response.error());
+	}
+};
+
+const keptSpeechAudio = async (
+	request: Request,
+	path: string
+): Promise<Response> => {
+	const cacheName = await keptSpeechCache(path);
+
+	return cacheName === undefined
+		? await fetch(path, { headers: request.headers })
+		: await keptAudio(request, path, { cacheName });
 };
 
 const install = async (): Promise<void> => {
-	const cache = await caches.open(APP);
+	const cache = await caches.open(APP_CACHE);
 
 	await cache.addAll(SHELL);
 	await self.skipWaiting();
 };
 
 const activate = async (): Promise<void> => {
-	const cache = await caches.open(APP);
+	const cache = await caches.open(APP_CACHE);
 	const current = new Set([...SHELL, ACTIVE_READER_KEY]);
 
 	const kept = await cache.keys();
@@ -290,7 +346,10 @@ self.addEventListener("message", (event) => {
 
 	if (signal === "prosody:clear-private") {
 		event.waitUntil(
-			Promise.all([writeActiveReader(null), deleteAllPrivateCaches()])
+			(async () => {
+				await writeActiveReader(null);
+				await deleteAllPrivateCaches();
+			})()
 		);
 
 		return;
@@ -303,11 +362,23 @@ self.addEventListener("message", (event) => {
 	}
 });
 
+const answerSpeech = (event: FetchEvent, url: URL): void => {
+	if (url.searchParams.has("kept")) {
+		event.respondWith(keptSpeechAudio(event.request, url.pathname));
+	} else if (!url.pathname.endsWith("/voice.m4a")) {
+		event.respondWith(speechFile(event.request, url.pathname));
+	}
+};
+
 self.addEventListener("fetch", (event) => {
 	const { request } = event;
 	const url = new URL(request.url);
 
-	if (request.method !== "GET" || url.origin !== self.location.origin) {
+	if (
+		request.method !== "GET" ||
+		url.origin !== self.location.origin ||
+		url.searchParams.has(FRESH)
+	) {
 		return;
 	}
 
@@ -326,12 +397,12 @@ self.addEventListener("fetch", (event) => {
 		url.pathname.startsWith("/copies/") &&
 		url.searchParams.has("kept")
 	) {
-		event.respondWith(keptAudio(request, url.pathname, null));
+		event.respondWith(keptAudio(request, url.pathname, {}));
 	} else if (
 		url.pathname.startsWith("/copies/") &&
 		!url.pathname.includes("/audio/")
 	) {
-		event.respondWith(copyFile(request));
+		event.respondWith(copyFile(request, url.pathname));
 	} else if (
 		url.pathname.startsWith("/private/") &&
 		url.searchParams.has("kept")
@@ -342,5 +413,7 @@ self.addEventListener("fetch", (event) => {
 		!url.pathname.includes("/audio/")
 	) {
 		event.respondWith(privateFile(request, url.pathname));
+	} else if (url.pathname.startsWith("/speech/")) {
+		answerSpeech(event, url);
 	}
 });

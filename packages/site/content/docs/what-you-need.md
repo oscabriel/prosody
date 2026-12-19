@@ -14,7 +14,7 @@ Prosody runs on a single Linux machine with no GPU. Alignment runs on the CPU, a
 | Linux with Docker (swarm mode) | Prosody runs Postgres, the web server, its background worker (called the press), and a Caddy relay container as Docker swarm services. A single-node swarm on one machine is enough. |
 | Multi-core CPU | The speech model runs on the CPU using one thread per physical core by default (configurable with `PROSODY_ALIGNER_THREADS`). More cores shorten the initial listen; no GPU is used. |
 | Local disk for reading copies | The press builds reading copies (marked text, audio, covers and timelines) in a local folder separate from your library. Each synced book takes roughly twice the size of its audiobook plus the saved speech-model output. |
-| About 3.2 GB for the press image | The press container image (3.15 GB) bundles `ffmpeg`, `poppler` and both speech models, downloaded once during the first build. |
+| About 3.8 GB for the press image | The first build downloads the tools and three speech models the host uses to align audiobooks and narrate text. |
 
 ## Syncing speed
 

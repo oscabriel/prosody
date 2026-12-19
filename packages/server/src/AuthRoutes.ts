@@ -353,7 +353,7 @@ export class AuthRoutes extends Context.Service<
 		const sessions = yield* Sessions;
 		const oidc = yield* OidcClient;
 		const settings = yield* AuthSettings;
-		const cleanupReader = yield* ReaderCleanup;
+		const cleanup = yield* ReaderCleanup;
 
 		const attempts = yield* Ref.make<ReadonlyMap<string, Attempts>>(
 			new Map<string, Attempts>()
@@ -936,7 +936,7 @@ export class AuthRoutes extends Context.Service<
 			}
 
 			yield* store.deleteUser(reader);
-			yield* cleanupReader.reclaimReader(reader);
+			yield* cleanup.wake;
 
 			return noContent;
 		});

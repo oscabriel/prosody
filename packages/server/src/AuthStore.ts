@@ -289,6 +289,8 @@ const CountRow = Schema.Struct({ count: Millis });
 
 const IdRow = Schema.Struct({ id: Schema.String });
 
+const CleanupRow = Schema.Struct({ reader_id: ReaderId });
+
 const publicUserOf = (row: UserRow): PublicUser => ({
 	id: row.id,
 	username: row.username,
@@ -391,6 +393,10 @@ const TABLES = [
 		expires_at BIGINT NOT NULL
 	)`,
 	"CREATE INDEX IF NOT EXISTS prosody_sessions_user ON prosody_sessions (user_id)",
+	`CREATE TABLE IF NOT EXISTS prosody_reader_cleanups (
+		reader_id TEXT PRIMARY KEY,
+		requested_at BIGINT NOT NULL
+	)`,
 ];
 
 const lockUsers = (sql: SqlClient.SqlClient) =>
@@ -520,6 +526,13 @@ export class AuthStore extends Context.Service<
 		readonly deleteUser: (
 			id: ReaderId
 		) => Effect.Effect<void, AuthStoreError | LastAdmin | NotFound>;
+		readonly pendingCleanups: Effect.Effect<
+			ReadonlyArray<ReaderId>,
+			AuthStoreError
+		>;
+		readonly finishCleanup: (
+			reader: ReaderId
+		) => Effect.Effect<void, AuthStoreError>;
 		readonly createSession: (
 			session: NewSession
 		) => Effect.Effect<
@@ -820,11 +833,38 @@ export class AuthStore extends Context.Service<
 							return yield* new LastAdmin();
 						}
 
+						const now = yield* Clock.currentTimeMillis;
+
+						yield* sql`DELETE FROM prosody_users WHERE id = ${id}`;
+
 						return yield* Effect.asVoid(
-							sql`DELETE FROM prosody_users WHERE id = ${id}`
+							sql`INSERT INTO prosody_reader_cleanups (reader_id, requested_at) VALUES (${id}, ${now})`
 						);
 					})
 				);
+			},
+			Effect.catchTag("SqlError", unavailable)
+		);
+
+		const pendingCleanups = Effect.gen(function* () {
+			const sql = yield* database.sql;
+
+			const rows =
+				yield* sql`SELECT reader_id FROM prosody_reader_cleanups ORDER BY requested_at ASC, reader_id ASC`.pipe(
+					Effect.flatMap(rowsOf(CleanupRow))
+				);
+
+			return rows.map((row) => row.reader_id);
+		}).pipe(
+			Effect.catchTag("SqlError", unavailable),
+			Effect.withSpan("AuthStore.pendingCleanups")
+		);
+
+		const finishCleanup = Effect.fn("AuthStore.finishCleanup")(
+			function* (reader: ReaderId) {
+				const sql = yield* database.sql;
+
+				yield* sql`DELETE FROM prosody_reader_cleanups WHERE reader_id = ${reader}`;
 			},
 			Effect.catchTag("SqlError", unavailable)
 		);
@@ -1143,6 +1183,8 @@ export class AuthStore extends Context.Service<
 			listUsers,
 			updateUserRole,
 			deleteUser,
+			pendingCleanups,
+			finishCleanup,
 			createSession,
 			authenticateSession,
 			listSessions,

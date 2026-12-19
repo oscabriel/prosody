@@ -112,6 +112,26 @@ const knownTime = (audio: HTMLAudioElement): number =>
 const knownRate = (audio: HTMLAudioElement): number =>
 	lastKnown.rate > 0 ? lastKnown.rate : numberIn(audio.dataset.rate, 1);
 
+const positionOf = (audio: HTMLAudioElement): number =>
+	seeking.isPending || audio.readyState === HTMLMediaElement.HAVE_NOTHING
+		? knownTime(audio)
+		: audio.currentTime;
+
+export const leavingRoom = (): RoomMessage => {
+	const audio = player();
+	const at = Date.now();
+
+	return audio === undefined || seeking.isPending || audio.readyState === 0
+		? RoomMessage.PageHidden({ at })
+		: RoomMessage.PageHidden({ at, time: audio.currentTime });
+};
+
+export const KeepLeaving = Command.make(
+	"KeepLeaving",
+	{},
+	(): Effect.Effect<PlayerResult> => Effect.sync(leavingRoom)
+);
+
 const learnPosition = (audio: HTMLAudioElement): void => {
 	if (
 		!seeking.isPending &&
@@ -201,18 +221,24 @@ const isLost = (audio: HTMLAudioElement): boolean =>
 		audio.networkState !== HTMLMediaElement.NETWORK_LOADING &&
 		!seeking.isPending);
 
-const reloadAndPlay = (
+const loadAndPlay = (
 	audio: HTMLAudioElement,
 	resumeTime: number,
 	rate: number
 ): Effect.Effect<Option.Option<string>> =>
 	Effect.gen(function* () {
+		const isFetching =
+			!isLost(audio) && audio.networkState === HTMLMediaElement.NETWORK_LOADING;
+
 		seeking.token += 1;
 		seeking.isPending = true;
 
 		const { token } = seeking;
 
-		audio.load();
+		if (!isFetching) {
+			audio.load();
+		}
+
 		audio.currentTime = resumeTime;
 		rateOn(audio, rate);
 
@@ -240,7 +266,7 @@ export const resumeAudio = (
 			rewindOf(time, floor, lastKnown.pausedAt, now);
 
 		if (isLost(audio)) {
-			return yield* reloadAndPlay(audio, rewound(knownTime(audio)), rate);
+			return yield* loadAndPlay(audio, rewound(knownTime(audio)), rate);
 		}
 
 		const resumeTime = knownTime(audio);
@@ -379,9 +405,13 @@ const heard = (audio: HTMLAudioElement): Stream.Stream<RoomMessage> => {
 	const on = (type: keyof HTMLMediaElementEventMap) =>
 		Stream.fromEventListener(audio, type);
 
-	const played = on("play").pipe(
+	let started = false;
+
+	const played = on("playing").pipe(
+		Stream.filter(() => !started && !audio.paused),
 		Stream.tap(() =>
 			Effect.sync(() => {
+				started = true;
 				lastKnown.pausedAt = 0;
 			})
 		),
@@ -394,19 +424,23 @@ const heard = (audio: HTMLAudioElement): Stream.Stream<RoomMessage> => {
 		Stream.tap(() =>
 			Effect.map(Clock.currentTimeMillis, (now) => {
 				learnPosition(audio);
+				started = false;
 				lastKnown.pausedAt = audio.ended ? 0 : now;
 			})
 		),
 		Stream.tap(() => sessionIs("paused")),
 		Stream.tap(() => showPosition(audio)),
 		Stream.map(() =>
-			RoomMessage.Paused({ time: audio.currentTime, at: Date.now() })
+			RoomMessage.Paused({ time: positionOf(audio), at: Date.now() })
 		)
 	);
 
 	const ticked = on("timeupdate").pipe(
 		Stream.tap(() => showPosition(audio)),
-		Stream.filter(() => !seeking.isPending),
+		Stream.filter(
+			() =>
+				!seeking.isPending && audio.readyState > HTMLMediaElement.HAVE_NOTHING
+		),
 		Stream.tap(() =>
 			Effect.sync(() => {
 				learnPosition(audio);
@@ -591,8 +625,11 @@ const seekOn = (
 		lastKnown.time = time;
 		lastKnown.pausedAt = 0;
 
-		if (play && isLost(audio)) {
-			return failedOr(yield* reloadAndPlay(audio, time, knownRate(audio)));
+		if (
+			play &&
+			(isLost(audio) || audio.readyState === HTMLMediaElement.HAVE_NOTHING)
+		) {
+			return failedOr(yield* loadAndPlay(audio, time, knownRate(audio)));
 		}
 
 		const outcome = yield* seekTo(audio, time, seekToken(audio));
@@ -657,10 +694,12 @@ export const SyncPlayer = Command.make(
 			const at = yield* Clock.currentTimeMillis;
 
 			if (isPlaying && audio.paused) {
-				return RoomMessage.Paused({ time: audio.currentTime, at });
+				return RoomMessage.Paused({ time: positionOf(audio), at });
 			}
 
-			return !isPlaying && !audio.paused
+			return !isPlaying &&
+				!audio.paused &&
+				audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA
 				? RoomMessage.Played({ at })
 				: Component.noop;
 		})

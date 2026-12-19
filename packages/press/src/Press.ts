@@ -13,6 +13,7 @@ import { PressApi } from "@prosody/domain/PressApi.api";
 import { ReaderId } from "@prosody/domain/Reader.id";
 import { CopyRequest } from "@prosody/domain/Reading/Copier.external";
 import { editionToCopy } from "@prosody/domain/Reading/CopyEdition.command";
+import { SpeechWorkId } from "@prosody/domain/Reading/Speech";
 import { API_ALIAS, Front, PRESS_ALIAS } from "@prosody/server/Front";
 import {
 	copiesOnHost,
@@ -44,15 +45,17 @@ import {
 } from "effect/http";
 
 import { watchAuthors } from "./AuthorWatch.ts";
+import { GeneratedSpeech } from "./GeneratedSpeech.ts";
 import { isCopy, isPrepareImport } from "./Pending.ts";
 import { pressRuntime } from "./PressRuntime.ts";
 import { COPIES, LIBRARY } from "./ReadingCopies.ts";
+import { answerSpeech, SPEECH_PREFIX } from "./SpeechAnswers.ts";
 import type { Book } from "./Stacks.ts";
 import { watchDownloads } from "./Watch.ts";
 
 const DOWNLOADS = "/downloads";
 
-const IMAGE = "pages-1";
+const IMAGE = "speech-1";
 
 const PressImage = Effect.gen(function* () {
 	const uid = yield* pressUser;
@@ -123,6 +126,8 @@ export default class Press extends Docker.Service<Press>()(
 			stacks,
 			copies,
 			personalImports,
+			speech,
+			cpuTurns,
 			pending,
 			grabTorrents,
 			catalogue,
@@ -337,6 +342,10 @@ export default class Press extends Docker.Service<Press>()(
 			request: ReclaimImportRequest
 		) {
 			yield* personalImports.reclaim(request);
+			yield* speech.remove({
+				reader: request.reader,
+				work: SpeechWorkId.make(request.work),
+			});
 			yield* pending.done(request);
 			yield* Effect.log("reclaimed import", { work: request.work });
 		});
@@ -438,10 +447,9 @@ export default class Press extends Docker.Service<Press>()(
 		yield* host.run(
 			Queue.take(pending.importing).pipe(
 				Effect.flatMap((request) =>
-					(isPrepareImport(request)
-						? prepareImport(request)
-						: reclaimImport(request)
-					).pipe(Effect.catchCause(Effect.logError))
+					isPrepareImport(request)
+						? prepareImport(request).pipe(Effect.catchCause(Effect.logError))
+						: reclaimImport(request).pipe(Effect.catchCause(Effect.logError))
 				),
 				Effect.forever,
 				freshConnections
@@ -456,6 +464,13 @@ export default class Press extends Docker.Service<Press>()(
 			)
 		);
 
+		yield* host.run(
+			speech.resume.pipe(
+				Effect.catchCause(Effect.logError),
+				Effect.andThen(Effect.forever(speech.runNext))
+			)
+		);
+
 		yield* host.run(pending.prepareNext(prepare).pipe(Effect.forever));
 
 		yield* host.run(
@@ -464,9 +479,9 @@ export default class Press extends Docker.Service<Press>()(
 				Effect.andThen(
 					Queue.take(pending.waiting).pipe(
 						Effect.flatMap((request) =>
-							(isCopy(request) ? copy(request) : align(request)).pipe(
-								Effect.catchCause(Effect.logError)
-							)
+							cpuTurns
+								.first(isCopy(request) ? copy(request) : align(request))
+								.pipe(Effect.catchCause(Effect.logError))
 						),
 						Effect.forever
 					)
@@ -479,6 +494,12 @@ export default class Press extends Docker.Service<Press>()(
 			fetch: Effect.gen(function* () {
 				const request = yield* HttpServerRequest.HttpServerRequest;
 				const route = new URL(request.url, "http://localhost").pathname;
+
+				if (route.startsWith(SPEECH_PREFIX)) {
+					return yield* answerSpeech.pipe(
+						Effect.provideService(GeneratedSpeech, speech)
+					);
+				}
 
 				if (request.method === "POST" && route === "/align") {
 					yield* pending.enqueue(
@@ -594,6 +615,7 @@ export default class Press extends Docker.Service<Press>()(
 					}
 
 					yield* personalImports.reclaimReader(reader.value);
+					yield* speech.removeReader(reader.value);
 
 					return HttpServerResponse.empty({ status: 204 });
 				}

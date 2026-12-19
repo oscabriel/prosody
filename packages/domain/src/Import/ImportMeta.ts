@@ -14,6 +14,23 @@ export const MAX_READER_PRIVATE_BYTES = 50 * 1024 * 1024;
 
 export const MAX_HOST_PRIVATE_BYTES = 1024 * 1024 * 1024;
 
+export const MAX_IMPORT_IMAGES = 24;
+
+export const MAX_IMPORT_IMAGE_BYTES = 3 * 1024 * 1024;
+
+export const MAX_IMPORT_IMAGES_BYTES = 8 * 1024 * 1024;
+
+export const MAX_SOURCE_LENGTH = 2048;
+
+export const ImportImage = Schema.Struct({
+	path: Schema.String.check(
+		Schema.isPattern(/^images\/[1-9]\d?\.(?:jpg|png|gif|webp)$/u)
+	),
+	base64: Schema.String,
+});
+
+export type ImportImage = typeof ImportImage.Type;
+
 export const ImportPreview = Schema.Struct({
 	title: Schema.String,
 	byline: Schema.NullOr(Schema.String),
@@ -24,6 +41,8 @@ export const ImportPreview = Schema.Struct({
 	kind: ImportKind,
 	sections: Schema.Int,
 	sentences: Schema.Int,
+	images: Schema.optionalKey(Schema.Int),
+	missingImages: Schema.optionalKey(Schema.Int),
 });
 
 export type ImportPreview = typeof ImportPreview.Type;
@@ -57,6 +76,8 @@ export const StageImportRequest = Schema.Struct({
 	language: Schema.NullOr(Schema.String),
 	source: Schema.NullOr(Schema.String),
 	retryKey: Schema.NullOr(Schema.String),
+	images: Schema.optionalKey(Schema.Array(ImportImage)),
+	missingImages: Schema.optionalKey(Schema.Int),
 });
 
 export type StageImportRequest = typeof StageImportRequest.Type;

@@ -71,7 +71,7 @@ One pass by the press (`Stacks.walk` in `packages/press/src/Stacks.ts` and `Pres
 _Avoid_: Scan, sync, import
 
 **Shelf**:
-The `Shelf` view (`packages/domain/src/Library/Shelf.view.ts`) and main library screen (`packages/web/src/Shelf.ts`). It lists every catalogued work that has a shelfmark, together with its shelved editions and the state of its alignment or edition-alone reading copy.
+The `Shelf` view (`packages/domain/src/Library/Shelf.view.ts`) and main library screen (`packages/web/src/Shelf.ts`). The view lists every catalogued work that has a shelfmark, together with its editions and the state of its reading copy. The screen also shows personal imports that belong to the signed-in reader.
 _Avoid_: Library (for the view), list, home
 
 ## Alignment and reading copies
@@ -154,6 +154,9 @@ _Avoid_: Progress, session
 A reader's current spot in a work (`PlaceAt` and `KeptPlace` in `packages/domain/src/Reading/Sentence.ts`, exposed by the `Place` view in `packages/domain/src/Reading/Place.view.ts`): a `sentence` for text or paired works, a `time` for audio alone, or a `page` for pages, stamped with `at` and `device`, together with the `progress` measured by the reading room. Each reader keeps one place per work across all of their devices; older timestamps are rejected with `StalePlace`.
 _Avoid_: Position, bookmark
 
+**Listening place**:
+The sentence and playback time where the reader paused or last listened. Browsing other pages leaves it alone. Choosing a sentence to hear or seeking in the player moves it.
+
 **Progress**:
 How far through a work a place is, from 0 to 1 (`progress` on `PlaceAt` and `Standing`). The reading room measures it against the open reading copy whenever it keeps a place (`progressOf` in `packages/web/src/Progress.ts`), and the shelf displays it for active reading as `N% read` (`readOf` in `packages/web/src/ShelfBooks.ts`). It is `null` when the room cannot measure it.
 _Avoid_: Percentage, completion, position
@@ -183,7 +186,7 @@ The top strip of a reading room (`barView` in `packages/web/src/Room.ts`): the l
 _Avoid_: Header, toolbar, navbar
 
 **Dock**:
-The persistent player bar at the foot of a pair's reading room (`dockView` in `packages/web/src/Listening.ts`): play/pause, skip back and forward, the chapter scrubber, remaining chapter time, and playback speed. Tapping its middle section opens the full player sheet. Audio alone has no dock; its player fills the room.
+The player bar for synced books and generated narration. It stays visible while playing and hides with the top bar while paused (`dockView` in `packages/web/src/Listening.ts`): play/pause, skip back and forward, the chapter scrubber, remaining chapter time, and playback speed. Tapping its middle section opens the full player sheet. Audio alone has no dock; its player fills the room.
 _Avoid_: Mini player, footer, toolbar
 
 **Panel**:
@@ -199,7 +202,7 @@ A pair's reading room automatically scrolling to keep the spoken sentence in vie
 _Avoid_: Auto-scroll, tracking, karaoke
 
 **Yielding**:
-Stopping automatic following when the reader scrolls manually (`YieldedFollow` from `roomYield` in `packages/web/src/RoomSubscriptions.ts`). The highlight keeps advancing with the audio, and following resumes when the reader clicks **Back to playing**, presses `F` or play, or taps a sentence.
+Stopping automatic following when the reader scrolls manually (`YieldedFollow` from `roomYield` in `packages/web/src/RoomSubscriptions.ts`). The highlight keeps advancing with the audio, and following resumes when the reader returns to the spoken sentence, clicks **Back to audio**, presses `F` or play, or taps a sentence.
 _Avoid_: Pausing sync, unlocking, detaching
 
 **Sleep timer**:
@@ -269,6 +272,9 @@ The words for fetching a wanted book are in [`docs/acquiring/GLOSSARY.md`](docs/
 A document a reader saves for their own use (`PersonalImport` aggregate in `packages/domain/src/Import/PersonalImport.aggregate.ts`, listed per reader in `Imports` in `packages/domain/src/Import/Imports.view.ts`). Each save gets a disjoint `PersonalWorkId` (`w-p<12 hex>`) paired with its owner's `ReaderId` (`ImportId`), stays off the shared shelf and library walk, and keeps its files under `/copies/.private/` behind authenticated `/private/` and `/imports/` routes.
 _Avoid_: Upload (for the saved item), private book
 
+**Article snapshot**:
+A personal import made from a public link. The reader previews the extracted article before saving it. Prosody reads the saved copy even if the publisher later changes or removes the page.
+
 **Importer**:
 The `Importer` external system (`packages/domain/src/Import/Importer.external.ts`) through which the model asks the press to prepare a staged personal import into a private reading copy or reclaim removed files, backed by `packages/press/src/PersonalImports.ts`.
 _Avoid_: Converter, uploader
@@ -319,9 +325,7 @@ _Avoid_: Proxy, ingress
 The machine Prosody is deployed to, configured via `.env` and read by `packages/server/src/Host.ts`.
 _Avoid_: Server, box, any machine's own name
 
-## Proposed terms for narration
-
-These terms belong to the [implementation plan](docs/imports-and-narration.md). They describe proposed features.
+## Generated speech
 
 **Text revision**:
 One fixed version of the words, their order and their sentence identifiers. Several voices can read the same text revision.

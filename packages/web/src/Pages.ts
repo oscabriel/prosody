@@ -7,6 +7,8 @@ import type { Html } from "effect/ui/html";
 import { effectiveTheme } from "./Appearance.ts";
 import type { Appearance, PageFit, PageTone } from "./Appearance.ts";
 import { copyUrl } from "./Copy.ts";
+import { isTouchOf, isZoomed, passesEdge, swipeOf, TAP } from "./Gestures.ts";
+import type { Point } from "./Gestures.ts";
 import type { HubShared } from "./HubContract.ts";
 import { backIcon, chevRightIcon } from "./Icons.ts";
 import { RoomMessage } from "./RoomContract.ts";
@@ -16,36 +18,34 @@ import { changed, fillOf, segmentView, themeRowView } from "./RoomParts.ts";
 
 export const PRINTED = "printed";
 
-const SWIPE = 50;
-
-const TAP = 10;
-
 const EDGE = 0.25;
 
 export type Turn = "prev" | "next" | "toggle" | "none";
 
 export type Side = "prev" | "next" | "middle";
 
-export interface Point {
-	readonly x: number;
-	readonly y: number;
-}
-
 export interface Sheet {
 	readonly left: number;
 	readonly width: number;
 }
 
-export const turnOf = (down: Point, up: Point, page: Sheet): Turn => {
-	const across = up.x - down.x;
-	const along = up.y - down.y;
+export const touchTurnOf = (down: Point, up: Point): Turn => {
+	const swipe = swipeOf(down, up);
 
-	if (Math.abs(across) >= SWIPE && Math.abs(across) > Math.abs(along)) {
-		return across < 0 ? "next" : "prev";
+	if (swipe === "prev" || swipe === "next") {
+		return swipe;
 	}
 
-	if (Math.abs(across) >= TAP || Math.abs(along) >= TAP) {
-		return "none";
+	return Math.abs(up.x - down.x) >= TAP || Math.abs(up.y - down.y) >= TAP
+		? "none"
+		: "toggle";
+};
+
+export const turnOf = (down: Point, up: Point, page: Sheet): Turn => {
+	const turned = touchTurnOf(down, up);
+
+	if (turned !== "toggle") {
+		return turned;
 	}
 
 	const side = sideOf(up.x, page);
@@ -63,7 +63,7 @@ export const sideOf = (x: number, page: Sheet): Side => {
 	return within > 1 - EDGE ? "next" : "middle";
 };
 
-const EDGE_ATTRIBUTE = "data-edge";
+export const EDGE_ATTRIBUTE = "data-edge";
 
 const pointedAt = (element: HTMLElement, side: Side): Effect.Effect<void> => {
 	const shown = Effect.sync(() => {
@@ -99,8 +99,6 @@ export const edgesOn = (element: HTMLElement): Stream.Stream<never> =>
 			)
 		)
 	).pipe(Stream.drain);
-
-const isZoomed = (): boolean => (window.visualViewport?.scale ?? 1) > 1;
 
 const pointOf = (touch: Touch | undefined): Point => ({
 	x: touch?.clientX ?? 0,
@@ -233,6 +231,27 @@ export const edgeHintsView = (h: Html.H<RoomMessage>) => [
 		.class("edge-hint is-next")
 		.attr("aria-hidden", "true")
 		.children(chevRightIcon(h, 22)),
+];
+
+const edgeTurnView = (
+	h: Html.H<RoomMessage>,
+	side: "prev" | "next",
+	label: string
+) =>
+	h.button
+		.key(`edge-${side}`)
+		.class(`edge-hint is-turn is-${side}`)
+		.attrs({ type: "button", "aria-label": label })
+		.on("click", ({ pointerType }) =>
+			passesEdge(isTouchOf(pointerType))
+				? undefined
+				: RoomMessage.TurnedTextPage({ by: side === "next" ? 1 : -1 })
+		)
+		.children(side === "next" ? chevRightIcon(h, 22) : backIcon(h, 22));
+
+export const edgeTurnsView = (h: Html.H<RoomMessage>) => [
+	edgeTurnView(h, "prev", "Previous page"),
+	edgeTurnView(h, "next", "Next page"),
 ];
 
 export const headingAt = (contents: Contents, shown: number): number =>

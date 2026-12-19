@@ -12,6 +12,7 @@ import { RoomMessage } from "./RoomContract.ts";
 import type { Room } from "./RoomContract.ts";
 import { panelId } from "./RoomPanels.ts";
 import { isAlone, offersSwitch } from "./Rooms.ts";
+import { speechMenuView, voiceKeepView } from "./SpeechView.ts";
 import { entryOf, unsyncedIn } from "./Steps.ts";
 import { badgeView, coverView, isAdminIn, KEEP_BUTTON } from "./Ui.ts";
 
@@ -200,7 +201,10 @@ const keepView = (h: H, hub: HubShared, room: Room) => {
 	const keeping = keepingOf(hub, room);
 
 	if (keeping.kept !== undefined) {
-		return [keptView(h, hub, room, keeping.kept)];
+		return [
+			keptView(h, hub, room, keeping.kept),
+			...voiceKeepView(h, hub, room),
+		];
 	}
 
 	if (Option.isSome(keeping.copying)) {
@@ -382,6 +386,7 @@ export const bookMenuView = (h: H, hub: HubShared, room: Room) =>
 					h.p.class("menu-label").children("On this device"),
 					keepView(h, hub, room)
 				),
+			speechMenuView(h, hub, room),
 			syncedView(h, hub, room),
 			copiedView(h, hub, room),
 			removeImportView(h, hub, room)

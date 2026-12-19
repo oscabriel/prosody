@@ -252,6 +252,11 @@ export const confirmCopyOf = (action: ConfirmAction): ConfirmCopy =>
 			body: "This revokes access immediately, removes it from your shelf and nightstand, clears its kept copy on this device and deletes the saved files on the host.",
 			confirmLabel: "Remove",
 		}),
+		RemoveSpeech: ({ title }) => ({
+			title: "Remove this narration?",
+			body: `This deletes the voice made for ${title} from the host and from this device. The text and your place stay.`,
+			confirmLabel: "Remove",
+		}),
 		Withdraw: ({ title }) => ({
 			title: `Withdraw ${title}?`,
 			body: "This removes the want from the desk. Any grabs already started will keep running.",

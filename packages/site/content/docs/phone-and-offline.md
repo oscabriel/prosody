@@ -47,6 +47,12 @@ To free space, open the book menu, click **Remove** and confirm. Removing a kept
 
 Personal imports can be kept on your device the same way. They are stored separately per account and cleared automatically from the device if you sign out or switch accounts. Stopping a first download of a personal import clears the partial copy. If you remove an import from your shelf on another device, this device closes the open import, stops any download and clears the kept copy when it receives the change.
 
+### Generated narration
+
+Once the recording is ready, choose **Keep on this device** in the book menu. If you already have the text, choose **Keep the narration too**. Keep the book open until you see **Narration kept too**. You can keep reading the text during the download. Once the voice is on your device, you can tap a sentence to hear it even without a connection.
+
+Generated narration belongs to your account, including when the book is on the shared shelf. Removing a book from the device also removes its downloaded narration. Signing out or switching accounts clears all your downloaded narration. A shared book's text stays on the device.
+
 ## Limits to keep in mind
 
 - **Phone audio is lightly tested.** Background playback, lock-screen controls and offline playback have only been verified on an iPhone in short runs of one to four minutes. Long sessions, interruptions (calls, other apps, Bluetooth) and Android playback are untested.

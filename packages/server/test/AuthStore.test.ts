@@ -1,5 +1,5 @@
 import { assert, describe, it, layer } from "@effect/vitest";
-import { ConfigProvider, Effect, Layer, Option } from "effect";
+import { ConfigProvider, Context, Effect, Layer, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
@@ -84,7 +84,7 @@ const clean = Effect.gen(function* () {
 	const database = yield* AuthDatabase;
 	const sql: SqlClient.SqlClient = yield* database.sql;
 
-	yield* sql`TRUNCATE prosody_oidc_codes, prosody_oidc_states, prosody_invites, prosody_sessions, prosody_users`;
+	yield* sql`TRUNCATE prosody_oidc_codes, prosody_oidc_states, prosody_invites, prosody_sessions, prosody_reader_cleanups, prosody_users`;
 });
 
 const keepsAnAppsState = Effect.gen(function* () {
@@ -158,6 +158,55 @@ const handsBackACodeOnce = Effect.gen(function* () {
 	assert.isOk(Option.isNone(yield* store.consumeOidcCode(late.rawCode)));
 });
 
+const keepsACleanupUntilItIsDone = Effect.gen(function* () {
+	const store = yield* AuthStore;
+
+	const admin = yield* store.createFirstAdmin({
+		username: "ada",
+		displayName: "Ada",
+		passwordHash: "x",
+	});
+
+	const join = (subject: string) =>
+		store.upsertOidcUser({
+			issuer: "https://id.example.com",
+			subject,
+			usernameHint: subject,
+			displayName: subject,
+			groups: Option.none(),
+			adminGroup: "admins",
+		});
+
+	const bea = yield* join("bea");
+	const cy = yield* join("cy");
+
+	const { rawToken } = yield* store.createSession({
+		userId: bea.id,
+		deviceName: "Safari on iPhone",
+	});
+
+	yield* Effect.flip(store.deleteUser(admin.id));
+
+	assert.deepStrictEqual(yield* store.pendingCleanups, []);
+
+	yield* store.deleteUser(bea.id);
+	yield* TestClock.adjust("1 second");
+	yield* store.deleteUser(cy.id);
+
+	assert.isOk(Option.isNone(yield* store.authenticateSession(rawToken)));
+	assert.deepStrictEqual(yield* store.pendingCleanups, [bea.id, cy.id]);
+
+	const again = yield* join("bea");
+
+	assert.notStrictEqual(again.id, bea.id);
+
+	yield* store.finishCleanup(bea.id);
+	yield* store.finishCleanup(bea.id);
+
+	assert.deepStrictEqual(yield* store.pendingCleanups, [cy.id]);
+	assert.isOk(Option.isSome(yield* store.findUserById(again.id)));
+});
+
 describe("a username Prosody picks from a sign-in name", () => {
 	it("keeps lowercase letters, digits, dots, dashes and underscores", () => {
 		assert.strictEqual(sanitizeUsername("Ada.Lovelace"), "ada.lovelace");
@@ -194,22 +243,30 @@ describe("a session's expiry", () => {
 	});
 });
 
-layer(FakeAuthStore)("the stand-in sign-in store", (test) => {
-	test.effect(
-		"slides a session for a reader who visits twice a day",
-		() => visitTwiceADay
-	);
+layer(FakeAuthStore, { buildPerTest: true })(
+	"the stand-in sign-in store",
+	(test) => {
+		test.effect(
+			"slides a session for a reader who visits twice a day",
+			() => visitTwiceADay
+		);
 
-	test.effect(
-		"keeps how an app asked to sign in with the state",
-		() => keepsAnAppsState
-	);
+		test.effect(
+			"keeps how an app asked to sign in with the state",
+			() => keepsAnAppsState
+		);
 
-	test.effect(
-		"hands an app's sign-in code back once, while it lasts",
-		() => handsBackACodeOnce
-	);
-});
+		test.effect(
+			"hands an app's sign-in code back once, while it lasts",
+			() => handsBackACodeOnce
+		);
+
+		test.effect(
+			"keeps a removed reader's cleanup until it is done",
+			() => keepsACleanupUntilItIsDone
+		);
+	}
+);
 
 describe.skipIf(DATABASE === "")("the sign-in store in Postgres", () => {
 	layer(Store)((test) => {
@@ -530,6 +587,82 @@ describe.skipIf(DATABASE === "")("the sign-in store in Postgres", () => {
 
 		test.effect("hands an app's sign-in code back once, while it lasts", () =>
 			Effect.andThen(clean, handsBackACodeOnce)
+		);
+
+		test.effect("keeps a removed reader's cleanup until it is done", () =>
+			Effect.andThen(clean, keepsACleanupUntilItIsDone)
+		);
+
+		test.effect("still knows of a cleanup after the server restarts", () =>
+			Effect.andThen(
+				clean,
+				Effect.gen(function* () {
+					const store = yield* AuthStore;
+
+					yield* store.createFirstAdmin({
+						username: "ada",
+						displayName: "Ada",
+						passwordHash: "x",
+					});
+
+					const bea = yield* store.upsertOidcUser({
+						issuer: "https://id.example.com",
+						subject: "bea",
+						usernameHint: "bea",
+						displayName: "Bea",
+						groups: Option.none(),
+						adminGroup: "admins",
+					});
+
+					yield* store.deleteUser(bea.id);
+
+					const restarted = yield* Layer.build(Layer.fresh(Store));
+
+					assert.deepStrictEqual(
+						yield* Context.get(restarted, AuthStore).pendingCleanups,
+						[bea.id]
+					);
+				})
+			)
+		);
+
+		test.effect("keeps the reader when the cleanup cannot be recorded", () =>
+			Effect.andThen(
+				clean,
+				Effect.gen(function* () {
+					const store = yield* AuthStore;
+					const database = yield* AuthDatabase;
+					const sql = yield* database.sql;
+
+					yield* store.createFirstAdmin({
+						username: "ada",
+						displayName: "Ada",
+						passwordHash: "x",
+					});
+
+					const bea = yield* store.upsertOidcUser({
+						issuer: "https://id.example.com",
+						subject: "bea",
+						usernameHint: "bea",
+						displayName: "Bea",
+						groups: Option.none(),
+						adminGroup: "admins",
+					});
+
+					const failed = yield* Effect.acquireUseRelease(
+						sql`ALTER TABLE prosody_reader_cleanups RENAME TO prosody_reader_cleanups_away`,
+						() => Effect.flip(store.deleteUser(bea.id)),
+						() =>
+							Effect.orDie(
+								sql`ALTER TABLE prosody_reader_cleanups_away RENAME TO prosody_reader_cleanups`
+							)
+					);
+
+					assert.strictEqual(failed._tag, "AuthStoreError");
+					assert.isOk(Option.isSome(yield* store.findUserById(bea.id)));
+					assert.deepStrictEqual(yield* store.pendingCleanups, []);
+				})
+			)
 		);
 	});
 });

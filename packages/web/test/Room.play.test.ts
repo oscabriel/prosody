@@ -253,6 +253,8 @@ describe("pressing a sentence in a pair", () => {
 					timelineOf(play.root.log()),
 					/Update PressedSentence \(mount Read\) -> Seek, Show/u
 				);
+				assert.deepStrictEqual(keptIn(hubHeard(play.root.log())), []);
+				yield* play.mounted(Listen, RoomMessage.Played({ at: 3000 }));
 				assert.deepStrictEqual(
 					keptIn(hubHeard(play.root.log())).map(({ place }) => place.sentence),
 					[at("ch1.xhtml", "ps-2")]
@@ -262,7 +264,6 @@ describe("pressing a sentence in a pair", () => {
 					["s:0"]
 				);
 
-				yield* play.mounted(Listen, RoomMessage.Played({ at: 4000 }));
 				yield* play.mounted(
 					Listen,
 					RoomMessage.Ticked({ time: 15, at: 10_000 })
@@ -282,6 +283,16 @@ describe("pressing a sentence in a pair", () => {
 				assert.deepStrictEqual(
 					pressed.sent.filter((id) => id.startsWith("s:")),
 					["s:0", "s:1"]
+				);
+
+				yield* play.mounted(
+					Listen,
+					RoomMessage.Ticked({ time: 17, at: 19_000 })
+				);
+				yield* play.click(HtmlLocator.role("link", { name: "Back to shelf" }));
+				assert.strictEqual(
+					keptIn(hubHeard(play.root.log())).at(-1)?.place.time,
+					17
 				);
 			}).pipe(withPressed)
 	);

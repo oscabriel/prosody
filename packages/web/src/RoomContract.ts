@@ -19,6 +19,7 @@ import {
 	Section,
 	UnsyncedMode,
 } from "./Model.ts";
+import { roomSpeechField, SpeechMessages } from "./SpeechModel.ts";
 
 export { Book, Section } from "./Model.ts";
 
@@ -38,6 +39,15 @@ export const Room = Schema.Struct({
 	knownPlace: Schema.Option(PlaceAt),
 	hasOpened: Schema.Boolean,
 	time: Schema.Finite,
+	restoredTime: Schema.Option(Schema.Finite).pipe(
+		Schema.withConstructorDefault(Effect.succeedNone)
+	),
+	startingListen: Schema.Boolean.pipe(
+		Schema.withConstructorDefault(Effect.succeed(false))
+	),
+	hasListened: Schema.Boolean.pipe(
+		Schema.withConstructorDefault(Effect.succeed(false))
+	),
 	isPlaying: Schema.Boolean,
 	unsyncedMode: UnsyncedMode.pipe(
 		Schema.withConstructorDefault(Effect.succeed<UnsyncedMode>("text"))
@@ -111,6 +121,7 @@ export const Room = Schema.Struct({
 	confirm: Schema.Option(ConfirmAction).pipe(
 		Schema.withConstructorDefault(Effect.succeedNone)
 	),
+	speech: roomSpeechField,
 });
 
 export type Room = typeof Room.Type;
@@ -164,7 +175,7 @@ export const RoomSubscriptionMessages = {
 	SetChromeHidden: { hidden: Schema.Boolean },
 	YieldedFollow: {},
 	ResumedFollow: {},
-	PageHidden: { at: Schema.Int },
+	PageHidden: { at: Schema.Int, time: Schema.optionalKey(Schema.Finite) },
 	PageVisible: { at: Schema.Int },
 	SleepTimerTicked: { now: Schema.Finite },
 	SleepTimerFired: {},
@@ -198,6 +209,7 @@ export const RoomMessage = UiSchema.TaggedEnum({
 	...FlickMessages,
 	...RoomSubscriptionMessages,
 	...CopyMessages,
+	...SpeechMessages,
 	Seated: {},
 	SwitchedUnsyncedMode: { mode: UnsyncedMode },
 	LeftAudio: { time: Schema.Finite, at: Schema.Int },

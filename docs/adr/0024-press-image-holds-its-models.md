@@ -2,10 +2,13 @@
 
 ## Decision
 
-`packages/press/image/Dockerfile` installs `ffmpeg`, `poppler-utils` and `@huggingface/transformers@4.3.2`, and downloads both ONNX speech models into `/models` at pinned Hugging Face commit revisions:
+`packages/press/image/Dockerfile` installs `ffmpeg`, `poppler-utils` and `@huggingface/transformers@4.3.2`, and downloads the ONNX speech models into `/models` at pinned Hugging Face commit revisions:
 
 - `onnx-community/parakeet-ctc-0.6b-ONNX` at `7df2cab7aed886b8b7f80d68a8214007e4847601` (`model_int8.onnx` and `model_int8.onnx_data`)
 - `onnx-community/whisper-base.en` at `51eefc0af78b103839eda9e7e4f4186acc6517fe` (`encoder_model.onnx` and `decoder_model_merged.onnx`)
+- `onnx-community/Kokoro-82M-v1.0-ONNX` at `1939ad2a8e416c0acfeecc08a694d14ef25f2231` (full-precision `model.onnx`, `tokenizer.json` and the `af_heart` voice)
+
+For [generated narration](0066-generated-speech-belongs-to-the-reader.md), the image verifies the three Kokoro files against their expected digests and installs eSpeak NG and ONNX Runtime. The press uses these local files even when the host has no internet connection.
 
 `Press` (`packages/press/src/Press.ts`) sets `PROSODY_ALIGNER_MODELS: "/models"` and excludes `@huggingface/transformers` from its bundle (`build: { input: { external: ["@huggingface/transformers"] } }`) so it loads the copy installed in `/app`.
 

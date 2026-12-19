@@ -314,13 +314,14 @@ describe("following the voice from page to page", () => {
 		expect(room.isFollowing).toBeTruthy();
 	});
 
-	it("does not follow a voice that is paused", () => {
+	it("stops offering the way back once the paused sentence is on the page you see", () => {
 		const [room] = update(
-			inPair({ isFollowing: false }),
+			inPair({ hasListened: true, isFollowing: false }),
 			RoomMessage.ResumedFollow()
 		);
 
-		expect(room.isFollowing).toBeFalsy();
+		expect(room.isFollowing).toBeTruthy();
+		expect(offersBackToAudio(room)).toBeFalsy();
 	});
 
 	it("offers the way back in the dock while the voice is elsewhere", () => {
@@ -329,6 +330,9 @@ describe("following the voice from page to page", () => {
 		expect(offersBackToAudio(away)).toBeTruthy();
 		expect(offersBackToAudio(playing())).toBeFalsy();
 		expect(offersBackToAudio(inPair({ isFollowing: false }))).toBeFalsy();
+		expect(
+			offersBackToAudio(turn(inPair({ hasListened: true }), 1)[0])
+		).toBeTruthy();
 	});
 
 	it("floats no pill over the page while it plays", () => {
@@ -398,8 +402,8 @@ const offlineSearch = Effect.gen(function* () {
 	return s
 		.given({ room: typed, seen: Option.some(hub) }, undefined, [[HubKey, hub]])
 		.expectMount(ConfirmBackdrop())
-		.expectMount(Paginate({ isSynced: false }))
-		.expectMount(Read({ html: CH1, paged: true }))
+		.expectMount(Paginate({ playsOnTap: false }))
+		.expectMount(Read({ html: CH1, paged: true, playsOnTap: false }))
 		.expectMount(Flick());
 });
 

@@ -2,6 +2,8 @@ import { Duration, Effect, Option, Queue, Schema, Stream } from "effect";
 import { Command, Component, Mount } from "effect/ui";
 
 import { afterPaint } from "./Dom.ts";
+import { isSelecting, nearestTo, tapsOn } from "./Gestures.ts";
+import type { Tap } from "./Gestures.ts";
 import { countOf, isShownIn, pagerIn, pageOf, viewportIn } from "./Pager.ts";
 import { RoomMessage } from "./RoomContract.ts";
 
@@ -217,6 +219,7 @@ const stepFocus = (article: Element, by: number, paged: boolean): void => {
 interface Reading {
 	html: string;
 	paged: boolean;
+	playsOnTap: boolean;
 }
 
 const write = (article: HTMLElement, html: string): void => {
@@ -245,9 +248,6 @@ const watched = (article: HTMLElement, reading: Reading) =>
 				observer.disconnect();
 			})
 	);
-
-const isSelecting = (): boolean =>
-	(window.getSelection()?.toString() ?? "").trim() !== "";
 
 const readScrolls = (article: HTMLElement): Stream.Stream<RoomMessage> =>
 	Stream.suspend(() => {
@@ -310,12 +310,51 @@ const readScrolls = (article: HTMLElement): Stream.Stream<RoomMessage> =>
 const pressedAt = (id: string): RoomMessage =>
 	RoomMessage.PressedSentence({ id, at: Date.now() });
 
+const sentenceBy = (article: HTMLElement, tap: Tap): string =>
+	Option.getOrElse(
+		spanAt(tap.target),
+		() =>
+			nearestTo(
+				[...article.querySelectorAll(SPANS)].flatMap((span) =>
+					[...span.getClientRects()].flatMap((rect) =>
+						rect.width > 0 ? [[span.id, rect] as const] : []
+					)
+				),
+				tap
+			) ?? ""
+	);
+
+const taps = (
+	article: HTMLElement,
+	reading: Reading
+): Stream.Stream<RoomMessage> =>
+	Stream.callback<RoomMessage>((queue) =>
+		Effect.acquireRelease(
+			Effect.sync(() =>
+				tapsOn(
+					article.closest("main") ?? article,
+					(tap) =>
+						reading.playsOnTap && !reading.paged
+							? sentenceBy(article, tap)
+							: undefined,
+					(id) => {
+						Queue.offerUnsafe(queue, pressedAt(id));
+					},
+					isScrollingItself
+				)
+			),
+			(stop) => Effect.sync(stop)
+		)
+	);
+
 const presses = (
 	article: HTMLElement,
 	reading: Reading
 ): Stream.Stream<RoomMessage> =>
 	Stream.fromEventListener<MouseEvent>(article, "click").pipe(
-		Stream.filter(() => !reading.paged && !isSelecting()),
+		Stream.filter(
+			() => !reading.paged && !reading.playsOnTap && !isSelecting()
+		),
 		Stream.flatMap((event) =>
 			Option.match(spanAt(event.target), {
 				onNone: () => Stream.empty,
@@ -390,9 +429,10 @@ const rewritten = (
 	changes: Stream.Stream<Reading>
 ): Stream.Stream<RoomMessage> =>
 	changes.pipe(
-		Stream.tap(({ html, paged }) =>
+		Stream.tap(({ html, paged, playsOnTap }) =>
 			Effect.sync(() => {
 				reading.paged = paged;
+				reading.playsOnTap = playsOnTap;
 
 				if (html !== reading.html) {
 					reading.html = html;
@@ -415,9 +455,15 @@ const scrolls = (
 
 export const Read = Mount.makeStream(
 	"Read",
-	{ args: { html: Schema.String, paged: Schema.Boolean } },
+	{
+		args: {
+			html: Schema.String,
+			paged: Schema.Boolean,
+			playsOnTap: Schema.Boolean,
+		},
+	},
 	(article: HTMLElement, args, changes): Stream.Stream<RoomMessage> => {
-		const reading: Reading = { html: args.html, paged: args.paged };
+		const reading: Reading = { ...args };
 
 		return Stream.unwrap(
 			watched(article, reading).pipe(
@@ -425,6 +471,7 @@ export const Read = Mount.makeStream(
 					Stream.mergeAll(
 						[
 							presses(article, reading),
+							taps(article, reading),
 							chosen(article),
 							steps(article, reading),
 							scrolls(article, changes),

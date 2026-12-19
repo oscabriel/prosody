@@ -1,11 +1,15 @@
 import { MAX_IMPORT_BYTES } from "@prosody/domain/Import/ImportMeta";
+import type { StagedImport } from "@prosody/domain/Import/ImportMeta";
 import { Clock, Effect, Match, Option, Queue, Stream } from "effect";
-import { Command, Mount } from "effect/ui";
+import { Command, Component, Mount } from "effect/ui";
 
+import { focusSelector } from "./Dom.ts";
 import { HubKey, HubRequest } from "./HubContract.ts";
-import { AllocateRetryKey, StageImport } from "./ImportApi.ts";
+import { AllocateRetryKey, StageArticle, StageImport } from "./ImportApi.ts";
+import type { ImportApiError } from "./ImportApi.ts";
 import { SaveImport, SaveImportOutcome } from "./Prosody.ts";
 import {
+	ADD_IMPORT_TEXT_ID,
 	EMPTY_ADD_IMPORT,
 	ShelfPageDef,
 	ShelfPageMessage,
@@ -17,6 +21,18 @@ const StampSave = Command.make("StampSaveImport", {}, () =>
 		Effect.map((at) => ShelfPageMessage.StampedSaveImport({ at }))
 	)
 );
+
+const FocusImportText = Command.make("FocusImportText", {}, () =>
+	focusSelector(`#${ADD_IMPORT_TEXT_ID}`).pipe(Effect.as(Component.noop))
+);
+
+const linkOf = (value: string): string => {
+	const trimmed = value.trim();
+
+	return trimmed === "" || /^[a-z][a-z\d+.-]*:/iu.test(trimmed)
+		? trimmed
+		: `https://${trimmed}`;
+};
 
 const cleanOptional = (value: string): string | null => {
 	const trimmed = value.trim();
@@ -140,6 +156,40 @@ export const closedAddImport = ShelfPageDef.update("ClosedAddImport", ($) =>
 			})
 );
 
+export const selectedImportMode = ShelfPageDef.update(
+	"SelectedImportMode",
+	($, { mode }) =>
+		$.model.adding.mode === mode
+			? $.model
+			: $.evolve({
+					adding: invalidatePreview({ ...$.model.adding, mode }),
+				})
+);
+
+export const changedImportLink = ShelfPageDef.update(
+	"ChangedImportLink",
+	($, { value }) =>
+		$.evolve({
+			adding: invalidatePreview({ ...$.model.adding, link: value }),
+		})
+);
+
+export const chosePastingInstead = ShelfPageDef.update(
+	"ChosePastingInstead",
+	($) => {
+		const { adding } = $.model;
+
+		return $.evolve({
+			adding: invalidatePreview({
+				...adding,
+				mode: "text",
+				source:
+					adding.source.trim() === "" ? linkOf(adding.link) : adding.source,
+			}),
+		}).run(FocusImportText.make());
+	}
+);
+
 export const changedImportFormat = ShelfPageDef.update(
 	"ChangedImportFormat",
 	($, { format }) =>
@@ -215,8 +265,22 @@ export const failedImportFile = ShelfPageDef.update(
 		})
 );
 
-const stageDraftCommand = (draft: AddImportDraft, retryKey: string) =>
-	Command.match(
+const stageDraftCommand = (draft: AddImportDraft, retryKey: string) => {
+	const outcome = {
+		onSuccess: (staged: StagedImport) =>
+			ShelfPageMessage.ReceivedStagedImport({ staged, retryKey }),
+		onFailure: ({ reason }: ImportApiError) =>
+			ShelfPageMessage.FailedStageImport({ reason, retryKey }),
+	};
+
+	if (draft.mode === "link") {
+		return Command.match(
+			StageArticle.make({ url: linkOf(draft.link), retryKey }),
+			outcome
+		);
+	}
+
+	return Command.match(
 		StageImport.make({
 			format: draft.format,
 			kind: draft.kind,
@@ -227,13 +291,9 @@ const stageDraftCommand = (draft: AddImportDraft, retryKey: string) =>
 			source: cleanOptional(draft.source),
 			retryKey,
 		}),
-		{
-			onSuccess: (staged) =>
-				ShelfPageMessage.ReceivedStagedImport({ staged, retryKey }),
-			onFailure: ({ reason }) =>
-				ShelfPageMessage.FailedStageImport({ reason, retryKey }),
-		}
+		outcome
 	);
+};
 
 export const requestedPreviewImport = ShelfPageDef.update(
 	"RequestedPreviewImport",
@@ -244,11 +304,17 @@ export const requestedPreviewImport = ShelfPageDef.update(
 			return $.model;
 		}
 
-		if (adding.text.trim() === "") {
+		const isLink = adding.mode === "link";
+
+		if ((isLink ? adding.link : adding.text).trim() === "") {
 			return $.evolve({
 				adding: {
 					...adding,
-					problem: Option.some("Paste text or choose a file first."),
+					problem: Option.some(
+						isLink
+							? "Paste a link first."
+							: "Paste text or choose a file first."
+					),
 				},
 			});
 		}

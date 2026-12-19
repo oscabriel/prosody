@@ -14,6 +14,7 @@ import { activeKindIn, FetchSection, isUnsyncedPair } from "./Copy.ts";
 import type { FetchBook, Kind, OpenCopy, UnsyncedMode } from "./Copy.ts";
 import { HubRequest } from "./HubContract.ts";
 import type { HubShared } from "./HubContract.ts";
+import { creditOf, sourceNameOf } from "./ImportSource.ts";
 import { Book, Section } from "./Model.ts";
 import type { DevicePlace, RoomPanel, ToastAction } from "./Model.ts";
 import { LeaveAudio, Pause, Seek } from "./Player.ts";
@@ -21,17 +22,20 @@ import { progressOf } from "./Progress.ts";
 import { Room } from "./RoomContract.ts";
 import type { RoomMessage, Spot } from "./RoomContract.ts";
 import { withoutPanels } from "./RoomPanels.ts";
+import { SpeechPhase } from "./SpeechModel.ts";
 import { Show } from "./Text.ts";
 import {
 	alignedOf,
 	chapterAt,
 	firstOn,
 	indexOf,
+	matchesTime,
 	sectionOf,
 	sentenceAt,
 	spanOf,
 	startOf,
 } from "./Timeline.ts";
+import { offersSpeech } from "./Voice.ts";
 
 export type { Spot } from "./RoomContract.ts";
 
@@ -149,17 +153,24 @@ export const turnTo = (room: Room, index: number): Step =>
 		Failed: (): Step => [room, []],
 	});
 
-export const goTo = (room: Room, sentence: Sentence): Step =>
+export interface Going {
+	readonly play?: boolean;
+	readonly time?: number | undefined;
+}
+
+export const goTo = (
+	room: Room,
+	sentence: Sentence,
+	{ play = room.isPlaying, time }: Going = {}
+): Step =>
 	Book.match(room.book, {
 		Open: ({ contents, timeline }): Step => {
 			const index = indexOf(contents, sectionOf(sentence));
 			const [turned, fetches] = turnTo(room, Math.max(0, index));
-			const start = startOf(timeline, sentence);
+			const start = time ?? startOf(timeline, sentence);
 
 			const seek =
-				start === undefined
-					? []
-					: [Seek.make({ time: start, play: room.isPlaying })];
+				start === undefined ? [] : [Seek.make({ time: start, play })];
 
 			return [
 				{
@@ -168,6 +179,7 @@ export const goTo = (room: Room, sentence: Sentence): Step =>
 					found: Option.none(),
 					sentence: Option.some(sentence),
 					time: start ?? room.time,
+					restoredTime: Option.none(),
 					isFollowing: true,
 					returnChapter: Option.none(),
 					pausedAt: Option.none(),
@@ -178,7 +190,7 @@ export const goTo = (room: Room, sentence: Sentence): Step =>
 					...seek,
 					Show.make({
 						id: spanOf(sentence),
-						block: room.isPlaying ? "center" : "start",
+						block: play ? "center" : "start",
 					}),
 				],
 			];
@@ -189,7 +201,7 @@ export const goTo = (room: Room, sentence: Sentence): Step =>
 	});
 
 export const listenFrom = (room: Room, time: number): Step => [
-	{ ...room, time, audioEnded: false },
+	{ ...room, time, restoredTime: Option.none(), audioEnded: false },
 	[Seek.make({ time, play: room.isPlaying })],
 ];
 
@@ -200,6 +212,19 @@ export const unsyncedIn = (room: Room): boolean =>
 		Unmade: () => false,
 		Failed: () => false,
 	});
+
+export const hearsAlong = (room: Room): boolean =>
+	Option.exists(kindIn(room), (kind) => kind === "synced");
+
+export const playsOnTap = (room: Room): boolean =>
+	hearsAlong(room) || offersSpeech(room);
+
+const awaitingVoice = (room: Room): boolean =>
+	offersSpeech(room) && !SpeechPhase.guards.Silent(room.speech.phase);
+
+export const hasListeningPlace = (room: Room): boolean =>
+	(hearsAlong(room) && (room.hasListened || room.isPlaying)) ||
+	(room.hasListened && awaitingVoice(room));
 
 const CLOSES: Readonly<Record<UnsyncedMode, ReadonlySet<RoomPanel>>> = {
 	text: new Set<RoomPanel>(["player", "speed", "sleep"]),
@@ -270,7 +295,44 @@ const placedAt = (room: Room, place: PlaceAt): Step =>
 					? undefined
 					: sentenceAt(alignedOf(timeline), place.time));
 
-			return sentence === undefined ? [room, []] : goTo(room, sentence);
+			if (sentence === undefined) {
+				if (place.time === null || !hearsAlong(room)) {
+					return [room, []];
+				}
+
+				const { time } = place;
+
+				return andThen(turnTo(room, 0), (first) =>
+					listenFrom(
+						{
+							...first,
+							sentence: Option.none(),
+							hasListened: true,
+							isFollowing: true,
+						},
+						time
+					)
+				);
+			}
+
+			const exact =
+				place.time !== null &&
+				matchesTime(alignedOf(timeline), sentence, place.time);
+
+			const [moved, commands] = goTo(
+				{ ...room, hasListened: place.time !== null },
+				sentence,
+				{
+					time: exact ? (place.time ?? undefined) : undefined,
+				}
+			);
+
+			return [
+				place.time === null
+					? moved
+					: { ...moved, restoredTime: Option.some(moved.time) },
+				commands,
+			];
 		},
 		Opening: (): Step => [room, []],
 		Unmade: (): Step => [room, []],
@@ -317,9 +379,17 @@ export const spotOf = (room: Room): Option.Option<Spot> =>
 				});
 			}
 
+			if (
+				hearsAlong(room) &&
+				hasListeningPlace(room) &&
+				Option.isNone(room.sentence)
+			) {
+				return Option.some({ sentence: null, time: room.time, page: null });
+			}
+
 			return Option.map(room.sentence, (sentence) => ({
 				sentence,
-				time: null,
+				time: hasListeningPlace(room) ? room.time : null,
 				page: null,
 			}));
 		},
@@ -327,6 +397,28 @@ export const spotOf = (room: Room): Option.Option<Spot> =>
 		Unmade: () => Option.none(),
 		Failed: () => Option.none(),
 	});
+
+const sameTime = (room: Room, spot: Spot, place: KeptPlace): boolean => {
+	if (spot.sentence === null) {
+		return spot.time === place.time;
+	}
+
+	if (
+		spot.time === null ||
+		place.time === null ||
+		!Book.guards.Open(room.book)
+	) {
+		return true;
+	}
+
+	const aligned = alignedOf(room.book.timeline);
+
+	return (
+		Math.abs(spot.time - place.time) <= 1 ||
+		!matchesTime(aligned, spot.sentence, spot.time) ||
+		!matchesTime(aligned, spot.sentence, place.time)
+	);
+};
 
 export const isElsewhere = (room: Room, place: KeptPlace): boolean =>
 	Option.match(room.kept, {
@@ -337,7 +429,7 @@ export const isElsewhere = (room: Room, place: KeptPlace): boolean =>
 		spotOf(room),
 		(spot) =>
 			spot.sentence === place.sentence &&
-			spot.time === place.time &&
+			sameTime(room, spot, place) &&
 			spot.page === place.page
 	);
 
@@ -353,14 +445,17 @@ export const entryOf = (hub: HubShared, work: string): Option.Option<Entry> => {
 		if (meta !== undefined) {
 			return Option.some({
 				title: meta.title,
-				author: meta.byline ?? meta.source ?? "",
+				author: creditOf(meta),
 			});
 		}
 
 		const kept = hub.copies[work];
 
 		if (kept !== undefined) {
-			return Option.some({ title: kept.title, author: kept.author });
+			return Option.some({
+				title: kept.title,
+				author: sourceNameOf(kept.author) ?? "",
+			});
 		}
 
 		return Option.exists(hub.imports, ({ items }) => items[work] !== undefined)
@@ -462,6 +557,10 @@ export const learnedOn = (
 	isNewerThanOwn(hub, work, place) ? Option.some(place) : placeOn(hub, work);
 
 export const keep = (room: Room, spot: Spot, at: number): Step => {
+	if (!room.knowsPlace) {
+		return [room, []];
+	}
+
 	const place: PlaceAt = { ...spot, progress: progressOf(room, spot), at };
 
 	return [

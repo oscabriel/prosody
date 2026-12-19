@@ -92,6 +92,7 @@ export default defineConfig(({ mode }) => {
 			"/catalogue": { target: api },
 			"/imports": { target: api },
 			"/private": { target: api },
+			"/speech": { target: api },
 		},
 	};
 

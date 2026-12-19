@@ -38,6 +38,7 @@ import {
 	RoomReport,
 } from "../src/HubContract.ts";
 import { ImportApiError } from "../src/ImportApi.ts";
+import { creditOf, sourceNameOf } from "../src/ImportSource.ts";
 import { App } from "../src/Main.ts";
 import { AuthState, Book, DeviceCopy } from "../src/Model.ts";
 import type { AuthUser, Flags, Me } from "../src/Model.ts";
@@ -792,6 +793,24 @@ describe("account isolation and offline cache scoping", () => {
 });
 
 describe("private reading room metadata", () => {
+	it("keeps article paths and queries out of player credits and older offline copies", () => {
+		const source = "https://www.river.example/walking?token=secret";
+
+		const hub = hubSharedAs(readerBea, {
+			importMeta: { [ESSAY_WORK]: { ...ESSAY_META, byline: null, source } },
+			copies: {
+				[ESSAY_ID]: { title: ESSAY_META.title, author: source, bytes: 5 },
+			},
+		});
+
+		for (const model of [hub, { ...hub, importMeta: {} }]) {
+			assert.deepStrictEqual(
+				entryOf(model, ESSAY_ID),
+				Option.some({ title: ESSAY_META.title, author: "river.example" })
+			);
+		}
+	});
+
 	it("leaves the room when another device removes its import", () => {
 		const was = hubSharedAs(readerBea, {
 			imports: Option.some({ items: { [ESSAY_WORK]: ESSAY_ENTRY } }),
@@ -882,6 +901,7 @@ it.layer(
 					.expect(HtmlLocator.role("heading", { name: "Add to Prosody" }))
 					.toExist();
 
+				yield* play.click(HtmlLocator.role("button", { name: "Text or file" }));
 				yield* play.type(
 					HtmlLocator.label("Text or Markdown"),
 					"# On Walking Far\n\nWalking clears the mind."
@@ -920,6 +940,9 @@ it.layer(
 				yield* remountedSameSession.click(
 					HtmlLocator.role("button", { name: "Add to Prosody" })
 				);
+				yield* remountedSameSession.click(
+					HtmlLocator.role("button", { name: "Text or file" })
+				);
 				yield* remountedSameSession.type(
 					HtmlLocator.label("Text or Markdown"),
 					"Another essay after returning from a room."
@@ -954,6 +977,7 @@ it.layer(
 			const play = yield* HtmlPlay.make(seededShelfOf(), {});
 
 			yield* play.click(HtmlLocator.role("button", { name: "Add to Prosody" }));
+			yield* play.click(HtmlLocator.role("button", { name: "Text or file" }));
 			yield* play.type(
 				HtmlLocator.label("Text or Markdown"),
 				"Draft paragraph worth keeping."
@@ -968,6 +992,146 @@ it.layer(
 				.toExist();
 		})
 	);
+});
+
+const ARTICLE_LINK = "https://www.river.example/walking?token=1";
+
+const STAGED_ARTICLE: StagedImport = {
+	...STAGED_ESSAY,
+	format: "html",
+	preview: {
+		...STAGED_ESSAY.preview,
+		source: ARTICLE_LINK,
+		format: "html",
+		images: 2,
+		missingImages: 1,
+	},
+};
+
+const capturedLinks: Array<string> = [];
+
+const capturedKeys: Array<string> = [];
+
+it.layer(
+	appTestLayers({
+		url: "/",
+		reader: {
+			perform: (command, commandId) => {
+				savedCommands.push(command.tag);
+
+				return outcomeOfCall(command, commandId, Effect.succeed(RECEIPT));
+			},
+		},
+		imports: {
+			capture: ({ url, retryKey }) =>
+				Effect.suspend(() => {
+					capturedLinks.push(url);
+					capturedKeys.push(retryKey);
+
+					return url.includes("locked")
+						? Effect.fail(
+								new ImportApiError({
+									reason: "That page asks for an account or a subscription.",
+									status: 422,
+								})
+							)
+						: Effect.succeed(STAGED_ARTICLE);
+				}),
+		},
+	}),
+	{ buildPerTest: true }
+)("saving an article from a link", (test) => {
+	test.effect("previews the article and its source before saving", () =>
+		Effect.gen(function* () {
+			savedCommands.length = 0;
+			capturedLinks.length = 0;
+
+			const play = yield* HtmlPlay.make(seededShelfOf(), {});
+
+			yield* play.click(HtmlLocator.role("button", { name: "Add to Prosody" }));
+			yield* play.click(HtmlLocator.role("button", { name: "Preview" }));
+			yield* play
+				.expect(HtmlLocator.role("alert"))
+				.toHaveText("Paste a link first.");
+
+			yield* play.type(
+				HtmlLocator.label("Article link"),
+				"www.river.example/walking?token=1"
+			);
+			yield* play.click(HtmlLocator.role("button", { name: "Preview" }));
+
+			assert.deepStrictEqual(capturedLinks, [ARTICLE_LINK]);
+
+			yield* play
+				.expect(HtmlLocator.role("heading", { name: "Review before saving" }))
+				.toExist();
+			yield* play
+				.expect(HtmlLocator.role("link", { name: "river.example" }))
+				.toExist();
+			yield* play
+				.expect(Locator.text("3 sentences · 2 images · Private to you"))
+				.toExist();
+			yield* play
+				.expect(
+					Locator.text(
+						"1 image could not be saved. Any caption or description is kept."
+					)
+				)
+				.toExist();
+			assert.deepStrictEqual(savedCommands, []);
+
+			yield* play.click(HtmlLocator.role("button", { name: "Save to shelf" }));
+
+			assert.deepStrictEqual(savedCommands, ["SaveImport"]);
+		})
+	);
+
+	test.effect("offers pasting when a link fails and keeps its address", () =>
+		Effect.gen(function* () {
+			capturedKeys.length = 0;
+
+			const play = yield* HtmlPlay.make(seededShelfOf(), {});
+
+			yield* play.click(HtmlLocator.role("button", { name: "Add to Prosody" }));
+			yield* play.type(
+				HtmlLocator.label("Article link"),
+				"https://locked.example/a"
+			);
+			yield* play.click(HtmlLocator.role("button", { name: "Preview" }));
+			yield* play
+				.expect(HtmlLocator.role("alert"))
+				.toHaveText("That page asks for an account or a subscription.");
+
+			yield* play.click(HtmlLocator.role("button", { name: "Preview" }));
+
+			assert.strictEqual(capturedKeys.length, 2);
+			assert.strictEqual(capturedKeys[0], capturedKeys[1]);
+
+			yield* play.click(
+				HtmlLocator.role("button", { name: "Paste the text instead" })
+			);
+			yield* play.expect(HtmlLocator.label("Text or Markdown")).toExist();
+			yield* play
+				.expect(HtmlLocator.label("Source (optional)"))
+				.toHaveValue("https://locked.example/a");
+			yield* play.expect(HtmlLocator.role("alert")).toBeAbsent();
+		})
+	);
+});
+
+describe("naming where an import came from", () => {
+	it("shows the site for a link and leaves other sources as written", () => {
+		const source = "https://www.river.example/walking?token=secret";
+
+		assert.strictEqual(sourceNameOf(source), "river.example");
+		assert.strictEqual(sourceNameOf("Field Notes"), "Field Notes");
+		assert.isNull(sourceNameOf(null));
+		assert.strictEqual(creditOf({ byline: null, source }), "river.example");
+		assert.strictEqual(
+			creditOf({ byline: "Clara Reed", source }),
+			"Clara Reed"
+		);
+	});
 });
 
 const removedCommands: Array<string> = [];

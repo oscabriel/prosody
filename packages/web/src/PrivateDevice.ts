@@ -3,13 +3,15 @@ import type { ReaderId } from "@prosody/domain/Reader.id";
 import { Clock, Effect, Option } from "effect";
 
 import { forgetLastRoom, savedLastRoom } from "./Appearance.ts";
-import { isPrivateCache, privateCacheOwner } from "./OnDevice.ts";
+import {
+	ACTIVE_READER_KEY,
+	APP_CACHE,
+	isPrivateCache,
+	privateCacheOwner,
+	speechCacheOwner,
+} from "./OnDevice.ts";
 
 export const AUTH_STORAGE_SIGNAL = "prosody:auth-signal";
-
-const APP_CACHE = "app";
-
-const ACTIVE_READER_KEY = "/_prosody_active_reader";
 
 type WorkerSignal = "prosody:clear-private" | `prosody:reader:${string}`;
 
@@ -85,6 +87,8 @@ export const clearPrivateDeviceData = (
 	keepReader?: ReaderId
 ): Effect.Effect<void> =>
 	Effect.gen(function* () {
+		yield* persistWorkerReader(keepReader ?? null);
+
 		const names = yield* Effect.tryPromise({
 			try: async () => await caches.keys(),
 			catch: () => "unavailable",
@@ -95,7 +99,7 @@ export const clearPrivateDeviceData = (
 				continue;
 			}
 
-			const owner = privateCacheOwner(name);
+			const owner = privateCacheOwner(name) ?? speechCacheOwner(name);
 
 			if (
 				keepReader === undefined ||
@@ -115,7 +119,6 @@ export const clearPrivateDeviceData = (
 			yield* forgetLastRoom;
 		}
 
-		yield* persistWorkerReader(keepReader ?? null);
 		yield* postToWorker(
 			keepReader === undefined
 				? "prosody:clear-private"

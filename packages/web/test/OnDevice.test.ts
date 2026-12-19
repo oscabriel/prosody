@@ -12,6 +12,9 @@ import {
 	recordOf,
 	sizeIn,
 	sliceOf,
+	speechCacheOf,
+	speechCacheOwner,
+	speechPathOf,
 	workOfCache,
 } from "../src/OnDevice.ts";
 
@@ -97,5 +100,38 @@ describe("a copy on the device", () => {
 		expect(cacheFor(work, "u-ada")).toBe(privateCacheOf("u-ada", work));
 		expect(cacheFor("w-0123456789ab", "u-ada")).toBe("copy-w-0123456789ab");
 		expect(isPrivateCache("copy-w-0123456789ab")).toBeFalsy();
+	});
+
+	it("scopes speech caches by reader, work and version", () => {
+		const version = "0123456789abcdef";
+		const works = ["w-0123456789ab", "w-p0123456789ab"];
+		const names = works.map((work) => speechCacheOf("u-ada", work, version));
+
+		expect(names.every(isPrivateCache)).toBeTruthy();
+		expect(names.map(speechCacheOwner)).toStrictEqual(
+			works.map((work) => ({ reader: "u-ada", work, version }))
+		);
+		expect(names.map(privateCacheOwner)).toStrictEqual([undefined, undefined]);
+		expect(names.map(workOfCache)).toStrictEqual([undefined, undefined]);
+		expect(
+			speechCacheOwner(privateCacheOf("u-ada", "w-p0123456789ab"))
+		).toBeUndefined();
+	});
+
+	it("reads only the speech files it knows from a path", () => {
+		const work = "w-p0123456789ab";
+		const version = "0123456789abcdef";
+
+		expect(speechPathOf(`/speech/${work}`)).toStrictEqual({
+			work,
+			version: undefined,
+		});
+		expect(speechPathOf(`/speech/${work}/${version}/voice.m4a`)).toStrictEqual({
+			work,
+			version,
+		});
+		expect(
+			speechPathOf(`/speech/${work}/${version}/meta.json`)
+		).toBeUndefined();
 	});
 });

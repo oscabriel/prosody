@@ -20,7 +20,15 @@ Prosody uses a small, consistent vocabulary throughout the app and these docs. T
 | Edition alone | The single edition used when a work is not a pair: text first, otherwise pages, otherwise audio. |
 | Library | Your book folders on the host (`ebooks/` and `audiobooks/`, by author and title). |
 | Shelfmark | A work's `<Author>/<Title>` folder path in the library. |
-| Shelf | Every catalogued work in your library, as displayed in the app. |
+| Shelf | Your library books and personal imports. |
+
+## Personal imports
+
+| Term | Meaning |
+|---|---|
+| Personal import | An article, note, post or document that only you can open. |
+| Article snapshot | A copy of the article and its available images, saved as they appeared at preview time. |
+| Generated narration | An English voice that the host makes for your account from a personal import or an EPUB without an audiobook. |
 
 ## Syncing and the press
 
@@ -38,6 +46,7 @@ Prosody uses a small, consistent vocabulary throughout the app and these docs. T
 |---|---|
 | Reading room | The screen where you read or listen to a single work. |
 | Place | Where a reader is in a work: a sentence, an audio timestamp or a page number. One per reader per work across all of their devices. |
+| Listening place | The sentence and exact time where you paused. Looking through a book leaves this place alone. |
 | Progress | How far through a work a reader's place is, shown on the shelf as a percentage read. |
 | Nightstand | The works a reader is currently reading, shown newest first at the top of the shelf. |
 | Set aside | Taking a work off the nightstand without finishing it. Your place is kept and reopening it puts it back. |
@@ -45,7 +54,7 @@ Prosody uses a small, consistent vocabulary throughout the app and these docs. T
 | Book menu | The **···** panel in a reading room: finishing, setting aside, keeping on the device and (for admins) realigning or remaking a reading copy. |
 | Sleep timer | A scheduled pause for playback, either after a set number of minutes or at the end of the chapter. |
 | Appearance | Device-local display settings: reading layout (`Pages` or `Scroll`), theme (`Auto`, `Paper`, `Sepia` or `Ink`), font (`Serif` or `Sans`), text alignment, text size, line spacing, column width, focus dimming and PDF page display. Not shared across devices. |
-| Reader | A person with an account in Prosody. Every reader shares the shelf while keeping their own places and nightstand. |
+| Reader | A person with an account in Prosody. Readers share library books. Each reader has their own imports, places and nightstand. |
 | Device | The editable name of a signed-in browser or app session, shown on your nightstand and reading places. |
 | Desk | The admin-only screen where books you want are listed and followed to the shelf. |
 | Author page | The admin-only screen that lists one author's books by series, with buttons to add them to your wants. |

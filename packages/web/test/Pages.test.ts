@@ -8,7 +8,7 @@ import { HubRequest } from "../src/HubContract.ts";
 import type { HubShared } from "../src/HubContract.ts";
 import { announced, nowPlaying } from "../src/LockScreen.ts";
 import { Book } from "../src/Model.ts";
-import { sideOf, turnOf } from "../src/Pages.ts";
+import { sideOf, touchTurnOf, turnOf } from "../src/Pages.ts";
 import { RoomMessage } from "../src/RoomContract.ts";
 import type { Room } from "../src/RoomContract.ts";
 import { updateRoom } from "../src/RoomUpdate.ts";
@@ -166,6 +166,19 @@ describe("a touch on a page", () => {
 	it("turns nothing when it scrolls or drags a little", () => {
 		expect(turnOf({ x: 200, y: 300 }, { x: 230, y: 100 }, page)).toBe("none");
 		expect(turnOf({ x: 200, y: 300 }, { x: 230, y: 300 }, page)).toBe("none");
+	});
+});
+
+describe("a touch on a page of text", () => {
+	it("turns only when it swipes sideways", () => {
+		expect(touchTurnOf({ x: 300, y: 50 }, { x: 200, y: 70 })).toBe("next");
+		expect(touchTurnOf({ x: 200, y: 50 }, { x: 300, y: 30 })).toBe("prev");
+		expect(touchTurnOf({ x: 200, y: 300 }, { x: 230, y: 100 })).toBe("none");
+	});
+
+	it("shows or hides the controls wherever it taps, even at an edge", () => {
+		expect(touchTurnOf({ x: 2, y: 50 }, { x: 2, y: 50 })).toBe("toggle");
+		expect(touchTurnOf({ x: 398, y: 50 }, { x: 397, y: 51 })).toBe("toggle");
 	});
 });
 

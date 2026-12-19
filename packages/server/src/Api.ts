@@ -3,6 +3,7 @@ import * as Cluster from "@alchemy.run/effect-cluster";
 import { BunFileSystem, BunHttpPlatform } from "@effect/platform-bun";
 import { PressApi } from "@prosody/domain/PressApi.api";
 import { ReaderApi } from "@prosody/domain/ReaderApi.api";
+import { ServerHost } from "alchemy/Runtime/ServerHost";
 import { Effect, Layer, Option, Redacted } from "effect";
 import { SecureRandom } from "effect/crypto";
 import {
@@ -36,6 +37,7 @@ import { ImportOwnership, ImportRoutes } from "./ImportRoutes.ts";
 import { OidcClient } from "./Oidc.ts";
 import { isPage, PageImage, servePage } from "./Page.ts";
 import { PressImportClient, ReaderCleanup } from "./PressImporter.ts";
+import { PressSpeech } from "./PressSpeech.ts";
 import ProsodyLive, { Database } from "./ProsodyLive.ts";
 import {
 	isEarlyData,
@@ -47,6 +49,7 @@ import {
 	tooEarly,
 } from "./Session.ts";
 import { sourceFingerprint } from "./Source.ts";
+import { SpeechRoutes } from "./SpeechRoutes.ts";
 
 const healthy = HttpServerResponse.text("ok", {
 	status: 200,
@@ -54,7 +57,7 @@ const healthy = HttpServerResponse.text("ok", {
 });
 
 const AuthLive = AuthRoutes.layer.pipe(
-	Layer.provide(ReaderCleanup.layer),
+	Layer.provideMerge(ReaderCleanup.layer),
 	Layer.provideMerge(PressImportClient.layer),
 	Layer.provideMerge(Sessions.layer),
 	Layer.provideMerge(Layer.mergeAll(AuthStore.layer, OidcClient.layer)),
@@ -72,8 +75,100 @@ const RuntimeLive = Layer.mergeAll(
 		Layer.provide(FetchHttpClient.layer)
 	),
 	ImportRoutes.layer.pipe(Layer.provide(ImportOwnership.layer)),
+	SpeechRoutes.layer.pipe(
+		Layer.provide([ImportOwnership.layer, PressSpeech.layer]),
+		Layer.provide(FetchHttpClient.layer)
+	),
 	SessionLive
 ).pipe(Layer.provideMerge(Layer.mergeAll(AuthLive, ProsodyLive)));
+
+const serve = Effect.gen(function* () {
+	const reader = yield* ReaderApi;
+	const press = yield* PressApi;
+	const plain = yield* plainFetch;
+	const auth = yield* AuthRoutes;
+	const catalogue = yield* CatalogueRoutes;
+	const imports = yield* ImportRoutes;
+	const speech = yield* SpeechRoutes;
+	const sessions = yield* Sessions;
+	const cleanup = yield* ReaderCleanup;
+	const host = yield* ServerHost;
+
+	yield* host.run(Effect.forever(cleanup.round));
+
+	return {
+		fetch: Effect.gen(function* () {
+			const request = yield* HttpServerRequest.HttpServerRequest;
+			const path = new URL(request.url, "http://localhost").pathname;
+
+			if (isEarlyData(request.method, request.headers)) {
+				return tooEarly;
+			}
+
+			if (path === "/health") {
+				return healthy;
+			}
+
+			if (path === "/auth" || path.startsWith("/auth/")) {
+				return yield* auth.fetch;
+			}
+
+			if (path === "/catalogue" || path.startsWith("/catalogue/")) {
+				return yield* catalogue.fetch;
+			}
+
+			if (
+				path === "/imports" ||
+				path.startsWith("/imports/") ||
+				path.startsWith("/private/")
+			) {
+				return yield* imports.fetch;
+			}
+
+			if (path.startsWith("/speech/")) {
+				return yield* speech.fetch;
+			}
+
+			if (path.startsWith("/api")) {
+				return yield* reader.fetch;
+			}
+
+			if (path.startsWith("/copies/")) {
+				return yield* sessions.authenticate(request.headers).pipe(
+					Effect.flatMap(
+						Option.match({
+							onNone: () => Effect.succeed(signedOut),
+							onSome: () => serveCopy,
+						})
+					),
+					Effect.catchTag("AuthStoreError", () =>
+						Effect.succeed(storeUnavailable)
+					)
+				);
+			}
+
+			if (["GET", "HEAD"].includes(request.method) && isPage(path)) {
+				return yield* servePage;
+			}
+
+			if (path.startsWith("/press")) {
+				const isRelayed = request.headers["x-forwarded-for"] !== undefined;
+
+				return isRelayed
+					? HttpServerResponse.text("Not Found", { status: 404 })
+					: yield* press.fetch;
+			}
+
+			return yield* plain;
+		}).pipe(
+			Effect.provide([
+				BunHttpPlatform.layer,
+				BunFileSystem.layer,
+				SecureRandom.layerWebCrypto,
+			])
+		),
+	};
+});
 
 export default class Api extends Docker.Service<Api>()(
 	"Api",
@@ -127,81 +222,8 @@ export default class Api extends Docker.Service<Api>()(
 		};
 	}).pipe(Effect.provide(Database)),
 	Effect.gen(function* () {
-		const reader = yield* ReaderApi;
-		const press = yield* PressApi;
-		const plain = yield* plainFetch;
-		const auth = yield* AuthRoutes;
-		const catalogue = yield* CatalogueRoutes;
-		const imports = yield* ImportRoutes;
-		const sessions = yield* Sessions;
+		const services = yield* Layer.build(RuntimeLive);
 
-		return {
-			fetch: Effect.gen(function* () {
-				const request = yield* HttpServerRequest.HttpServerRequest;
-				const path = new URL(request.url, "http://localhost").pathname;
-
-				if (isEarlyData(request.method, request.headers)) {
-					return tooEarly;
-				}
-
-				if (path === "/health") {
-					return healthy;
-				}
-
-				if (path === "/auth" || path.startsWith("/auth/")) {
-					return yield* auth.fetch;
-				}
-
-				if (path === "/catalogue" || path.startsWith("/catalogue/")) {
-					return yield* catalogue.fetch;
-				}
-
-				if (
-					path === "/imports" ||
-					path.startsWith("/imports/") ||
-					path.startsWith("/private/")
-				) {
-					return yield* imports.fetch;
-				}
-
-				if (path.startsWith("/api")) {
-					return yield* reader.fetch;
-				}
-
-				if (path.startsWith("/copies/")) {
-					return yield* sessions.authenticate(request.headers).pipe(
-						Effect.flatMap(
-							Option.match({
-								onNone: () => Effect.succeed(signedOut),
-								onSome: () => serveCopy,
-							})
-						),
-						Effect.catchTag("AuthStoreError", () =>
-							Effect.succeed(storeUnavailable)
-						)
-					);
-				}
-
-				if (["GET", "HEAD"].includes(request.method) && isPage(path)) {
-					return yield* servePage;
-				}
-
-				if (path.startsWith("/press")) {
-					const isRelayed = request.headers["x-forwarded-for"] !== undefined;
-
-					return isRelayed
-						? HttpServerResponse.text("Not Found", { status: 404 })
-						: yield* press.fetch;
-				}
-
-				return yield* plain;
-			}).pipe(
-				Effect.provide([
-					BunHttpPlatform.layer,
-					BunFileSystem.layer,
-					SecureRandom.layerWebCrypto,
-				])
-			),
-		};
-	}).pipe(Effect.provide(RuntimeLive))
+		return yield* Effect.provideContext(serve, services);
+	})
 ) {}

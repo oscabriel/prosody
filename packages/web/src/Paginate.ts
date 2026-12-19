@@ -2,15 +2,32 @@ import { Effect, Queue, Schema, Stream } from "effect";
 import { Mount } from "effect/ui";
 
 import {
+	EDGE_TURN,
+	isOnControl,
+	isSelecting,
+	isTouchOf,
+	isZoomed,
+	swipeOf,
+	tapsOn,
+} from "./Gestures.ts";
+import type { Point } from "./Gestures.ts";
+import {
 	countOf,
 	firstShownIn,
 	isShownIn,
+	nearestShownIn,
 	pageNow,
 	pageOf,
 	pagerIn,
 } from "./Pager.ts";
 import type { Pager } from "./Pager.ts";
-import { edgesOn, turnOf } from "./Pages.ts";
+import {
+	EDGE_ATTRIBUTE,
+	edgesOn,
+	sideOf,
+	touchTurnOf,
+	turnOf,
+} from "./Pages.ts";
 import type { Turn } from "./Pages.ts";
 import { RoomMessage } from "./RoomContract.ts";
 
@@ -18,14 +35,9 @@ const SETTLE = 600;
 
 const RESUME = 150;
 
-const TWICE = 300;
-
 const NEAR = 32;
 
 const SPANS = 'span[id^="ps-"]';
-
-const CONTROLS =
-	'button, a[href], input, select, textarea, label, details, summary, [role="button"], [contenteditable]';
 
 const WATCHED = [
 	"data-page",
@@ -38,17 +50,8 @@ const WATCHED = [
 	"data-following",
 ];
 
-interface Synced {
-	isSynced: boolean;
-}
-
-interface Point {
-	readonly x: number;
-	readonly y: number;
-}
-
-interface Tap extends Point {
-	readonly at: number;
+interface Tapping {
+	playsOnTap: boolean;
 }
 
 interface Paging {
@@ -61,22 +64,11 @@ interface Paging {
 	frame: number;
 	settle: number;
 	resume: number;
-	toggle: number;
-	tap: Tap | undefined;
 	down: Point | undefined;
 	touch: Point | undefined;
 	articles: number;
 	wasSelecting: boolean;
-	pressedAt: number;
 }
-
-const isSelecting = (): boolean =>
-	(window.getSelection()?.toString() ?? "").trim() !== "";
-
-const isZoomed = (): boolean => (window.visualViewport?.scale ?? 1) > 1;
-
-const isOnControl = (target: EventTarget | null): boolean =>
-	target instanceof Element && target.closest(CONTROLS) !== null;
 
 const spanAt = (target: EventTarget | null): string | undefined => {
 	const span = target instanceof Element ? target.closest(SPANS) : null;
@@ -127,9 +119,18 @@ export const landingPage = (
 const markedId = (pager: Pager) =>
 	markedIn(pager, "found")?.id ?? markedIn(pager, "sentence")?.id ?? "";
 
+const held = (event: MouseEvent): void => {
+	if (
+		event.target instanceof Element &&
+		event.target.closest(EDGE_TURN) !== null
+	) {
+		event.preventDefault();
+	}
+};
+
 const start = (
 	element: HTMLElement,
-	synced: Synced,
+	tapping: Tapping,
 	send: (message: RoomMessage) => void
 ): (() => void) => {
 	const state: Paging = {
@@ -142,13 +143,10 @@ const start = (
 		frame: 0,
 		settle: 0,
 		resume: 0,
-		toggle: 0,
-		tap: undefined,
 		down: undefined,
 		touch: undefined,
 		articles: 0,
 		wasSelecting: false,
-		pressedAt: 0,
 	};
 
 	const settled = (): void => {
@@ -176,7 +174,6 @@ const start = (
 
 		if (
 			pager !== undefined &&
-			pager.viewport.dataset.playing === "true" &&
 			pager.viewport.dataset.following === "false" &&
 			isMarkedShown(pager, "sentence")
 		) {
@@ -288,6 +285,8 @@ const start = (
 
 		if (count !== Number(viewport.dataset.count)) {
 			send(RoomMessage.CountedPages({ count }));
+
+			return;
 		}
 
 		watch(pager, isNew);
@@ -299,50 +298,22 @@ const start = (
 		}
 	};
 
-	const turn = (turned: Turn, at: Point, target: EventTarget | null): void => {
-		if (turned === "none") {
-			return;
-		}
-
-		if (turned !== "toggle") {
+	const turn = (turned: Turn): void => {
+		if (turned === "toggle") {
+			send(RoomMessage.ToggledChrome());
+		} else if (turned !== "none") {
 			send(RoomMessage.TurnedTextPage({ by: turned === "next" ? 1 : -1 }));
-
-			return;
 		}
+	};
 
-		if (!synced.isSynced) {
-			send(RoomMessage.ToggledChrome());
+	const swept = (from: Point, to: Point, isTouch: boolean): void => {
+		const swipe = swipeOf(from, to);
 
-			return;
+		if (swipe === "prev" || swipe === "next") {
+			turn(swipe);
+		} else if (swipe !== "none" && isTouch) {
+			send(RoomMessage.SetChromeHidden({ hidden: swipe === "up" }));
 		}
-
-		const now = performance.now();
-		const last = state.tap;
-
-		if (
-			last !== undefined &&
-			now - last.at < TWICE &&
-			Math.hypot(at.x - last.x, at.y - last.y) < NEAR
-		) {
-			window.clearTimeout(state.toggle);
-			state.tap = undefined;
-
-			const id = spanAt(target);
-
-			if (id !== undefined) {
-				state.pressedAt = now;
-				send(RoomMessage.PressedSentence({ id, at: Date.now() }));
-			}
-
-			return;
-		}
-
-		state.tap = { ...at, at: now };
-		window.clearTimeout(state.toggle);
-		state.toggle = window.setTimeout(() => {
-			state.tap = undefined;
-			send(RoomMessage.ToggledChrome());
-		}, TWICE);
 	};
 
 	const sheet = () => {
@@ -355,13 +326,17 @@ const start = (
 		from: Point,
 		to: Point,
 		target: EventTarget | null,
-		isSelected: boolean
+		isTouch: boolean
 	): void => {
-		if (isOnControl(target) || isSelected) {
+		if (isOnControl(target, isTouch)) {
 			return;
 		}
 
-		turn(turnOf(from, to, sheet()), to, target);
+		if (tapping.playsOnTap) {
+			swept(from, to, isTouch);
+		} else {
+			turn(isTouch ? touchTurnOf(from, to) : turnOf(from, to, sheet()));
+		}
 	};
 
 	const pressed = (event: PointerEvent): void => {
@@ -370,6 +345,10 @@ const start = (
 			event.pointerType === "mouse" && event.button === 0
 				? { x: event.clientX, y: event.clientY }
 				: undefined;
+
+		if (isTouchOf(event.pointerType)) {
+			element.removeAttribute(EDGE_ATTRIBUTE);
+		}
 	};
 
 	const lifted = (event: PointerEvent): void => {
@@ -381,39 +360,19 @@ const start = (
 			const to = { x: event.clientX, y: event.clientY };
 			const isDragged = Math.hypot(to.x - from.x, to.y - from.y) >= NEAR;
 
-			released(
-				from,
-				to,
-				event.target,
-				state.wasSelecting || (isDragged && isSelecting())
-			);
+			if (!state.wasSelecting && !(isDragged && isSelecting())) {
+				released(from, to, event.target, false);
+			}
 		}
 	};
 
 	const doubled = (event: MouseEvent): void => {
-		if (isOnControl(event.target)) {
-			return;
-		}
-
-		const id = spanAt(event.target);
-		const at = { x: event.clientX, y: event.clientY };
-
-		if (turnOf(at, at, sheet()) !== "toggle") {
+		if (
+			!tapping.playsOnTap &&
+			!isOnControl(event.target, false) &&
+			sideOf(event.clientX, sheet()) !== "middle"
+		) {
 			window.getSelection()?.removeAllRanges();
-
-			return;
-		}
-
-		if (!synced.isSynced || id === undefined) {
-			return;
-		}
-
-		window.getSelection()?.removeAllRanges();
-		window.clearTimeout(state.toggle);
-		state.tap = undefined;
-
-		if (performance.now() - state.pressedAt > TWICE) {
-			send(RoomMessage.PressedSentence({ id, at: Date.now() }));
 		}
 	};
 
@@ -432,14 +391,23 @@ const start = (
 
 		state.touch = undefined;
 
-		if (from !== undefined && touch !== undefined && !isZoomed()) {
+		if (
+			from !== undefined &&
+			touch !== undefined &&
+			!isZoomed() &&
+			!isSelecting()
+		) {
 			released(
 				from,
 				{ x: touch.clientX, y: touch.clientY },
 				event.target,
-				isSelecting()
+				true
 			);
 		}
+	};
+
+	const touchLeft = (): void => {
+		state.touch = undefined;
 	};
 
 	const focused = (event: FocusEvent): void => {
@@ -459,8 +427,26 @@ const start = (
 					page: pageOf(pager, target),
 				})
 			);
+
+			if (tapping.playsOnTap) {
+				send(RoomMessage.YieldedFollow());
+			}
 		}
 	};
+
+	const stopTaps = tapsOn(
+		element,
+		(tap) => {
+			const pager = pagerIn(element);
+
+			return tapping.playsOnTap && pager !== undefined
+				? (spanAt(tap.target) ?? nearestShownIn(pager, tap) ?? "")
+				: undefined;
+		},
+		(id) => {
+			send(RoomMessage.PressedSentence({ id, at: Date.now() }));
+		}
+	);
 
 	const mutations = new MutationObserver(later);
 	const sizes = new ResizeObserver(later);
@@ -478,10 +464,12 @@ const start = (
 		later();
 	};
 
+	element.addEventListener("mousedown", held);
 	element.addEventListener("pointerdown", pressed);
 	element.addEventListener("pointerup", lifted);
 	element.addEventListener("touchstart", touchStarted, { passive: true });
 	element.addEventListener("touchend", touchEnded, { passive: true });
+	element.addEventListener("touchcancel", touchLeft, { passive: true });
 	element.addEventListener("dblclick", doubled);
 	element.addEventListener("focusin", focused);
 	element.addEventListener("scroll", scrolled, { capture: true });
@@ -493,10 +481,12 @@ const start = (
 	return () => {
 		mutations.disconnect();
 		sizes.disconnect();
+		element.removeEventListener("mousedown", held);
 		element.removeEventListener("pointerdown", pressed);
 		element.removeEventListener("pointerup", lifted);
 		element.removeEventListener("touchstart", touchStarted);
 		element.removeEventListener("touchend", touchEnded);
+		element.removeEventListener("touchcancel", touchLeft);
 		element.removeEventListener("dblclick", doubled);
 		element.removeEventListener("focusin", focused);
 		element.removeEventListener("scroll", scrolled, { capture: true });
@@ -505,18 +495,18 @@ const start = (
 		window.cancelAnimationFrame(state.frame);
 		window.clearTimeout(state.settle);
 		window.clearTimeout(state.resume);
-		window.clearTimeout(state.toggle);
+		stopTaps();
 	};
 };
 
 const paging = (
 	canvas: HTMLElement,
-	synced: Synced
+	tapping: Tapping
 ): Stream.Stream<RoomMessage> =>
 	Stream.callback<RoomMessage>((queue) =>
 		Effect.acquireRelease(
 			Effect.sync(() =>
-				start(canvas, synced, (message) => {
+				start(canvas, tapping, (message) => {
 					Queue.offerUnsafe(queue, message);
 				})
 			),
@@ -526,25 +516,25 @@ const paging = (
 
 export const Paginate = Mount.makeStream(
 	"Paginate",
-	{ args: { isSynced: Schema.Boolean } },
+	{ args: { playsOnTap: Schema.Boolean } },
 	(canvas: HTMLElement, args, changes): Stream.Stream<RoomMessage> => {
 		if (!(canvas instanceof HTMLElement)) {
 			return Stream.empty;
 		}
 
-		const synced: Synced = { isSynced: args.isSynced };
+		const tapping: Tapping = { playsOnTap: args.playsOnTap };
 
 		const followed = changes.pipe(
-			Stream.tap(({ isSynced }) =>
+			Stream.tap(({ playsOnTap }) =>
 				Effect.sync(() => {
-					synced.isSynced = isSynced;
+					tapping.playsOnTap = playsOnTap;
 				})
 			),
 			Stream.drain
 		);
 
 		return Stream.mergeAll(
-			[paging(canvas, synced), edgesOn(canvas), followed],
+			[paging(canvas, tapping), edgesOn(canvas), followed],
 			{
 				concurrency: "unbounded",
 			}

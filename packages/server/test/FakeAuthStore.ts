@@ -49,6 +49,7 @@ const makeFake = () => {
 	const invites = new Map<string, FakeInvite>();
 	const states = new Map<string, OidcState>();
 	const codes = new Map<string, OidcCode>();
+	const cleanups = new Set<ReaderId>();
 	let made = 0;
 
 	const mint = () => {
@@ -235,6 +236,7 @@ const makeFake = () => {
 				}
 
 				users.delete(id);
+				cleanups.add(id);
 
 				for (const [key, session] of sessions) {
 					if (session.userId === id) {
@@ -243,6 +245,11 @@ const makeFake = () => {
 				}
 
 				return yield* Effect.void;
+			}),
+		pendingCleanups: Effect.sync(() => [...cleanups]),
+		finishCleanup: (reader) =>
+			Effect.sync(() => {
+				cleanups.delete(reader);
 			}),
 		createSession: ({ userId, deviceName }) =>
 			Effect.gen(function* () {

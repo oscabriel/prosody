@@ -1,3 +1,4 @@
+import { fromArticle } from "@prosody/aligner/Article";
 import { fromMarkdown } from "@prosody/aligner/Markdown";
 import { markDocument } from "@prosody/aligner/MarkedSections";
 import type { MarkedSections } from "@prosody/aligner/MarkedSections";
@@ -17,20 +18,27 @@ import {
 	ImportPreview,
 	MAX_HOST_PRIVATE_BYTES,
 	MAX_IMPORT_BYTES,
+	MAX_IMPORT_IMAGE_BYTES,
+	MAX_IMPORT_IMAGES,
+	MAX_IMPORT_IMAGES_BYTES,
 	MAX_READER_PRIVATE_BYTES,
+	MAX_SOURCE_LENGTH,
 } from "@prosody/domain/Import/ImportMeta";
 import type {
+	ImportImage,
 	StagedImport,
 	StageImportRequest,
 } from "@prosody/domain/Import/ImportMeta";
 import { ReaderId } from "@prosody/domain/Reader.id";
 import { Contents } from "@prosody/domain/Reading/Copy";
+import { imageHeaderOf } from "@prosody/server/ImageHeader";
 import {
 	Clock,
 	Context,
 	Effect,
 	FileSystem,
 	Layer,
+	Match,
 	Option,
 	Path,
 	RcMap,
@@ -39,6 +47,7 @@ import {
 	Semaphore,
 } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
+import { Base64 } from "effect/encoding";
 
 import { CopiesFolder } from "./ReadingCopies.ts";
 
@@ -82,7 +91,7 @@ export class ImportTooLarge extends Schema.TaggedError<ImportTooLarge>()(
 
 export class InvalidImport extends Schema.TaggedError<InvalidImport>()(
 	"InvalidImport",
-	{ reason: Schema.String }
+	{ reason: Schema.String, cause: Schema.optionalKey(Schema.Defect()) }
 ) {}
 
 export class RetryKeyConflict extends Schema.TaggedError<RetryKeyConflict>()(
@@ -114,6 +123,11 @@ export interface PreparedImport {
 	readonly bytes: number;
 }
 
+const StagedImage = Schema.Struct({
+	path: Schema.String,
+	digest: Schema.String,
+});
+
 const StagedRecord = Schema.Struct({
 	uploadId: Schema.String,
 	reader: ReaderId,
@@ -128,9 +142,15 @@ const StagedRecord = Schema.Struct({
 	source: Schema.NullOr(Schema.String),
 	retryKey: Schema.NullOr(Schema.String),
 	preview: ImportPreview,
+	images: Schema.Array(StagedImage).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed([]))
+	),
+	reserved: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
 	createdAt: Schema.Int,
 	expiresAt: Schema.Int,
 });
+
+type StagedRecord = typeof StagedRecord.Type;
 
 const StagedRecordJson = Schema.fromJsonString(StagedRecord);
 
@@ -172,6 +192,22 @@ const ContentsJson = Schema.fromJsonString(Contents);
 
 const DisplayMetaJson = Schema.fromJsonString(ImportDisplayMeta);
 
+interface Publication {
+	readonly revision: string;
+	readonly originals: ReadonlyMap<string, Uint8Array>;
+	readonly copy: ReadonlyMap<string, Uint8Array>;
+	readonly bytes: number;
+}
+
+const bytesOf = (files: ReadonlyMap<string, Uint8Array>): number =>
+	[...files.values()].reduce((total, file) => total + file.byteLength, 0);
+
+const withOwnDigits = (rest: number, total = rest): number => {
+	const next = rest + String(total).length;
+
+	return next === total ? total : withOwnDigits(rest, next);
+};
+
 const hexOf = (bytes: Uint8Array): string =>
 	Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
@@ -185,8 +221,17 @@ const cleanField = (value: string | null, limit: number): string | null => {
 	return trimmed === "" ? null : trimmed.slice(0, limit);
 };
 
-const excerptOf = (marked: MarkedSections): string => {
+const excerptOf = (
+	marked: MarkedSections,
+	heading: ReadonlyArray<string>
+): string => {
+	const isHeading = (text: string) =>
+		heading.some((line) => line.includes(text));
+
+	const opening = marked.sentences.findIndex(({ text }) => !isHeading(text));
+
 	const joined = marked.sentences
+		.slice(Math.max(0, opening))
 		.slice(0, 6)
 		.map((sentence) => sentence.text)
 		.join(" ")
@@ -206,6 +251,7 @@ const excerptOf = (marked: MarkedSections): string => {
 const buildDocument = (
 	format: ImportFormat,
 	text: string,
+	files: ReadonlyMap<string, Uint8Array>,
 	fields: {
 		readonly title: string | null;
 		readonly byline: string | null;
@@ -220,15 +266,68 @@ const buildDocument = (
 		source: fields.source ?? undefined,
 	};
 
-	return format === "markdown"
-		? fromMarkdown(text, options)
-		: fromPlainText(text, options);
+	return Match.value(format).pipe(
+		Match.when("html", () => fromArticle(text, { ...options, files })),
+		Match.when("markdown", () => fromMarkdown(text, options)),
+		Match.when("text", () => fromPlainText(text, options)),
+		Match.exhaustive
+	);
 };
 
-const extensionOf = (format: ImportFormat): string =>
-	format === "markdown" ? "md" : "txt";
+const EXTENSION: Readonly<Record<ImportFormat, string>> = {
+	html: "html",
+	markdown: "md",
+	text: "txt",
+};
+
+const imagesOf = Effect.fnUntraced(function* (
+	images: ReadonlyArray<ImportImage>
+): Effect.fn.Return<ReadonlyMap<string, Uint8Array>, InvalidImport> {
+	if (images.length > MAX_IMPORT_IMAGES) {
+		return yield* new InvalidImport({ reason: "it has too many images" });
+	}
+
+	const files = new Map<string, Uint8Array>();
+	let total = 0;
+
+	for (const { path, base64 } of images) {
+		const bytes = yield* Effect.fromResult(Base64.decode(base64)).pipe(
+			Effect.mapError(
+				(cause) =>
+					new InvalidImport({ reason: "one of its images is damaged", cause })
+			)
+		);
+
+		const isDeclaredType = Option.exists(
+			imageHeaderOf(bytes),
+			({ extension }) => path.endsWith(`.${extension}`)
+		);
+
+		total += bytes.byteLength;
+
+		if (
+			!isDeclaredType ||
+			files.has(path) ||
+			bytes.byteLength > MAX_IMPORT_IMAGE_BYTES ||
+			total > MAX_IMPORT_IMAGES_BYTES
+		) {
+			return yield* new InvalidImport({
+				reason: "one of its images cannot be saved",
+			});
+		}
+
+		files.set(path, bytes);
+	}
+
+	return files;
+});
 
 const unmade = (reason: string) => Effect.fail(new ImportUnmade({ reason }));
+
+const encoded = <A, I>(schema: Schema.Codec<A, I>, value: A) =>
+	Schema.encodeEffect(schema)(value).pipe(
+		Effect.mapError(({ message }) => new ImportUnmade({ reason: message }))
+	);
 
 export class PersonalImports extends Context.Service<
 	PersonalImports,
@@ -240,7 +339,9 @@ export class PersonalImports extends Context.Service<
 			request: PrepareImportRequest
 		) => Effect.Effect<PreparedImport, ImportUnmade>;
 		readonly reclaim: (request: ReclaimImportRequest) => Effect.Effect<void>;
-		readonly reclaimReader: (reader: ReaderId) => Effect.Effect<void>;
+		readonly reclaimReader: (
+			reader: ReaderId
+		) => Effect.Effect<void, ImportUnmade>;
 		readonly expireAbandoned: Effect.Effect<number>;
 	}
 >()("@prosody/press/PersonalImports", {
@@ -255,6 +356,8 @@ export class PersonalImports extends Context.Service<
 		const turns = yield* RcMap.make({
 			lookup: (_key: string) => Semaphore.make(1),
 		});
+
+		const storage = yield* Semaphore.make(1);
 
 		const cancelled = yield* Ref.make<ReadonlySet<string>>(new Set());
 
@@ -305,24 +408,90 @@ export class PersonalImports extends Context.Service<
 				return total;
 			});
 
-		const readerUsedBytes = (reader: ReaderId) =>
-			Effect.all(
-				[
-					directoryBytes(privateDir("staging", reader)),
-					directoryBytes(privateDir("originals", reader)),
-					directoryBytes(privateDir("copies", reader)),
-				],
-				{ concurrency: 1 }
-			).pipe(Effect.map(([a, b, c]) => a + b + c));
+		const namesIn = (folder: string) =>
+			fs
+				.readDirectory(folder)
+				.pipe(Effect.orElseSucceed((): Array<string> => []));
 
-		const hostUsedBytes = Effect.all(
-			[
-				directoryBytes(privateDir("staging")),
-				directoryBytes(privateDir("originals")),
-				directoryBytes(privateDir("copies")),
-			],
-			{ concurrency: 1 }
-		).pipe(Effect.map(([a, b, c]) => a + b + c));
+		const stagedRecordIn = (folder: string) =>
+			fs
+				.readFileString(path.join(folder, "staged.json"))
+				.pipe(
+					Effect.option,
+					Effect.map(
+						Option.flatMap((json) =>
+							Schema.decodeOption(StagedRecordJson)(json)
+						)
+					)
+				);
+
+		const usedBytes = Effect.fnUntraced(function* (
+			reader: string,
+			except: PersonalWorkId
+		) {
+			const charges = new Map<string, number>();
+
+			for (const area of ["originals", "copies"]) {
+				for (const work of yield* namesIn(privateDir(area, reader))) {
+					charges.set(
+						work,
+						(charges.get(work) ?? 0) +
+							(yield* directoryBytes(privateDir(area, reader, work)))
+					);
+				}
+			}
+
+			for (const uploadId of yield* namesIn(privateDir("staging", reader))) {
+				const folder = privateDir("staging", reader, uploadId);
+
+				const { work, reserved } = Option.getOrElse(
+					yield* stagedRecordIn(folder),
+					() => ({ work: uploadId, reserved: 0 })
+				);
+
+				const held = (charges.get(work) ?? 0) + (yield* directoryBytes(folder));
+
+				charges.set(work, Math.max(held, reserved));
+			}
+
+			charges.delete(except);
+
+			return [...charges.values()].reduce(
+				(total, charge) => total + charge,
+				yield* directoryBytes(privateDir("retries", reader))
+			);
+		});
+
+		const requireRoom = Effect.fnUntraced(function* (
+			reader: ReaderId,
+			work: PersonalWorkId,
+			incoming: number
+		) {
+			if ((yield* usedBytes(reader, work)) + incoming > limits.maxReaderBytes) {
+				return yield* new QuotaExceeded({
+					scope: "reader",
+					limit: limits.maxReaderBytes,
+				});
+			}
+
+			const readers = new Set<string>();
+
+			for (const area of ["staging", "originals", "copies", "retries"]) {
+				for (const name of yield* namesIn(privateDir(area))) {
+					readers.add(name);
+				}
+			}
+
+			let hostUsed = 0;
+
+			for (const name of readers) {
+				hostUsed += yield* usedBytes(name, work);
+			}
+
+			return yield* hostUsed + incoming > limits.maxHostBytes
+				? new QuotaExceeded({ scope: "host", limit: limits.maxHostBytes })
+				: Effect.void;
+		});
 
 		const removeQuietly = (target: string) =>
 			fs.remove(target, { recursive: true, force: true }).pipe(Effect.ignore);
@@ -366,13 +535,7 @@ export class PersonalImports extends Context.Service<
 			for (const uploadId of uploads) {
 				const folder = path.join(readerDir, uploadId);
 
-				const recordText = yield* fs
-					.readFileString(path.join(folder, "staged.json"))
-					.pipe(Effect.option);
-
-				const record = Option.flatMap(recordText, (json) =>
-					Schema.decodeOption(StagedRecordJson)(json)
-				);
+				const record = yield* stagedRecordIn(folder);
 
 				const expired = Option.match(record, {
 					onNone: () => true,
@@ -407,7 +570,10 @@ export class PersonalImports extends Context.Service<
 			}
 
 			return removed;
-		}).pipe(Effect.withSpan("PersonalImports.expireAbandoned"));
+		}).pipe(
+			(expiring) => storage.withPermit(expiring),
+			Effect.withSpan("PersonalImports.expireAbandoned")
+		);
 
 		const retryPathOf = Effect.fnUntraced(function* (
 			reader: ReaderId,
@@ -437,6 +603,144 @@ export class PersonalImports extends Context.Service<
 			},
 			Effect.mapError((failed) => new ImportUnmade({ reason: failed.message }))
 		);
+
+		const writeFile = Effect.fnUntraced(
+			function* (target: string, content: Uint8Array) {
+				yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+				yield* fs.writeFile(target, content);
+			},
+			Effect.mapError((failed) => new ImportUnmade({ reason: failed.message }))
+		);
+
+		const publicationOf = Effect.fnUntraced(function* (
+			record: Omit<StagedRecord, "images" | "reserved" | "expiresAt">,
+			sourceBytes: Uint8Array,
+			images: ReadonlyMap<string, Uint8Array>,
+			marked: MarkedSections,
+			updatedAt: number
+		): Effect.fn.Return<Publication, ImportUnmade> {
+			const { work, format, kind, createdAt } = record;
+
+			const revisionInput = [
+				`v1:${format}`,
+				...marked.sentences.map(
+					(sentence) => `${sentence.key}\0${sentence.text}`
+				),
+			].join("\n");
+
+			const revision = `rev-${(yield* sha256Hex(encoder.encode(revisionInput))).slice(0, 16)}`;
+
+			const originals = new Map([
+				[`source.${EXTENSION[format]}`, sourceBytes],
+				...images,
+				[
+					"original.json",
+					encoder.encode(
+						yield* encoded(OriginalRecordJson, {
+							format,
+							kind,
+							bytes: sourceBytes.byteLength,
+							digest: record.digest,
+							createdAt,
+						})
+					),
+				],
+			]);
+
+			const copy = new Map<string, Uint8Array>();
+
+			for (const [sectionPath, markup] of marked.markups) {
+				copy.set(`text/${sectionPath}`, encoder.encode(markup));
+			}
+
+			for (const imagePath of marked.assets) {
+				const image = images.get(imagePath);
+
+				if (image !== undefined) {
+					copy.set(`text/${imagePath}`, image);
+				}
+			}
+
+			copy.set(
+				"sentences.json",
+				encoder.encode(
+					yield* encoded(SentencesRecordJson, {
+						revision,
+						sentences: [...marked.sentences],
+					})
+				)
+			);
+
+			copy.set(
+				"contents.json",
+				encoder.encode(
+					yield* encoded(ContentsJson, {
+						audio: null,
+						sections: [...marked.sections],
+						chapters: [],
+						cover: null,
+						pictures: [],
+						headings: [],
+						assets: [...marked.assets],
+						synced: true,
+					})
+				)
+			);
+
+			const metaOf = (bytes: number) =>
+				Effect.map(
+					encoded(DisplayMetaJson, {
+						work,
+						title: record.preview.title,
+						byline: record.byline,
+						source: record.source,
+						excerpt: record.preview.excerpt,
+						language: record.language,
+						format,
+						kind,
+						revision,
+						sections: marked.sections.length,
+						sentences: marked.sentences.length,
+						bytes,
+						createdAt,
+						updatedAt,
+					}),
+					(json) => encoder.encode(json)
+				);
+
+			const unsized = (yield* metaOf(0)).byteLength - 1;
+			const bytes = withOwnDigits(bytesOf(originals) + bytesOf(copy) + unsized);
+
+			copy.set("meta.json", yield* metaOf(bytes));
+
+			return { revision, originals, copy, bytes };
+		});
+
+		const stagedImagesIn = Effect.fnUntraced(function* (
+			stagingDir: string,
+			images: ReadonlyArray<typeof StagedImage.Type>
+		) {
+			const files = new Map<string, Uint8Array>();
+
+			for (const { path: imagePath, digest: expected } of images) {
+				const bytes = yield* fs.readFile(path.join(stagingDir, imagePath)).pipe(
+					Effect.mapError(
+						(error) =>
+							new ImportUnmade({
+								reason: `staged image missing: ${error.message}`,
+							})
+					)
+				);
+
+				if ((yield* sha256Hex(bytes)) !== expected) {
+					return yield* unmade("staged image failed digest verification");
+				}
+
+				files.set(imagePath, bytes);
+			}
+
+			return files;
+		});
 
 		const randomWorkId = Effect.gen(function* () {
 			const bytes = yield* random.randomBytes(6);
@@ -479,18 +783,18 @@ export class PersonalImports extends Context.Service<
 
 			const requestedTitle = cleanField(request.title, MAX_TITLE);
 			const requestedByline = cleanField(request.byline, MAX_META_FIELD);
-			const requestedSource = cleanField(request.source, MAX_META_FIELD);
+			const requestedSource = cleanField(request.source, MAX_SOURCE_LENGTH);
 
-			const metadataChanged =
+			const contentChanged =
+				held.digest !== payloadDigest ||
 				(requestedTitle !== null && requestedTitle !== held.preview.title) ||
 				requestedByline !== held.preview.byline ||
 				requestedSource !== held.preview.source;
 
 			if (
-				held.digest !== payloadDigest ||
 				held.format !== request.format ||
 				held.kind !== request.kind ||
-				metadataChanged
+				(request.format !== "html" && contentChanged)
 			) {
 				return yield* new RetryKeyConflict({
 					reason: "retry key already used for different content",
@@ -507,6 +811,162 @@ export class PersonalImports extends Context.Service<
 				digest: held.digest,
 				preview: held.preview,
 			});
+		});
+
+		const stillHere = Effect.fnUntraced(function* (reader: ReaderId) {
+			const removed = yield* fs
+				.exists(privateDir("removed", reader))
+				.pipe(
+					Effect.mapError(
+						(error) => new ImportUnmade({ reason: error.message })
+					)
+				);
+
+			return yield* removed
+				? unmade("this reader has been removed")
+				: Effect.void;
+		});
+
+		const admit = Effect.fnUntraced(function* (
+			request: StageImportRequest,
+			payload: Uint8Array
+		): Effect.fn.Return<StagedImport, StageImportError> {
+			const { reader, format, kind } = request;
+
+			yield* stillHere(reader);
+
+			const retryKey = cleanField(request.retryKey, MAX_RETRY_KEY);
+			const payloadDigest = `sha256:${yield* sha256Hex(payload)}`;
+			const now = yield* Clock.currentTimeMillis;
+
+			yield* expireReaderStaging(reader, now);
+
+			if (retryKey !== null) {
+				const reused = yield* reuseRetry(request, retryKey, payloadDigest);
+
+				if (Option.isSome(reused)) {
+					return reused.value;
+				}
+			}
+
+			const title = cleanField(request.title, MAX_TITLE);
+			const byline = cleanField(request.byline, MAX_META_FIELD);
+			const language = cleanField(request.language, 32);
+			const source = cleanField(request.source, MAX_SOURCE_LENGTH);
+			const images = yield* imagesOf(request.images ?? []);
+
+			const document = buildDocument(format, request.text, images, {
+				title,
+				byline,
+				language,
+				source,
+			});
+
+			const marked = markDocument(document);
+
+			if (marked.sentences.length === 0) {
+				return yield* new InvalidImport({
+					reason: "its text has no sentences to read",
+				});
+			}
+
+			const work = yield* randomWorkId;
+			const uploadId = yield* randomUploadId;
+
+			const resolvedTitle =
+				title ?? document.title ?? marked.sections[0]?.title ?? "Untitled";
+
+			const preview: ImportPreview = {
+				title: resolvedTitle.slice(0, MAX_TITLE),
+				byline,
+				source,
+				excerpt: excerptOf(
+					marked,
+					format === "html" ? [resolvedTitle, `By ${byline}`] : []
+				),
+				language,
+				format,
+				kind,
+				sections: marked.sections.length,
+				sentences: marked.sentences.length,
+				images: marked.assets.length,
+				missingImages: Math.max(0, request.missingImages ?? 0),
+			};
+
+			const upload = {
+				uploadId,
+				work,
+				format,
+				kind,
+				bytes: payload.byteLength,
+				digest: payloadDigest,
+				preview,
+			};
+
+			const record = {
+				...upload,
+				reader,
+				title,
+				byline,
+				language,
+				source,
+				retryKey,
+				createdAt: now,
+			};
+
+			const { bytes: reserved } = yield* publicationOf(
+				record,
+				payload,
+				images,
+				marked,
+				now
+			);
+
+			const stagedImages: Array<typeof StagedImage.Type> = [];
+
+			for (const [imagePath, bytes] of images) {
+				stagedImages.push({
+					path: imagePath,
+					digest: yield* sha256Hex(bytes),
+				});
+			}
+
+			const recordJson = yield* encoded(StagedRecordJson, {
+				...record,
+				images: stagedImages,
+				reserved,
+				expiresAt: now + limits.stagingTtlMs,
+			});
+
+			const retryJson =
+				retryKey === null ? "" : yield* encoded(RetryRecordJson, upload);
+
+			const staged =
+				payload.byteLength +
+				bytesOf(images) +
+				encoder.encode(recordJson).byteLength;
+
+			yield* requireRoom(
+				reader,
+				work,
+				Math.max(staged, reserved) + encoder.encode(retryJson).byteLength
+			);
+
+			const stagingDir = privateDir("staging", reader, uploadId);
+
+			yield* writeFile(path.join(stagingDir, "source"), payload);
+
+			for (const [imagePath, bytes] of images) {
+				yield* writeFile(path.join(stagingDir, imagePath), bytes);
+			}
+
+			yield* writeJson(path.join(stagingDir, "staged.json"), recordJson);
+
+			if (retryKey !== null) {
+				yield* writeJson(yield* retryPathOf(reader, retryKey), retryJson);
+			}
+
+			return { ...upload, importId: importOf(reader, work) };
 		});
 
 		const stage = Effect.fn("PersonalImports.stage")(function* (
@@ -527,405 +987,146 @@ export class PersonalImports extends Context.Service<
 				});
 			}
 
-			const retryKey = cleanField(request.retryKey, MAX_RETRY_KEY);
-			const payloadDigest = `sha256:${yield* sha256Hex(payload)}`;
-			const now = yield* Clock.currentTimeMillis;
+			return yield* storage.withPermit(admit(request, payload));
+		});
 
-			yield* expireReaderStaging(request.reader, now);
+		const publish = Effect.fnUntraced(function* (
+			request: PrepareImportRequest
+		): Effect.fn.Return<PreparedImport, ImportUnmade> {
+			const { reader, work, uploadId } = request;
 
-			if (retryKey !== null) {
-				const reused = yield* reuseRetry(request, retryKey, payloadDigest);
+			yield* stillHere(reader);
 
-				if (Option.isSome(reused)) {
-					return reused.value;
-				}
+			if ((yield* Ref.get(cancelled)).has(request.importId)) {
+				return yield* unmade("import was removed before preparation");
 			}
 
-			const title = cleanField(request.title, MAX_TITLE);
-			const byline = cleanField(request.byline, MAX_META_FIELD);
-			const language = cleanField(request.language, 32);
-			const source = cleanField(request.source, MAX_META_FIELD);
+			const stagingDir = privateDir("staging", reader, uploadId);
 
-			const document = buildDocument(request.format, request.text, {
-				title,
-				byline,
-				language,
-				source,
-			});
-
-			const marked = markDocument(document);
-
-			if (marked.sentences.length === 0) {
-				return yield* new InvalidImport({
-					reason: "its text has no sentences to read",
-				});
-			}
-
-			const readerUsed = yield* readerUsedBytes(request.reader);
-
-			if (readerUsed + payload.byteLength > limits.maxReaderBytes) {
-				return yield* new QuotaExceeded({
-					scope: "reader",
-					limit: limits.maxReaderBytes,
-				});
-			}
-
-			const hostUsed = yield* hostUsedBytes;
-
-			if (hostUsed + payload.byteLength > limits.maxHostBytes) {
-				return yield* new QuotaExceeded({
-					scope: "host",
-					limit: limits.maxHostBytes,
-				});
-			}
-
-			const work = yield* randomWorkId;
-			const uploadId = yield* randomUploadId;
-
-			const resolvedTitle =
-				title ?? document.title ?? marked.sections[0]?.title ?? "Untitled";
-
-			const preview: ImportPreview = {
-				title: resolvedTitle.slice(0, MAX_TITLE),
-				byline,
-				source,
-				excerpt: excerptOf(marked),
-				language,
-				format: request.format,
-				kind: request.kind,
-				sections: marked.sections.length,
-				sentences: marked.sentences.length,
-			};
-
-			const stagingDir = privateDir("staging", request.reader, uploadId);
-
-			yield* fs
-				.makeDirectory(stagingDir, { recursive: true })
+			const recordRaw = yield* fs
+				.readFileString(path.join(stagingDir, "staged.json"))
 				.pipe(
 					Effect.mapError(
-						(error) => new ImportUnmade({ reason: error.message })
+						(error) =>
+							new ImportUnmade({
+								reason: `staged upload not found: ${error.message}`,
+							})
 					)
 				);
 
-			yield* fs
-				.writeFile(path.join(stagingDir, "source"), payload)
-				.pipe(
-					Effect.mapError(
-						(error) => new ImportUnmade({ reason: error.message })
-					)
-				);
-
-			const recordJson = yield* Schema.encodeEffect(StagedRecordJson)({
-				uploadId,
-				reader: request.reader,
-				work,
-				format: request.format,
-				kind: request.kind,
-				bytes: payload.byteLength,
-				digest: payloadDigest,
-				title: resolvedTitle,
-				byline,
-				language,
-				source,
-				retryKey,
-				preview,
-				createdAt: now,
-				expiresAt: now + limits.stagingTtlMs,
-			}).pipe(
+			const record = yield* Schema.decodeEffect(StagedRecordJson)(
+				recordRaw
+			).pipe(
 				Effect.mapError((error) => new ImportUnmade({ reason: error.message }))
 			);
 
-			yield* writeJson(path.join(stagingDir, "staged.json"), recordJson);
+			if (
+				record.reader !== reader ||
+				record.work !== work ||
+				record.uploadId !== uploadId ||
+				record.format !== request.format ||
+				record.kind !== request.kind ||
+				record.bytes !== request.bytes ||
+				record.digest !== request.digest
+			) {
+				return yield* unmade("staged upload does not match the request");
+			}
 
-			if (retryKey !== null) {
-				const retryJson = yield* Schema.encodeEffect(RetryRecordJson)({
-					uploadId,
-					work,
-					digest: payloadDigest,
-					format: request.format,
-					kind: request.kind,
-					bytes: payload.byteLength,
-					preview,
-				}).pipe(
+			const sourceBytes = yield* fs
+				.readFile(path.join(stagingDir, "source"))
+				.pipe(
 					Effect.mapError(
-						(error) => new ImportUnmade({ reason: error.message })
+						(error) =>
+							new ImportUnmade({
+								reason: `staged source missing: ${error.message}`,
+							})
 					)
 				);
 
-				yield* writeJson(
-					yield* retryPathOf(request.reader, retryKey),
-					retryJson
+			if (
+				sourceBytes.byteLength !== record.bytes ||
+				`sha256:${yield* sha256Hex(sourceBytes)}` !== record.digest
+			) {
+				return yield* unmade("staged source failed digest verification");
+			}
+
+			const sourceText = new TextDecoder("utf-8", {
+				fatal: true,
+				ignoreBOM: true,
+			}).decode(sourceBytes);
+
+			const images = yield* stagedImagesIn(stagingDir, record.images);
+
+			const marked = markDocument(
+				buildDocument(record.format, sourceText, images, record)
+			);
+
+			if (marked.sentences.length === 0) {
+				return yield* unmade("its text has no sentences to read");
+			}
+
+			const { revision, originals, copy, bytes } = yield* publicationOf(
+				record,
+				sourceBytes,
+				images,
+				marked,
+				yield* Clock.currentTimeMillis
+			);
+
+			if (bytes > record.reserved) {
+				yield* requireRoom(reader, work, bytes).pipe(
+					Effect.catchTag("QuotaExceeded", () =>
+						unmade("there is no room left in private storage")
+					)
 				);
 			}
 
+			const originalDir = privateDir("originals", reader, work);
+			const copyDir = privateDir("copies", reader, work);
+			const buildDir = path.join(copyDir, ".staging");
+
+			for (const [name, content] of originals) {
+				yield* writeFile(path.join(originalDir, name), content);
+			}
+
+			yield* removeQuietly(buildDir);
+
+			for (const [name, content] of copy) {
+				yield* writeFile(path.join(buildDir, name), content);
+			}
+
+			yield* removeQuietly(path.join(copyDir, "text"));
+
+			for (const name of [
+				"text",
+				"sentences.json",
+				"meta.json",
+				"contents.json",
+			]) {
+				yield* fs
+					.rename(path.join(buildDir, name), path.join(copyDir, name))
+					.pipe(
+						Effect.mapError(
+							(error) => new ImportUnmade({ reason: error.message })
+						)
+					);
+			}
+
+			yield* removeQuietly(buildDir);
+			yield* removeQuietly(stagingDir);
+
 			return {
-				uploadId,
-				work,
-				importId: importOf(request.reader, work),
-				format: request.format,
-				kind: request.kind,
-				bytes: payload.byteLength,
-				digest: payloadDigest,
-				preview,
+				revision,
+				sections: marked.sections.length,
+				sentences: marked.sentences.length,
+				bytes,
 			};
 		});
 
-		const prepare = Effect.fn("PersonalImports.prepare")(function* (
-			request: PrepareImportRequest
-		): Effect.fn.Return<PreparedImport, ImportUnmade> {
-			return yield* inTurn(request.importId)(
-				Effect.gen(function* () {
-					if ((yield* Ref.get(cancelled)).has(request.importId)) {
-						return yield* unmade("import was removed before preparation");
-					}
-
-					const stagingDir = privateDir(
-						"staging",
-						request.reader,
-						request.uploadId
-					);
-
-					const recordRaw = yield* fs
-						.readFileString(path.join(stagingDir, "staged.json"))
-						.pipe(
-							Effect.mapError(
-								(error) =>
-									new ImportUnmade({
-										reason: `staged upload not found: ${error.message}`,
-									})
-							)
-						);
-
-					const record = yield* Schema.decodeEffect(StagedRecordJson)(
-						recordRaw
-					).pipe(
-						Effect.mapError(
-							(error) => new ImportUnmade({ reason: error.message })
-						)
-					);
-
-					if (
-						record.reader !== request.reader ||
-						record.work !== request.work ||
-						record.uploadId !== request.uploadId
-					) {
-						return yield* unmade("staged upload does not match the request");
-					}
-
-					const sourceBytes = yield* fs
-						.readFile(path.join(stagingDir, "source"))
-						.pipe(
-							Effect.mapError(
-								(error) =>
-									new ImportUnmade({
-										reason: `staged source missing: ${error.message}`,
-									})
-							)
-						);
-
-					const actualDigest = `sha256:${yield* sha256Hex(sourceBytes)}`;
-
-					if (
-						sourceBytes.byteLength !== request.bytes ||
-						actualDigest !== request.digest
-					) {
-						return yield* unmade("staged source failed digest verification");
-					}
-
-					const sourceText = new TextDecoder("utf-8", { fatal: true }).decode(
-						sourceBytes
-					);
-
-					const document = buildDocument(request.format, sourceText, {
-						title: record.title,
-						byline: record.byline,
-						language: record.language,
-						source: record.source,
-					});
-
-					const marked = markDocument(document);
-
-					if (marked.sentences.length === 0) {
-						return yield* unmade("its text has no sentences to read");
-					}
-
-					const revisionInput = [
-						`v1:${request.format}`,
-						...marked.sentences.map(
-							(sentence) => `${sentence.key}\0${sentence.text}`
-						),
-					].join("\n");
-
-					const revision = `rev-${(yield* sha256Hex(encoder.encode(revisionInput))).slice(0, 16)}`;
-
-					const now = yield* Clock.currentTimeMillis;
-
-					const originalDir = privateDir(
-						"originals",
-						request.reader,
-						request.work
-					);
-
-					yield* fs
-						.makeDirectory(originalDir, { recursive: true })
-						.pipe(
-							Effect.mapError(
-								(error) => new ImportUnmade({ reason: error.message })
-							)
-						);
-
-					yield* fs
-						.writeFile(
-							path.join(originalDir, `source.${extensionOf(request.format)}`),
-							sourceBytes
-						)
-						.pipe(
-							Effect.mapError(
-								(error) => new ImportUnmade({ reason: error.message })
-							)
-						);
-
-					const originalJson = yield* Schema.encodeEffect(OriginalRecordJson)({
-						format: request.format,
-						kind: request.kind,
-						bytes: sourceBytes.byteLength,
-						digest: actualDigest,
-						createdAt: record.createdAt,
-					}).pipe(
-						Effect.mapError(
-							(error) => new ImportUnmade({ reason: error.message })
-						)
-					);
-
-					yield* writeJson(
-						path.join(originalDir, "original.json"),
-						originalJson
-					);
-
-					const copyDir = privateDir("copies", request.reader, request.work);
-					const buildDir = path.join(copyDir, ".staging");
-
-					yield* removeQuietly(buildDir);
-					yield* fs
-						.makeDirectory(path.join(buildDir, "text"), { recursive: true })
-						.pipe(
-							Effect.mapError(
-								(error) => new ImportUnmade({ reason: error.message })
-							)
-						);
-
-					for (const [sectionPath, markup] of marked.markups) {
-						const target = path.join(buildDir, "text", sectionPath);
-
-						yield* fs
-							.makeDirectory(path.dirname(target), { recursive: true })
-							.pipe(
-								Effect.mapError(
-									(error) => new ImportUnmade({ reason: error.message })
-								)
-							);
-
-						yield* fs
-							.writeFileString(target, markup)
-							.pipe(
-								Effect.mapError(
-									(error) => new ImportUnmade({ reason: error.message })
-								)
-							);
-					}
-
-					const sentencesJson = yield* Schema.encodeEffect(SentencesRecordJson)(
-						{
-							revision,
-							sentences: [...marked.sentences],
-						}
-					).pipe(
-						Effect.mapError(
-							(error) => new ImportUnmade({ reason: error.message })
-						)
-					);
-
-					yield* writeJson(
-						path.join(buildDir, "sentences.json"),
-						sentencesJson
-					);
-
-					const copyTextBytes = yield* directoryBytes(buildDir);
-					const totalBytes = sourceBytes.byteLength + copyTextBytes;
-
-					const metaJson = yield* Schema.encodeEffect(DisplayMetaJson)({
-						work: request.work,
-						title: record.preview.title,
-						byline: record.byline,
-						source: record.source,
-						excerpt: record.preview.excerpt,
-						language: record.language,
-						format: request.format,
-						kind: request.kind,
-						revision,
-						sections: marked.sections.length,
-						sentences: marked.sentences.length,
-						bytes: totalBytes,
-						createdAt: record.createdAt,
-						updatedAt: now,
-					}).pipe(
-						Effect.mapError(
-							(error) => new ImportUnmade({ reason: error.message })
-						)
-					);
-
-					yield* writeJson(path.join(buildDir, "meta.json"), metaJson);
-
-					const contentsJson = yield* Schema.encodeEffect(ContentsJson)({
-						audio: null,
-						sections: [...marked.sections],
-						chapters: [],
-						cover: null,
-						pictures: [],
-						headings: [],
-						assets: [...marked.assets],
-						synced: true,
-					}).pipe(
-						Effect.mapError(
-							(error) => new ImportUnmade({ reason: error.message })
-						)
-					);
-
-					yield* writeJson(path.join(buildDir, "contents.json"), contentsJson);
-
-					const liveText = path.join(copyDir, "text");
-
-					yield* removeQuietly(liveText);
-					yield* fs
-						.rename(path.join(buildDir, "text"), liveText)
-						.pipe(
-							Effect.mapError(
-								(error) => new ImportUnmade({ reason: error.message })
-							)
-						);
-
-					for (const name of ["sentences.json", "meta.json", "contents.json"]) {
-						yield* fs
-							.rename(path.join(buildDir, name), path.join(copyDir, name))
-							.pipe(
-								Effect.mapError(
-									(error) => new ImportUnmade({ reason: error.message })
-								)
-							);
-					}
-
-					yield* removeQuietly(buildDir);
-					yield* removeQuietly(stagingDir);
-
-					return {
-						revision,
-						sections: marked.sections.length,
-						sentences: marked.sentences.length,
-						bytes: totalBytes,
-					};
-				})
-			);
-		});
+		const prepare = Effect.fn("PersonalImports.prepare")(
+			(request: PrepareImportRequest) =>
+				inTurn(request.importId)(storage.withPermit(publish(request)))
+		);
 
 		const reclaim = Effect.fn("PersonalImports.reclaim")(function* (
 			request: ReclaimImportRequest
@@ -960,14 +1161,22 @@ export class PersonalImports extends Context.Service<
 			);
 		});
 
-		const reclaimReader = Effect.fn("PersonalImports.reclaimReader")(function* (
-			reader: ReaderId
-		) {
-			yield* removeQuietly(privateDir("copies", reader));
-			yield* removeQuietly(privateDir("originals", reader));
-			yield* removeQuietly(privateDir("staging", reader));
-			yield* removeQuietly(privateDir("retries", reader));
-		});
+		const reclaimReader = Effect.fn("PersonalImports.reclaimReader")(
+			function* (reader: ReaderId) {
+				yield* fs.makeDirectory(privateDir("removed", reader), {
+					recursive: true,
+				});
+
+				for (const area of ["copies", "originals", "staging", "retries"]) {
+					yield* fs.remove(privateDir(area, reader), {
+						recursive: true,
+						force: true,
+					});
+				}
+			},
+			(removal) => storage.withPermit(removal),
+			Effect.mapError((failed) => new ImportUnmade({ reason: failed.message }))
+		);
 
 		return {
 			stage,

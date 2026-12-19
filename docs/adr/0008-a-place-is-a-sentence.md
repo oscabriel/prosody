@@ -4,7 +4,7 @@
 
 `Reading` (`packages/domain/src/Reading/Reading.aggregate.ts`) stores one `KeptPlace` per work (`packages/domain/src/Reading/Sentence.ts`):
 
-- For a pair or a text alone, the locator is `sentence` (`<section path>#<span id>`).
+- For text, the locator is `sentence` (`<section path>#<span id>`). Once the reader listens along, keep `time` in seconds too. Restore that time only if it still falls in the saved sentence on the active timeline. Otherwise start at the sentence ([ADR 0064](0064-browsing-keeps-the-listening-place.md)).
 - For audio alone, it is `time` (seconds).
 - For pages alone, it is `page` (1-based page number).
 
@@ -16,7 +16,7 @@
 
 ## Why
 
-- A sentence id locates the same spot in both the EPUB text and the aligned audio timeline, so reading and listening share one place.
+- A sentence id locates the same spot in both the EPUB text and the aligned audio timeline, so text and audio share one place record.
 - Rejecting older timestamps prevents a device that was offline from overwriting newer progress made on another device.
 - Taking `device` from `Session` ensures a client cannot spoof another device's name in the event log or nightstand.
 

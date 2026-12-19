@@ -51,6 +51,7 @@ import { bookMenuView } from "./Moves.ts";
 import { standingOf } from "./Nightstand.ts";
 import {
 	edgeHintsView,
+	edgeTurnsView,
 	headingAt,
 	jumpView,
 	pageDisplayView,
@@ -59,6 +60,7 @@ import {
 	pagesView,
 } from "./Pages.ts";
 import { Paginate } from "./Paginate.ts";
+import { leavingRoom } from "./Player.ts";
 import { progressOf } from "./Progress.ts";
 import { watchView } from "./Prosody.ts";
 import { Room, RoomMessage, RoomProps } from "./RoomContract.ts";
@@ -78,14 +80,17 @@ import {
 	opening,
 } from "./Rooms.ts";
 import { searchButtonView, searchView } from "./RoomSearch.ts";
+import { speechSubscriptions, tendSpeech } from "./RoomSpeech.ts";
 import { roomSubscriptions } from "./RoomSubscriptions.ts";
 import { hubChanged, seat, updateRoom } from "./RoomUpdate.ts";
 import { shelfPath } from "./Route.ts";
+import { speechCueView, speechLineView } from "./SpeechView.ts";
 import {
 	andThen,
 	chapterOf,
 	commandsIn,
 	entryOf,
+	playsOnTap,
 	requestsIn,
 	spotOf,
 	titleOf,
@@ -105,6 +110,7 @@ import {
 	themeButtonView,
 	userIn,
 } from "./Ui.ts";
+import { hasSpeechCue } from "./Voice.ts";
 
 export const RoomPageProps = RoomProps;
 
@@ -173,6 +179,7 @@ const copyChecks: Stream.Stream<RoomMessage> = Stream.tick(COPY_CHECK).pipe(
 
 const hubSubscriptions = (hub: HubShared, room: Room) => [
 	...roomSubscriptions(room, { appearance: hub.appearance }),
+	...speechSubscriptions(hub, room),
 	placeWatch(hub, room),
 	placeAwaited(hub, room) && placeWait(room),
 	isPreparing(hub, room) && Subscription.make("copyWait", copyChecks),
@@ -196,7 +203,11 @@ const stepped = (
 			: updateRoom(hub, room, message)
 	);
 
-	const [room, orders] = announced(before, hub, step);
+	const tended = andThen(step, (room) =>
+		tendSpeech({ was, hub, before: model.room }, room)
+	);
+
+	const [room, orders] = announced(before, hub, tended);
 
 	const seen =
 		Option.isNone(model.seen) || RoomMessage.guards.ChangedHub(message)
@@ -292,6 +303,7 @@ const barView = <
 						h.a
 							.class("icon-btn")
 							.attrs({ href: shelfPath, "aria-label": "Back to shelf" })
+							.on("click", leavingRoom)
 							.children(
 								backIcon(h),
 								h.span.class("room-bar-label hide-narrow").children("Shelf")
@@ -444,7 +456,11 @@ const techView = (h: H, reason: string) =>
 		.children(h.summary.children("Technical details"), h.pre.children(reason));
 
 const shelfLinkView = (h: H, label: string) =>
-	h.a.class("btn btn-secondary").attr("href", shelfPath).children(label);
+	h.a
+		.class("btn btn-secondary")
+		.attr("href", shelfPath)
+		.on("click", leavingRoom)
+		.children(label);
 
 const skeletonView = (h: H, label: string) =>
 	h.div
@@ -519,7 +535,7 @@ const articleView = (
 			"data-found": markOf(room.found, path),
 			"data-lookup": String(Option.isSome(room.returnChapter)),
 		})
-		.onMount(Read({ html, paged }));
+		.onMount(Read({ html, paged, playsOnTap: playsOnTap(room) }));
 
 const isLastSection = (room: Room, contents: Contents): boolean =>
 	room.shown + 1 >= contents.sections.length;
@@ -1064,7 +1080,14 @@ const readingView = (
 	if (!isPaged(hub.appearance)) {
 		return mainView(
 			h,
-			isSynced ? "reader-canvas" : "reader-canvas no-player",
+			[
+				"reader-canvas",
+				isSynced ? "" : "no-player",
+				playsOnTap(room) ? "plays-on-tap" : "",
+				room.knowsPlace ? "" : "awaiting-place",
+			]
+				.filter((name) => name !== "")
+				.join(" "),
 			title,
 			[...bannersView(h, hub, room), ...textView(h, hub, room, contents)]
 		);
@@ -1072,14 +1095,19 @@ const readingView = (
 
 	return h.main
 		.key(`main-paged-${isSynced}`)
-		.class("reader-canvas is-paginated", !isSynced && "no-player")
+		.class(
+			"reader-canvas is-paginated",
+			!isSynced && "no-player",
+			playsOnTap(room) && "plays-on-tap",
+			!room.knowsPlace && "awaiting-place"
+		)
 		.id(MAIN)
-		.onMount(Paginate({ isSynced }))
+		.onMount(Paginate({ playsOnTap: playsOnTap(room) }))
 		.children(
 			h.h1.class("sr-only").children(title),
 			bannersView(h, hub, room),
 			pagedView(h, hub, room, contents),
-			edgeHintsView(h)
+			playsOnTap(room) ? edgeTurnsView(h) : edgeHintsView(h)
 		);
 };
 
@@ -1095,10 +1123,16 @@ const belowView = (
 	if (isSynced) {
 		return [
 			paged &&
-				h.div
+				h.button
 					.key("page-line")
 					.class(isDockTucked(room) ? "page-line" : "page-line is-hidden")
-					.attr("aria-hidden", "true")
+					.attrs({
+						type: "button",
+						"aria-label": `${textPageOf(room)}${percentIn(room)}. Show reading controls`,
+						"aria-hidden": ariaBool(!isDockTucked(room)),
+						tabindex: isDockTucked(room) ? "0" : "-1",
+					})
+					.on("click", () => RoomMessage.SetChromeHidden({ hidden: false }))
 					.children(`${textPageOf(room)}${percentIn(room)}`),
 			dockView(h, room, opened.contents, opened.timeline, percentIn(room)),
 		];
@@ -1108,10 +1142,12 @@ const belowView = (
 		? `${textPageOf(room)}${percentIn(room)}`
 		: `Section ${room.shown + 1} of ${opened.contents.sections.length}`;
 
+	const speechLine = speechLineView(h, hub, room);
+
 	return [
 		h.div
 			.key("footer")
-			.class("text-footer-bar")
+			.class("text-footer-bar", speechLine !== false && "has-speech")
 			.children(
 				h.button
 					.class("text-footer-btn tabular")
@@ -1120,7 +1156,8 @@ const belowView = (
 						"aria-label": `${footerLabel}. Show or hide reading controls`,
 					})
 					.on("click", () => RoomMessage.ToggledChrome())
-					.children(footerLabel)
+					.children(footerLabel),
+				speechLine
 			),
 	];
 };
@@ -1143,6 +1180,7 @@ const textStageView = (h: H, hub: HubShared, room: Room, opened: Opened) => {
 		readingView(h, hub, room, opened.contents, isSynced),
 		pillsView(h, room, opened.contents),
 		syncCueView(h, hub, room),
+		speechCueView(h, room),
 		...belowView(h, hub, room, opened, isSynced),
 		...overlaysView(h, hub, room, opened),
 	];
@@ -1454,7 +1492,8 @@ export const RoomPage = Html.component({
 				isListening: model.room.isPlaying,
 				toastOver: beneathToast(
 					model.room,
-					Option.exists(model.seen, (hub) => hasSyncCue(hub, model.room))
+					hasSpeechCue(model.room) ||
+						Option.exists(model.seen, (hub) => hasSyncCue(hub, model.room))
 				),
 				panelBeside: panelBesideToast(model.room),
 			}),

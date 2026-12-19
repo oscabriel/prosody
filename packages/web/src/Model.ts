@@ -282,6 +282,7 @@ export const ConfirmAction = UiSchema.TaggedEnum({
 	Remake: { work: Schema.String, title: Schema.String },
 	RemoveCopy: { work: Schema.String, title: Schema.String, bytes: Schema.Int },
 	RemoveImport: { work: Schema.String, title: Schema.String },
+	RemoveSpeech: { work: Schema.String, title: Schema.String },
 	Withdraw: { work: Schema.String, title: Schema.String },
 	Abandon: { grab: Schema.String, title: Schema.String },
 	Release: { grab: Schema.String, title: Schema.String },

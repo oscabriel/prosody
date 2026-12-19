@@ -1,6 +1,18 @@
 export const PIECE = 8 * 1024 * 1024;
 
+export const APP_CACHE = "app";
+
+export const ACTIVE_READER_KEY = "/_prosody_active_reader";
+
 const PRIVATE_PREFIX = "private-";
+
+const SPEECH_PREFIX = `${PRIVATE_PREFIX}speech-`;
+
+const SPEECH_CACHE_PATTERN =
+	/^private-speech-(?<reader>u-[a-z0-9]+)-(?<work>w-p?[0-9a-f]{12})-(?<version>[0-9a-f]{16})$/u;
+
+const SPEECH_PATH_PATTERN =
+	/^\/speech\/(?<work>w-p?[0-9a-f]{12})(?:\/(?<version>[0-9a-f]{16})\/(?<file>voice\.m4a|timeline\.json))?$/u;
 
 const PRIVATE_WORK_PATTERN = /^w-p[0-9a-f]{12}$/u;
 
@@ -28,7 +40,7 @@ export interface PrivateCacheOwner {
 export const privateCacheOwner = (
 	name: string
 ): PrivateCacheOwner | undefined => {
-	if (!name.startsWith(PRIVATE_PREFIX)) {
+	if (!name.startsWith(PRIVATE_PREFIX) || name.startsWith(SPEECH_PREFIX)) {
 		return undefined;
 	}
 
@@ -45,6 +57,64 @@ export const privateCacheOwner = (
 	return reader === "" || !isPrivateWorkId(work) ? undefined : { reader, work };
 };
 
+export const speechUrl = (work: string): string => `/speech/${work}`;
+
+export const speechFileUrl = (
+	work: string,
+	version: string,
+	file: "voice.m4a" | "timeline.json"
+): string => `${speechUrl(work)}/${version}/${file}`;
+
+export const speechCacheOf = (
+	reader: string,
+	work: string,
+	version: string
+): string => `${SPEECH_PREFIX}${reader}-${work}-${version}`;
+
+export interface SpeechCacheOwner extends PrivateCacheOwner {
+	readonly version: string;
+}
+
+export const speechCacheOwner = (
+	name: string
+): SpeechCacheOwner | undefined => {
+	const found = SPEECH_CACHE_PATTERN.exec(name)?.groups;
+
+	return found?.reader === undefined ||
+		found.work === undefined ||
+		found.version === undefined
+		? undefined
+		: {
+				reader: found.reader,
+				work: found.work,
+				version: found.version,
+			};
+};
+
+export const speechCachesFor = (
+	names: ReadonlyArray<string>,
+	reader: string,
+	work: string
+): ReadonlyArray<string> =>
+	names.filter((name) => {
+		const owner = speechCacheOwner(name);
+
+		return owner?.reader === reader && owner.work === work;
+	});
+
+export interface SpeechPath {
+	readonly work: string;
+	readonly version: string | undefined;
+}
+
+export const speechPathOf = (pathname: string): SpeechPath | undefined => {
+	const found = SPEECH_PATH_PATTERN.exec(pathname)?.groups;
+
+	return found?.work === undefined
+		? undefined
+		: { work: found.work, version: found.version };
+};
+
 export const workOfCache = (name: string): string | undefined =>
 	name.startsWith("copy-") ? name.slice("copy-".length) : undefined;
 
@@ -52,6 +122,10 @@ export const recordOf = (work: string, reader?: string): string =>
 	isPrivateWorkId(work)
 		? `/private/${work}/kept.json?reader=${encodeURIComponent(reader ?? "")}`
 		: `/copies/${work}/kept.json`;
+
+export const FRESH = "fresh";
+
+export const freshUrl = (url: string): string => `${url}?${FRESH}`;
 
 export const pieceOf = (audio: string, index: number): string =>
 	`${audio}?piece=${index}`;

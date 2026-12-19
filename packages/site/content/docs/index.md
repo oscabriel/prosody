@@ -7,7 +7,7 @@ order: 1
 
 Prosody turns folders of books you already own into a reading app on your own machine. Open it on a laptop or phone and your shelf, audio player and reading place follow you between devices.
 
-When a book has both an EPUB and an audiobook, Prosody aligns them on your machine. A speech model listens to the recording once and matches each sentence of the text to the moment it is spoken. From then on, the room turns pages (or scrolls) to follow the audio, choosing a sentence jumps the narrator there, and reading and listening share one place.
+When a book has both an EPUB and an audiobook, Prosody aligns them on your machine. A speech model listens to the recording once and matches each sentence of the text to the moment it is spoken. The room turns pages or scrolls to follow the audio. You can pause and look around without losing your listening place. Tap or click a sentence to start listening there.
 
 ## What Prosody handles
 

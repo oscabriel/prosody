@@ -10,6 +10,7 @@ import {
 	sectionBounds,
 	sectionDuration,
 	sentenceAt,
+	spokenNear,
 	startOf,
 	timeIn,
 } from "../src/Timeline.ts";
@@ -32,10 +33,42 @@ describe("the timeline", () => {
 		expect(sentenceAt(aligned, 14)).toStrictEqual(at("ps-3"));
 	});
 
+	it("allows the browser to truncate a seek to microseconds", () => {
+		const aligned = alignedOf([
+			{ sentence: at("ps-1"), state: "aligned", start: 1.001, end: 1.5 },
+			{ sentence: at("ps-2"), state: "aligned", start: 2, end: 3 },
+		]);
+
+		expect(sentenceAt(aligned, 1.000998)).toBeUndefined();
+		expect(sentenceAt(aligned, 1.000999)).toBe(at("ps-1"));
+		expect(sentenceAt(aligned, 1.999999)).toBe(at("ps-2"));
+	});
+
 	it("plays text nobody read from the next sentence that was read", () => {
 		expect(startOf(timeline, at("ps-1"))).toBe(10);
 		expect(startOf(timeline, at("ps-2"))).toBe(13);
 		expect(startOf(timeline, at("ps-9"))).toBeUndefined();
+	});
+
+	it("finds the nearest sentence read aloud, without leaving the chapter", () => {
+		const title = at("ps-0");
+		const credit = at("ps-4");
+		const index = at("ps-5");
+		const notes = Sentence.make("OEBPS/notes.xhtml#ps-1");
+
+		const read: Timeline = [
+			{ sentence: title, state: "unaligned" },
+			...timeline,
+			{ sentence: credit, state: "unaligned" },
+			{ sentence: index, state: "unaligned" },
+			{ sentence: notes, state: "unaligned" },
+		];
+
+		expect(spokenNear(read, at("ps-1"))).toBe(at("ps-1"));
+		expect(spokenNear(read, title)).toBe(at("ps-1"));
+		expect(spokenNear(read, at("ps-2"))).toBe(at("ps-3"));
+		expect(spokenNear(read, index)).toBe(at("ps-3"));
+		expect(spokenNear(read, notes)).toBeUndefined();
 	});
 });
 

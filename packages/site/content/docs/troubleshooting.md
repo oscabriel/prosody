@@ -22,7 +22,7 @@ Every library scan logs how many works it found and any folders it could not rea
 |---|---|
 | Deploy fails with `PROSODY_LIBRARY is not set. Copy .env.example to .env and fill it in.` | `.env` is missing from the repository root, or `PROSODY_LIBRARY` is blank or commented out. |
 | `pnpm deploy` behaves unexpectedly | `pnpm deploy` is a built-in pnpm command. Always run `pnpm run deploy --yes`. |
-| First deploy appears to hang | Docker is building the press image and downloading the Parakeet and Whisper ONNX models. Wait several minutes for the build to complete. |
+| First deploy appears to hang | Docker is building the press image and downloading the Parakeet, Whisper and Kokoro models. Wait several minutes for the build to complete. |
 
 ## Signing in
 

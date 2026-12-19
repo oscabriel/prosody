@@ -2,9 +2,10 @@ import { Importer } from "@prosody/domain/Import/Importer.external";
 import { StagedImport } from "@prosody/domain/Import/ImportMeta";
 import type { StageImportRequest } from "@prosody/domain/Import/ImportMeta";
 import type { ReaderId } from "@prosody/domain/Reader.id";
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Context, Effect, Layer, Option, Queue, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
+import { AuthStore } from "./AuthStore.ts";
 import { PRESS_ALIAS } from "./Front.ts";
 
 export const PressImporter = Importer.toLayer(
@@ -32,6 +33,10 @@ export const PressImporter = Importer.toLayer(
 	})
 ).pipe(Layer.provide(FetchHttpClient.layer));
 
+export const CLEANUP_EVERY = "1 minute";
+
+export const RECLAIM_TIMEOUT = "2 minutes";
+
 const StageErrorBody = Schema.Struct({ error: Schema.String });
 
 const StageErrorJson = Schema.fromJsonString(StageErrorBody);
@@ -48,6 +53,11 @@ export class ImportStageUnavailable extends Schema.TaggedError<ImportStageUnavai
 	{ reason: Schema.String }
 ) {}
 
+export class ReaderNotReclaimed extends Schema.TaggedError<ReaderNotReclaimed>()(
+	"ReaderNotReclaimed",
+	{ reason: Schema.String }
+) {}
+
 export class PressImportClient extends Context.Service<
 	PressImportClient,
 	{
@@ -57,7 +67,9 @@ export class PressImportClient extends Context.Service<
 			StagedImport,
 			ImportStageRejected | ImportStageUnavailable
 		>;
-		readonly reclaimReader: (reader: ReaderId) => Effect.Effect<void>;
+		readonly reclaimReader: (
+			reader: ReaderId
+		) => Effect.Effect<void, ReaderNotReclaimed>;
 	}
 >()("@prosody/server/PressImportClient", {
 	make: Effect.gen(function* () {
@@ -123,14 +135,31 @@ export class PressImportClient extends Context.Service<
 
 		const reclaimReader = Effect.fn("PressImportClient.reclaimReader")(
 			function* (reader: ReaderId) {
-				yield* client
-					.execute(
-						HttpClientRequest.delete(
-							`http://${PRESS_ALIAS}:3000/imports/reader/${encodeURIComponent(reader)}`
-						)
+				const { status } = yield* client.execute(
+					HttpClientRequest.delete(
+						`http://${PRESS_ALIAS}:3000/imports/reader/${encodeURIComponent(reader)}`
 					)
-					.pipe(Effect.asVoid, Effect.catchCause(Effect.logWarning));
-			}
+				);
+
+				if (status !== 204) {
+					return yield* new ReaderNotReclaimed({
+						reason: `press answered ${status}`,
+					});
+				}
+
+				return yield* Effect.void;
+			},
+			Effect.catchTag("HttpClientError", ({ message }) =>
+				Effect.fail(new ReaderNotReclaimed({ reason: message }))
+			),
+			Effect.timeoutOrElse({
+				duration: RECLAIM_TIMEOUT,
+				orElse: () =>
+					Effect.fail(
+						new ReaderNotReclaimed({ reason: "press did not answer in time" })
+					),
+			}),
+			Effect.provideService(FetchHttpClient.RequestInit, { keepalive: false })
 		);
 
 		return { stage, reclaimReader };
@@ -144,18 +173,46 @@ export class PressImportClient extends Context.Service<
 export class ReaderCleanup extends Context.Service<
 	ReaderCleanup,
 	{
-		readonly reclaimReader: (reader: ReaderId) => Effect.Effect<void>;
+		readonly wake: Effect.Effect<void>;
+		readonly round: Effect.Effect<void>;
 	}
 >()("@prosody/server/ReaderCleanup", {
 	make: Effect.gen(function* () {
+		const store = yield* AuthStore;
 		const press = yield* PressImportClient;
+		const wakes = yield* Queue.sliding<"wake">(1);
 
-		return { reclaimReader: press.reclaimReader };
+		const clear = Effect.fn("ReaderCleanup.clear")(
+			function* (reader: ReaderId) {
+				yield* press.reclaimReader(reader);
+				yield* store.finishCleanup(reader);
+			},
+			Effect.catchCause((cause) =>
+				Effect.logWarning("a removed reader's files are not cleared yet", cause)
+			)
+		);
+
+		const clearPending = store.pendingCleanups.pipe(
+			Effect.flatMap(Effect.forEach(clear, { discard: true })),
+			Effect.catchCause((cause) =>
+				Effect.logWarning("could not look for removed readers", cause)
+			),
+			Effect.withSpan("ReaderCleanup.clearPending")
+		);
+
+		const round = clearPending.pipe(
+			Effect.andThen(Effect.timeoutOption(Queue.take(wakes), CLEANUP_EVERY)),
+			Effect.asVoid,
+			Effect.withSpan("ReaderCleanup.round")
+		);
+
+		const wake = Queue.offer(wakes, "wake").pipe(
+			Effect.asVoid,
+			Effect.withSpan("ReaderCleanup.wake")
+		);
+
+		return { wake, round };
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make);
-
-	static readonly noop = Layer.succeed(this, {
-		reclaimReader: () => Effect.void,
-	});
 }

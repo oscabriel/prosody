@@ -1,5 +1,13 @@
 import { assert, describe, it, layer } from "@effect/vitest";
-import { ConfigProvider, Effect, Layer, Option, Schema } from "effect";
+import {
+	ConfigProvider,
+	Context,
+	Effect,
+	Layer,
+	Option,
+	Queue,
+	Schema,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 import {
 	Headers,
@@ -36,6 +44,7 @@ import { OidcClient, OidcFailed } from "../src/Oidc.ts";
 import { ReaderCleanup } from "../src/PressImporter.ts";
 import { Sessions } from "../src/Session.ts";
 import { FakeAuthStore } from "./FakeAuthStore.ts";
+import { IdleCleanup } from "./IdleCleanup.ts";
 
 const HOST = "prosody.example.com";
 
@@ -64,9 +73,12 @@ const PickyStore = Layer.effect(
 	})
 ).pipe(Layer.provide(FakeAuthStore));
 
-const routesWith = (settings: Readonly<Record<string, string>> = {}) =>
+const routesWith = <Provided>(
+	settings: Readonly<Record<string, string>>,
+	cleanup: Layer.Layer<ReaderCleanup | Provided, never, AuthStore>
+) =>
 	AuthRoutes.layer.pipe(
-		Layer.provide(ReaderCleanup.noop),
+		Layer.provideMerge(cleanup),
 		Layer.provideMerge(Sessions.layer),
 		Layer.provideMerge(PickyStore),
 		Layer.provideMerge(OidcClient.layer),
@@ -77,7 +89,7 @@ const routesWith = (settings: Readonly<Record<string, string>> = {}) =>
 	);
 
 const fresh = (settings: Readonly<Record<string, string>> = {}) =>
-	layer(routesWith(settings), { buildPerTest: true });
+	layer(routesWith(settings, IdleCleanup), { buildPerTest: true });
 
 const IDP = "https://id.example.com";
 
@@ -118,7 +130,7 @@ const FakeIdp = Layer.sync(OidcClient, () => {
 
 const withIdp = layer(
 	AuthRoutes.layer.pipe(
-		Layer.provide(ReaderCleanup.noop),
+		Layer.provide(IdleCleanup),
 		Layer.provideMerge(Sessions.layer),
 		Layer.provideMerge(FakeAuthStore),
 		Layer.provideMerge(FakeIdp),
@@ -820,6 +832,58 @@ fresh()("managing readers", (test) => {
 		})
 	);
 });
+
+class Wakes extends Context.Service<Wakes, Queue.Queue<"wake">>()(
+	"@prosody/server/test/Wakes"
+) {}
+
+const CountedCleanup = Layer.effect(
+	ReaderCleanup,
+	Effect.gen(function* () {
+		const wakes = yield* Wakes;
+
+		return {
+			wake: Effect.asVoid(Queue.offer(wakes, "wake")),
+			round: Effect.never,
+		};
+	})
+).pipe(Layer.provideMerge(Layer.effect(Wakes, Queue.unbounded<"wake">())));
+
+layer(routesWith({}, CountedCleanup), { buildPerTest: true })(
+	"removing a reader",
+	(test) => {
+		test.effect(
+			"signs them out at once and leaves their files to be cleared",
+			() =>
+				Effect.gen(function* () {
+					const store = yield* AuthStore;
+					const wakes = yield* Wakes;
+					const admin = yield* setUp;
+					const bea = yield* invited(admin, "bea");
+
+					const missing = yield* call("DELETE", "/auth/users/u-000000000999", {
+						headers: as(admin),
+					});
+
+					assert.strictEqual(missing.status, 404);
+					assert.strictEqual(yield* Queue.size(wakes), 0);
+
+					const removed = yield* call("DELETE", `/auth/users/${bea.id}`, {
+						headers: as(admin),
+					});
+
+					const pending: ReadonlyArray<string> = yield* store.pendingCleanups;
+
+					assert.strictEqual(removed.status, 204);
+					assert.strictEqual(yield* Queue.size(wakes), 1);
+					assert.deepStrictEqual(pending, [bea.id]);
+					assert.isOk(
+						Option.isNone(yield* store.authenticateSession(bea.token))
+					);
+				})
+		);
+	}
+);
 
 fresh()("a change asked by another site's page", (test) => {
 	test.effect("is refused unless it carries a bearer token", () =>

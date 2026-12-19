@@ -8,6 +8,8 @@
 2. For copies with audio, probes total size with `Range: bytes=0-0` and fetches the audio in 8 MiB pieces (`PIECE = 8 * 1024 * 1024`) under `<audioUrl>?piece=<index>`, skipping pieces already cached. Because Cache Storage rejects `206` responses, each piece is stored as a `200` `Response` carrying the original headers (`content-range`, `content-type`, etc.).
 3. Writes `/copies/<work>/kept.json` last with `{ title, author, bytes }`: the probed audio size for audio copies, or the sum of cached blob sizes (`keptSize`) for non-audio copies. `savedCopies` treats a cache as complete only when `kept.json` exists and decodes cleanly.
 
+[`KeptSpeech.ts`](../../packages/web/src/KeptSpeech.ts) applies the same rule separately for [generated speech](0066-generated-speech-belongs-to-the-reader.md). Each reader, work and version has a distinct cache. Before publishing, refresh the text directly from the host and recheck the voice version. The ready status is the last write, so a partial replacement cannot mix new audio with an older timeline.
+
 ## Why
 
 - Splitting large audiobooks into 8 MiB pieces keeps memory bounded and lets interrupted downloads resume without re-fetching earlier pieces.

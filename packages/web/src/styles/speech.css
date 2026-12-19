@@ -1,0 +1,123 @@
+.text-footer-bar.has-speech {
+	gap: var(--space-2);
+}
+
+.text-footer-bar.has-speech .text-footer-btn {
+	flex-shrink: 0;
+	padding: 0 var(--space-2);
+}
+
+.speech-line {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
+	min-height: var(--target-min);
+	font-size: var(--text-xs);
+	color: var(--ink-soft);
+	pointer-events: auto;
+}
+
+.speech-state {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+	min-width: 0;
+}
+
+.speech-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.speech-message {
+	min-width: 0;
+	line-height: 1.35;
+	color: var(--danger);
+	overflow-wrap: anywhere;
+}
+
+.speech-track {
+	display: block;
+	width: 100%;
+	height: 2px;
+	border-radius: var(--radius-pill);
+	background: var(--rule);
+	overflow: hidden;
+}
+
+.speech-track-fill {
+	display: block;
+	width: 100%;
+	height: 100%;
+	border-radius: var(--radius-pill);
+	background: var(--ink-soft);
+	transform: scaleX(var(--progress, 0));
+	transform-origin: left center;
+	transition: transform var(--dur-ui) linear;
+}
+
+.speech-track.is-unmeasured .speech-track-fill {
+	opacity: 0.35;
+	transform: none;
+}
+
+.speech-action {
+	flex-shrink: 0;
+	min-height: var(--target-min);
+	padding: 0 var(--space-2);
+	color: var(--ink);
+	font-size: inherit;
+	font-weight: 600;
+	text-decoration: underline 1px;
+	text-underline-offset: 0.18em;
+}
+
+.speech-action:disabled {
+	color: var(--ink-muted);
+	text-decoration: none;
+}
+
+.speech-dismiss {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	min-width: var(--target-min);
+	min-height: var(--target-min);
+	color: var(--ink-soft);
+}
+
+.menu-section .speech-line {
+	justify-content: space-between;
+}
+
+.menu-section .speech-state {
+	flex: 1;
+}
+
+.keep-kept + .keep-note,
+.keep-kept + .btn,
+.keep-kept + .keep-progress {
+	margin-top: var(--space-2);
+}
+
+.speech-kept {
+	display: flex;
+	align-items: center;
+	gap: 0.35rem;
+}
+
+@media (max-width: 767px) {
+	.text-footer-bar:has(.speech-line.is-failed) .text-footer-btn {
+		display: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.speech-track-fill {
+		transition: none;
+	}
+}

@@ -13,6 +13,7 @@ import type { Stage } from "@prosody/domain/Reading/Stage";
 import { Option } from "effect";
 
 import type { HubShared } from "./HubContract.ts";
+import { creditOf, sourceNameOf } from "./ImportSource.ts";
 import type { Copying, ShelfFilter, ShelfSort, ShelfUi } from "./Model.ts";
 import { percentOf, sizeIn } from "./OnDevice.ts";
 
@@ -169,7 +170,12 @@ const personalBooksOf = (
 				const standing = standings[entry.work] ?? UNOPENED;
 				const kept = model.copies[entry.work];
 				const title = meta?.title ?? kept?.title ?? "Saved text";
-				const author = meta?.byline ?? meta?.source ?? kept?.author ?? "";
+
+				const author =
+					meta === undefined
+						? (sourceNameOf(kept?.author ?? null) ?? "")
+						: creditOf(meta);
+
 				const readiness = IMPORT_STATE[entry.status];
 
 				return {
@@ -214,7 +220,9 @@ export const booksOf = (model: ShelfSource): ReadonlyArray<ShelfBook> => {
 					{
 						id,
 						title: copy.title,
-						author: copy.author,
+						author: isPersonalWork(id)
+							? (sourceNameOf(copy.author) ?? "")
+							: copy.author,
 						kind: "unknown" as const,
 						state: "ready" as const,
 						opens: true,

@@ -84,7 +84,7 @@ The health check returns `ok` once the web server is up.
 
 A few things to know about deploying:
 
-- **First build time.** The first deploy builds the press image and downloads both speech models, which takes several minutes. Subsequent deploys are much faster.
+- **First build time.** The first deploy builds the press image and downloads three speech models, which takes several minutes. Subsequent deploys are much faster.
 - **Preview changes first.** Run `pnpm run plan` to see what a deploy will change without applying it.
 - **Use `pnpm run deploy`.** Plain `pnpm deploy` is a different, built-in pnpm command.
 - **Keep `.alchemy/`.** Alchemy records deployed resources in `.alchemy/` inside the repository. Do not delete that folder while the stack is running.

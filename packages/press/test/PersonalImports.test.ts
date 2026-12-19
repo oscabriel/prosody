@@ -3,8 +3,17 @@ import { assert, layer } from "@effect/vitest";
 import { ImportDisplayMeta } from "@prosody/domain/Import/ImportMeta";
 import { ReaderId } from "@prosody/domain/Reader.id";
 import { Contents } from "@prosody/domain/Reading/Copy";
-import { Effect, FileSystem, Layer, Path, Schema } from "effect";
+import {
+	Effect,
+	FileSystem,
+	Layer,
+	Option,
+	Path,
+	Result,
+	Schema,
+} from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
+import { Base64 } from "effect/encoding";
 
 import { Pending, PendingFolder } from "../src/Pending.ts";
 import {
@@ -56,6 +65,61 @@ const ESSAY = [
 	"",
 	"<script>alert('xss')</script>",
 ].join("\n");
+
+const ARTICLE = [
+	"<p>Every morning I walk the river path. The herons hold their places.</p>",
+	'<figure><img src="images/1.png" alt="A mill wheel" onerror="run()">',
+	"<figcaption>The wheel at Barrow.</figcaption></figure>",
+	'<p>A <img src="https://example.com/missing.png" alt="heron"> stood still.</p>',
+	"<script>run()</script>",
+].join("");
+
+const PICTURE = new Uint8Array([
+	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44,
+	0x52, 0, 0, 0, 4, 0, 0, 0, 3, 8, 6, 0, 0, 0, 0, 0, 0, 0,
+]);
+
+const LARGE_PICTURE = new Uint8Array(25_000);
+
+LARGE_PICTURE.set(PICTURE);
+
+const illustrated = (reader: ReaderId, retryKey: string | null = null) => ({
+	reader,
+	format: "html" as const,
+	kind: "article" as const,
+	text: ARTICLE,
+	title: "On Walking Slowly",
+	byline: "Clara Reed",
+	language: "en",
+	source: "https://example.com/essay",
+	retryKey,
+	images: [{ path: "images/1.png", base64: Base64.encode(LARGE_PICTURE) }],
+});
+
+const bytesUnder = Effect.fnUntraced(function* (areas: ReadonlyArray<string>) {
+	const fs = yield* FileSystem.FileSystem;
+	const path = yield* Path.Path;
+	const root = yield* CopiesFolder;
+	let total = 0;
+
+	for (const area of areas) {
+		const folder = path.join(root, PRIVATE_ROOT, area);
+
+		const names = yield* fs
+			.readDirectory(folder, { recursive: true })
+			.pipe(Effect.orElseSucceed((): Array<string> => []));
+
+		for (const name of names) {
+			const info = yield* fs.stat(path.join(folder, name));
+
+			total += info.type === "File" ? Number(info.size) : 0;
+		}
+	}
+
+	return total;
+});
+
+const EVERYTHING = ["staging", "originals", "copies", "retries"];
 
 layer(BunServices.layer)("the press runtime", (test) => {
 	test.effect(
@@ -178,6 +242,125 @@ layer(makeEnv())("PersonalImports in the press", (test) => {
 				assert.notInclude(xhtml, "<script>");
 				assert.include(xhtml, 'id="ps-1"');
 			})
+	);
+
+	test.effect(
+		"saves an article with its images and opens it without the publisher",
+		() =>
+			Effect.gen(function* () {
+				const imports = yield* PersonalImports;
+				const fs = yield* FileSystem.FileSystem;
+				const path = yield* Path.Path;
+				const root = yield* CopiesFolder;
+				const source = `https://example.com/essay?${"token=1&".repeat(60)}`;
+
+				const article = {
+					reader: alice,
+					format: "html" as const,
+					kind: "article" as const,
+					text: ARTICLE,
+					title: "On Walking Slowly",
+					byline: "Clara Reed",
+					language: "en",
+					source,
+					retryKey: "article-1",
+					images: [{ path: "images/1.png", base64: Base64.encode(PICTURE) }],
+					missingImages: 1,
+				};
+
+				const staged = yield* imports.stage(article);
+
+				assert.strictEqual(staged.preview.title, "On Walking Slowly");
+				assert.strictEqual(staged.preview.byline, "Clara Reed");
+				assert.strictEqual(staged.preview.source, source.slice(0, 2048));
+				assert.strictEqual(staged.preview.images, 1);
+				assert.strictEqual(staged.preview.missingImages, 1);
+				assert.isTrue(
+					staged.preview.excerpt.startsWith("Every morning I walk")
+				);
+
+				const repeated = yield* imports.stage({
+					...article,
+					text: ARTICLE.replace("river", "canal"),
+				});
+
+				assert.strictEqual(repeated.uploadId, staged.uploadId);
+
+				const prepared = yield* imports.prepare({
+					...staged,
+					reader: alice,
+					attempt: 1,
+				});
+
+				assert.strictEqual(prepared.sentences, staged.preview.sentences);
+
+				const copyDir = path.join(
+					root,
+					PRIVATE_ROOT,
+					"copies",
+					alice,
+					staged.work
+				);
+
+				const contents = yield* Schema.decodeEffect(
+					Schema.fromJsonString(Contents)
+				)(yield* fs.readFileString(path.join(copyDir, "contents.json")));
+
+				assert.deepStrictEqual(contents.assets, ["images/1.png"]);
+				assert.deepStrictEqual(
+					yield* fs.readFile(path.join(copyDir, "text", "images", "1.png")),
+					PICTURE
+				);
+
+				const xhtml = yield* fs.readFileString(
+					path.join(copyDir, "text", "section-1.xhtml")
+				);
+
+				assert.include(xhtml, 'src="images/1.png"');
+				assert.include(xhtml, "The wheel at Barrow");
+				assert.notMatch(xhtml, /<script|onerror|src="https?:/u);
+
+				const originals = path.join(
+					root,
+					PRIVATE_ROOT,
+					"originals",
+					alice,
+					staged.work
+				);
+
+				assert.isTrue(yield* fs.exists(path.join(originals, "source.html")));
+				assert.isTrue(
+					yield* fs.exists(path.join(originals, "images", "1.png"))
+				);
+			})
+	);
+
+	test.effect("refuses images that are not what they claim to be", () =>
+		Effect.gen(function* () {
+			const imports = yield* PersonalImports;
+
+			for (const base64 of [
+				"not base64!",
+				Base64.encode(new TextEncoder().encode("<svg onload='run()'/>")),
+			]) {
+				const failed = yield* Effect.flip(
+					imports.stage({
+						reader: alice,
+						format: "html",
+						kind: "article",
+						text: ARTICLE,
+						title: "On Walking Slowly",
+						byline: null,
+						language: null,
+						source: null,
+						retryKey: null,
+						images: [{ path: "images/1.png", base64 }],
+					})
+				);
+
+				assert.strictEqual(failed._tag, "InvalidImport");
+			}
+		})
 	);
 
 	test.effect(
@@ -379,7 +562,91 @@ layer(makeEnv())("PersonalImports in the press", (test) => {
 
 				yield* imports.reclaimReader(bob);
 				assert.isFalse(yield* fs.exists(bobCopy));
+
+				yield* imports.reclaimReader(bob);
+
+				const restarted = yield* PersonalImports.make;
+				const late = yield* Effect.flip(restarted.stage(illustrated(bob)));
+
+				assert.strictEqual(late._tag, "ImportUnmade");
 			})
+	);
+
+	test.effect("refuses a save that differs from its preview", () =>
+		Effect.gen(function* () {
+			const imports = yield* PersonalImports;
+			const staged = yield* imports.stage(illustrated(alice));
+			const request = { ...staged, reader: alice, attempt: 1 };
+
+			for (const changed of [
+				{ format: "text" as const },
+				{ kind: "note" as const },
+				{ bytes: staged.bytes + 1 },
+				{ digest: "sha256:0000" },
+			]) {
+				const failed = yield* Effect.flip(
+					imports.prepare({ ...request, ...changed })
+				);
+
+				assert.strictEqual(
+					failed.reason,
+					"staged upload does not match the request"
+				);
+			}
+
+			const prepared = yield* imports.prepare(request);
+
+			assert.strictEqual(prepared.sentences, staged.preview.sentences);
+		})
+	);
+
+	test.effect("publishes what an untitled preview showed", () =>
+		Effect.gen(function* () {
+			const imports = yield* PersonalImports;
+
+			for (const [format, text] of [
+				["html", `<h2>The mill</h2>${ARTICLE}`],
+				["markdown", `\uFEFF${ESSAY}`],
+				["text", "\uFEFFA heron stood.\n\nIt left."],
+			] as const) {
+				const staged = yield* imports.stage({
+					reader: alice,
+					format,
+					kind: "document",
+					text,
+					title: null,
+					byline: null,
+					language: null,
+					source: null,
+					retryKey: null,
+				});
+
+				const prepared = yield* imports.prepare({
+					...staged,
+					reader: alice,
+					attempt: 1,
+				});
+
+				assert.strictEqual(prepared.sentences, staged.preview.sentences);
+				assert.strictEqual(prepared.sections, staged.preview.sections);
+			}
+		})
+	);
+
+	test.effect("stages one upload for simultaneous retries", () =>
+		Effect.gen(function* () {
+			const imports = yield* PersonalImports;
+
+			const [first, second] = yield* Effect.all(
+				[
+					imports.stage(illustrated(alice, "twice")),
+					imports.stage(illustrated(alice, "twice")),
+				],
+				{ concurrency: "unbounded" }
+			);
+
+			assert.strictEqual(second.uploadId, first.uploadId);
+		})
 	);
 
 	test.effect("queues personal import requests in Pending on disk", () =>
@@ -418,7 +685,7 @@ layer(makeEnv())("PersonalImports in the press", (test) => {
 });
 
 layer(
-	makeEnv({ maxImportBytes: 200, maxReaderBytes: 600, maxHostBytes: 10_000 })
+	makeEnv({ maxImportBytes: 200, maxReaderBytes: 2000, maxHostBytes: 10_000 })
 )("PersonalImports storage bounds and quotas", (test) => {
 	test.effect("enforces size bounds, empty rejection and storage quotas", () =>
 		Effect.gen(function* () {
@@ -486,6 +753,129 @@ layer(
 		})
 	);
 });
+
+layer(makeEnv({ maxReaderBytes: 131_072 }))(
+	"a reader's quota across simultaneous previews",
+	(test) => {
+		test.effect("covers every image through preparation and removal", () =>
+			Effect.gen(function* () {
+				const imports = yield* PersonalImports;
+
+				const results = yield* Effect.forEach(
+					["1", "2", "3"],
+					(key) => Effect.result(imports.stage(illustrated(alice, key))),
+					{ concurrency: "unbounded" }
+				);
+
+				const accepted = results.flatMap((result) =>
+					Option.toArray(Result.getSuccess(result))
+				);
+
+				const refused = results.flatMap((result) =>
+					Option.toArray(Result.getFailure(result))
+				);
+
+				assert.strictEqual(accepted.length, 2);
+				assert.deepStrictEqual(
+					refused.map(({ _tag }) => _tag),
+					["QuotaExceeded"]
+				);
+
+				let reported = 0;
+
+				for (const staged of accepted) {
+					const prepared = yield* imports.prepare({
+						...staged,
+						reader: alice,
+						attempt: 1,
+					});
+
+					reported += prepared.bytes;
+
+					assert.isAtMost(yield* bytesUnder(EVERYTHING), 131_072);
+
+					const late = yield* Effect.flip(imports.stage(illustrated(alice)));
+
+					assert.strictEqual(late._tag, "QuotaExceeded");
+				}
+
+				assert.isAbove(reported, 4 * LARGE_PICTURE.byteLength);
+				assert.strictEqual(
+					yield* bytesUnder(["originals", "copies"]),
+					reported
+				);
+
+				for (const { importId, work, uploadId } of accepted.slice(0, 1)) {
+					yield* imports.reclaim({ importId, reader: alice, work, uploadId });
+				}
+
+				yield* imports.stage(illustrated(alice));
+			})
+		);
+	}
+);
+
+layer(makeEnv({ maxHostBytes: 80_000 }))(
+	"the host's quota across readers",
+	(test) => {
+		test.effect("admits one of two simultaneous previews", () =>
+			Effect.gen(function* () {
+				const imports = yield* PersonalImports;
+
+				const results = yield* Effect.forEach(
+					[alice, bob],
+					(reader) => Effect.result(imports.stage(illustrated(reader))),
+					{ concurrency: "unbounded" }
+				);
+
+				const scopes = results.flatMap((result) =>
+					Option.toArray(Result.getFailure(result)).map((failed) =>
+						"scope" in failed ? failed.scope : failed._tag
+					)
+				);
+
+				assert.deepStrictEqual(scopes, ["host"]);
+			})
+		);
+	}
+);
+
+layer(makeEnv({ maxReaderBytes: 90_000 }))(
+	"an upload staged without a reservation",
+	(test) => {
+		test.effect("is not published past the quota", () =>
+			Effect.gen(function* () {
+				const imports = yield* PersonalImports;
+				const fs = yield* FileSystem.FileSystem;
+				const path = yield* Path.Path;
+				const root = yield* CopiesFolder;
+				const older = yield* imports.stage(illustrated(alice));
+
+				const record = path.join(
+					root,
+					PRIVATE_ROOT,
+					"staging",
+					alice,
+					older.uploadId,
+					"staged.json"
+				);
+
+				const held = yield* fs.readFileString(record);
+
+				yield* fs.writeFileString(record, held.replace(/"reserved":\d+,/u, ""));
+
+				yield* imports.stage(illustrated(alice));
+
+				const failed = yield* Effect.flip(
+					imports.prepare({ ...older, reader: alice, attempt: 1 })
+				);
+
+				assert.include(failed.reason, "no room left");
+				assert.strictEqual(yield* bytesUnder(["originals", "copies"]), 0);
+			})
+		);
+	}
+);
 
 layer(makeEnv({ stagingTtlMs: 0 }))("PersonalImports expiry", (test) => {
 	test.effect("expires abandoned staged uploads past their TTL", () =>
