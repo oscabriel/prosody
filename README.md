@@ -59,4 +59,4 @@ Source files carry no comments. Run `pnpm check` to verify formatting, linting, 
 
 ## Licence
 
-MIT; see [`LICENSE`](LICENSE). Third-party components keep their own licences beside them: the lint rules in [`tools/oxlint/anti-slop`](tools/oxlint/anti-slop/LICENSE) and the EB Garamond fonts in [`packages/web/src/fonts`](packages/web/src/fonts/OFL.txt).
+MIT; see [`LICENSE`](LICENSE). Third-party components keep their own licences beside them: the lint rules in [`tools/oxlint/anti-slop`](tools/oxlint/anti-slop/LICENSE) and the EB Garamond fonts in [`packages/web/src/fonts`](packages/web/src/fonts/OFL.txt). The Prosody woodcut initial **P** icon comes from *Chalon-sur-Saône pittoresque et démoli* (1883), public domain (CC0) via the [British Library scan](https://www.flickr.com/photos/britishlibrary/11087894406) and [BL Type](https://enjalot-bl-type.static.hf.space/#tile=P:383846).
