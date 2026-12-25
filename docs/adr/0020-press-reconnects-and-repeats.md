@@ -10,6 +10,8 @@ const freshConnections = Effect.provideService(FetchHttpClient.RequestInit, {
 });
 ```
 
+`PressSpeech` and `PressImportClient.reclaimReader` in `packages/server/src/` set the same option on calls from the Api to the press.
+
 When reporting copy or shelving outcomes (`RecordCopy`, `RecordCopyFailed`, `RecordShelved`, `RecordNotShelved`), the press wraps the HTTP call in `persistently`:
 
 ```ts
@@ -26,4 +28,5 @@ Docker Swarm replaces services stop-first during a deploy. For a few seconds whi
 ## What breaks if you change this
 
 - Removing `keepalive: false` lets a single deploy poison the press's HTTP connection pool so later walks and reports keep failing.
+- Removing it from `PressSpeech` lets a restart of the press alone break generated speech. An open page asks every few seconds, which holds the misdirected connection open, and the Api answers its own questions with `401` until it restarts too.
 - Removing `persistently` on copy or shelving reports drops finished work if `Api` happens to be restarting at the moment a copy or shelve completes, leaving `Copy` or `Grab` stuck until the next manual action or restart.

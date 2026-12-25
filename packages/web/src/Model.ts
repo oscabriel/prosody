@@ -162,12 +162,19 @@ export const DeviceCopies = Schema.Record(Schema.String, DeviceCopy);
 
 export type DeviceCopies = typeof DeviceCopies.Type;
 
-export const Copying = Schema.Struct({
+export const CopyAsked = Schema.Struct({
 	work: WorkId,
 	title: Schema.String,
 	author: Schema.String,
+});
+
+export type CopyAsked = typeof CopyAsked.Type;
+
+export const Copying = Schema.Struct({
+	...CopyAsked.fields,
 	done: Schema.Int,
 	of: Schema.Int,
+	drops: Schema.Int,
 	problem: Schema.NullOr(Schema.String),
 });
 
@@ -300,6 +307,8 @@ export const Flags = Schema.Struct({
 	reader: Schema.Option(AuthUser),
 	places: Places,
 	copies: DeviceCopies,
+	unfinished: Schema.Option(CopyAsked),
+	mayClearCopies: Schema.Boolean,
 	appearance: Appearance,
 	shelfLayout: ShelfLayout,
 	systemDark: Schema.Boolean,

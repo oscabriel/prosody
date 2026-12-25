@@ -4,8 +4,11 @@ import { Contents } from "@prosody/domain/Reading/Copy";
 import { Effect, Option, Schema } from "effect";
 
 import { bodyOf, copyUrl, filesOf } from "./Copy.ts";
+import { reasonOf } from "./DeviceStorage.ts";
 import { cacheFor, freshUrl } from "./OnDevice.ts";
 import type { OpenText } from "./SpeechModel.ts";
+import { download } from "./Transfer.ts";
+import type { Interrupted } from "./Transfer.ts";
 
 const AT_ONCE = 6;
 
@@ -19,10 +22,7 @@ const ContentsJson = Schema.fromJsonString(Contents);
 const attempt = <A>(run: (signal: AbortSignal) => Promise<A>) =>
 	Effect.tryPromise({
 		try: run,
-		catch: (cause) =>
-			new KeptTextFailed({
-				reason: cause instanceof Error ? cause.message : String(cause),
-			}),
+		catch: (cause) => new KeptTextFailed({ reason: reasonOf(cause) }),
 	});
 
 export interface TextFile {
@@ -72,7 +72,7 @@ export const openKeptText = Effect.fn("KeptText.openKeptText")(function* (
 	return yield* attempt(async () => await caches.open(name));
 });
 
-const download = (url: string) =>
+const downloadOnce = (url: string) =>
 	attempt(async (signal): Promise<TextFile> => {
 		const response = await fetch(freshUrl(url), { signal });
 
@@ -83,8 +83,16 @@ const download = (url: string) =>
 		return { url, blob: await response.blob() };
 	});
 
+const downloadSteadily = (url: string) =>
+	download(freshUrl(url), 200).pipe(
+		Effect.map(({ blob }): TextFile => ({ url, blob })),
+		Effect.catchTag("Unexpected", ({ status }) =>
+			Effect.fail(new KeptTextFailed({ reason: `its text answered ${status}` }))
+		)
+	);
+
 const downloadAll = (urls: ReadonlyArray<string>) =>
-	Effect.forEach(urls, download, { concurrency: AT_ONCE });
+	Effect.forEach(urls, downloadSteadily, { concurrency: AT_ONCE });
 
 const openTextBy = Effect.fnUntraced(function* (
 	read: (url: string) => Effect.Effect<string, KeptTextFailed>,
@@ -122,7 +130,7 @@ export const freshText = Effect.fn("KeptText.freshText")(
 	(work: WorkId, paths: ReadonlyArray<string>) =>
 		openTextBy(
 			(url) =>
-				download(url).pipe(
+				downloadOnce(url).pipe(
 					Effect.flatMap(({ blob }) => attempt(async () => await blob.text()))
 				),
 			work,
@@ -163,8 +171,8 @@ const isKeptAs = (cache: Cache, { url, blob }: TextFile) =>
 export const changedText = Effect.fn("KeptText.changedText")(function* (
 	cache: Cache,
 	work: WorkId
-): Effect.fn.Return<ReadonlyArray<TextFile>, KeptTextFailed> {
-	const listed = yield* download(copyUrl(work, "contents.json"));
+): Effect.fn.Return<ReadonlyArray<TextFile>, KeptTextFailed | Interrupted> {
+	const listed = yield* downloadSteadily(copyUrl(work, "contents.json"));
 	const json = yield* attempt(async () => await listed.blob.text());
 	const contents = Schema.decodeOption(ContentsJson)(json);
 

@@ -7,7 +7,7 @@ import type {
 	SpeechRequest,
 	SpeechStatus,
 } from "@prosody/domain/Reading/Speech";
-import { Effect, Fiber, FileSystem, Layer, Ref } from "effect";
+import { Effect, Fiber, FileSystem, Layer, Option, Ref } from "effect";
 import {
 	Etag,
 	HttpClient,
@@ -92,6 +92,11 @@ const FakeOwnership = Layer.succeed(
 	})
 );
 
+const wanted = Ref.makeUnsafe<ReadonlyArray<string>>([]);
+
+const noted = (from: Option.Option<string>) =>
+	Ref.update(wanted, (held) => [...held, ...Option.toArray(from)]);
+
 const calls = Ref.makeUnsafe<ReadonlyArray<readonly [string, SpeechRequest]>>(
 	[]
 );
@@ -127,17 +132,20 @@ const held = Ref.makeUnsafe<
 const FakePress = Layer.succeed(
 	PressSpeech,
 	PressSpeech.of({
-		status: (about) =>
+		status: (about, from) =>
 			about.reader === bob
 				? asked("status", idle)(about)
 				: Effect.andThen(
-						asked("status", idle)(about),
+						Effect.andThen(noted(from), asked("status", idle)(about)),
 						Effect.flatten(Ref.get(held))
 					),
-		start: (about) =>
+		start: (about, from) =>
 			about.reader === bob
 				? Effect.fail(new SpeechRefused({ status: 429, error: "Wait" }))
-				: asked("start", { ...idle, state: "queued", total: 4 })(about),
+				: Effect.andThen(
+						noted(from),
+						asked("start", { ...idle, state: "queued", total: 4 })(about)
+					),
 		remove: (about) =>
 			about.reader === bob
 				? Effect.fail(new SpeechUnavailable({ reason: "down" }))
@@ -164,6 +172,15 @@ const Stand = Layer.unwrap(
 			yield* fs.writeFileString(`${folder}/${stale}/voice.m4a`, "stale");
 			yield* fs.writeFileString(`${folder}/${stale}/timeline.json`, "[]");
 		}
+
+		const making = `${root}/.private/speech/.making/${stale}`;
+
+		yield* fs.makeDirectory(`${making}/whole`, { recursive: true });
+		yield* fs.writeFileString(`${making}/plan.json`, "{}");
+		yield* fs.writeFileString(`${making}/3.m4a`, "passage");
+		yield* fs.writeFileString(`${making}/3.json`, "[]");
+		yield* fs.writeFileString(`${making}/voice.m4a`, "unfinished");
+		yield* fs.writeFileString(`${making}/passage.partial.m4a`, "draft");
 
 		const base = Layer.mergeAll(
 			BunFileSystem.layer,
@@ -351,6 +368,70 @@ layer(Stand)("generated speech routes", (test) => {
 		})
 	);
 
+	test.effect("pass on where the listener is", () =>
+		Effect.gen(function* () {
+			yield* Ref.set(wanted, []);
+
+			yield* ask("POST", `/speech/${shared}?from=one.xhtml%23ps-2`);
+			yield* ask("GET", `/speech/${shared}?from=one.xhtml%23ps-3`);
+			yield* ask("GET", `/speech/${shared}?from=`);
+			yield* ask("GET", `/speech/${shared}`);
+
+			assert.deepStrictEqual(yield* Ref.get(wanted), [
+				"one.xhtml#ps-2",
+				"one.xhtml#ps-3",
+			]);
+		})
+	);
+
+	test.effect("serve finished passages while the rest is made", () =>
+		Effect.gen(function* () {
+			const folder = `/speech/${shared}/${stale}`;
+
+			yield* Ref.set(
+				held,
+				Effect.succeed({
+					...running,
+					making: { version: SpeechVersion.make(stale), made: [3] },
+				})
+			);
+
+			const audio = yield* ask("GET", `${folder}/3.m4a`);
+
+			assert.strictEqual(audio.status, 200);
+			assert.strictEqual(audio.headers["content-type"], "audio/mp4");
+			assert.strictEqual(audio.headers["cache-control"], "private, no-store");
+			assert.strictEqual(yield* textOf(audio), "passage");
+			assert.strictEqual(
+				yield* textOf(yield* ask("GET", `${folder}/plan.json`)),
+				"{}"
+			);
+
+			for (const path of [
+				`${folder}/4.m4a`,
+				`${folder}/03.m4a`,
+				`${folder}/voice.m4a`,
+				`${folder}/timeline.json`,
+				`${folder}/passage.partial.m4a`,
+				`/speech/${shared}/${version}/3.m4a`,
+				`/speech/${shared}/${version}/voice.m4a`,
+			]) {
+				assert.strictEqual((yield* ask("GET", path)).status, 404, path);
+			}
+
+			assert.strictEqual(
+				(yield* ask("GET", `${folder}/3.m4a`, {
+					authorization: "Bearer bob",
+				})).status,
+				404
+			);
+
+			yield* Ref.set(held, Effect.succeed(ready));
+
+			assert.strictEqual((yield* ask("GET", `${folder}/3.m4a`)).status, 404);
+		}).pipe(Effect.ensuring(Ref.set(held, Effect.succeed(ready))))
+	);
+
 	test.effect("serve nothing the press does not vouch for", () =>
 		Effect.gen(function* () {
 			const audio = `/speech/${shared}/${version}/voice.m4a`;
@@ -455,13 +536,44 @@ const pressAnswering = (
 		)
 	);
 
+layer(
+	PressSpeech.layer.pipe(
+		Layer.provide(
+			Layer.succeed(
+				HttpClient.HttpClient,
+				HttpClient.make((request, url) =>
+					Effect.succeed(
+						HttpClientResponse.fromWeb(
+							request,
+							Response.json({ ...idle, reason: url.search })
+						)
+					)
+				)
+			)
+		)
+	)
+)("a listening reader", (test) => {
+	test.effect("is told to the press", () =>
+		Effect.gen(function* () {
+			const press = yield* PressSpeech;
+			const from = Option.some("one.xhtml#ps-2");
+
+			assert.strictEqual(
+				(yield* press.status(about, from)).reason,
+				"?from=one.xhtml%23ps-2"
+			);
+			assert.strictEqual((yield* press.start(about, Option.none())).reason, "");
+		})
+	);
+});
+
 layer(pressAnswering(() => Effect.never))("a silent press", (test) => {
 	test.effect("is given up on", () =>
 		Effect.gen(function* () {
 			const press = yield* PressSpeech;
 
 			const waiting = yield* Effect.forkChild(
-				Effect.flip(press.status(about)),
+				Effect.flip(press.status(about, Option.none())),
 				{ startImmediately: true }
 			);
 
@@ -483,7 +595,7 @@ layer(
 	test.effect("is quoted in its own words", () =>
 		Effect.gen(function* () {
 			const press = yield* PressSpeech;
-			const refusal = yield* Effect.flip(press.start(about));
+			const refusal = yield* Effect.flip(press.start(about, Option.none()));
 
 			assert.deepStrictEqual(
 				refusal,

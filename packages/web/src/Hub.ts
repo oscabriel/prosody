@@ -38,8 +38,13 @@ import {
 } from "./Connection.ts";
 import type { HubCommand, HubNext } from "./Connection.ts";
 import {
+	AskToStay,
 	changeCopying,
+	copiedPart,
+	copyingOf,
 	DropCopy,
+	ForgetKeeping,
+	interruptedCopy,
 	keepCopy,
 	keptCopy,
 	PrunePrivateCopies,
@@ -68,7 +73,7 @@ import type {
 } from "./HubContract.ts";
 import { FetchImportMeta } from "./ImportApi.ts";
 import { AuthState } from "./Model.ts";
-import type { Toast } from "./Model.ts";
+import type { Copying, Toast } from "./Model.ts";
 import { answered, keepIn, learnPlace, sendWaiting } from "./Places.ts";
 import { AUTH_STORAGE_SIGNAL } from "./PrivateDevice.ts";
 import {
@@ -117,6 +122,7 @@ import {
 	toastView,
 	toggledAppearance,
 } from "./Ui.ts";
+import { wakeLock } from "./WakeLock.ts";
 
 const TOAST_DURATION = Duration.millis(4200);
 
@@ -163,6 +169,7 @@ export const hubShared = (model: HubModel): HubShared => ({
 	places: model.places,
 	copies: model.copies,
 	copying: model.copying,
+	mayClearCopies: model.mayClearCopies,
 	appearance: model.appearance,
 	systemDark: model.systemDark,
 	rate: model.rate,
@@ -250,7 +257,8 @@ export const hubInit = (props: HubProps): HubNext => {
 		socketStale: false,
 		places: flags.places,
 		copies: flags.copies,
-		copying: Option.none(),
+		copying: Option.map(flags.unfinished, copyingOf),
+		mayClearCopies: flags.mayClearCopies,
 		appearance: flags.appearance,
 		systemDark: flags.systemDark,
 		rate: rateOf(flags.rate),
@@ -269,8 +277,15 @@ export const hubInit = (props: HubProps): HubNext => {
 		announcement: "",
 	};
 
+	const asks =
+		model.mayClearCopies && Object.keys(model.copies).length > 0
+			? [AskToStay.make()]
+			: [];
+
 	return andThen(guard(model), (guarded) =>
-		guarded.isOnline ? doing(guarded, FetchMe.make()) : stay(guarded)
+		guarded.isOnline
+			? doing(guarded, ...asks, FetchMe.make())
+			: doing(guarded, ...asks)
 	);
 };
 
@@ -429,14 +444,15 @@ export const hubUpdate = (
 		StoppedCopy: () => {
 			const stopped = { ...model, copying: Option.none() };
 			const work = Option.getOrUndefined(model.copying)?.work;
-			const reader = Option.getOrUndefined(readerIn(model));
+			const reader = Option.getOrNull(readerIn(model));
 
-			return work !== undefined &&
-				isPersonalWork(work) &&
-				reader !== undefined &&
-				!(work in model.copies)
+			if (work === undefined) {
+				return stay(stopped);
+			}
+
+			return isPersonalWork(work) && reader !== null && !(work in model.copies)
 				? doing(stopped, DropCopy.make({ work, reader }))
-				: stay(stopped);
+				: doing(stopped, ForgetKeeping.make({ work, reader }));
 		},
 		RequestedRemoveCopy: ({ work }) => removeCopy(model, work),
 		ChangedAppearance: ({ appearance }) => changeAppearance(model, appearance),
@@ -686,8 +702,7 @@ export const hubUpdate = (
 		ReceivedImportMeta: ({ items }) =>
 			isWatching(model) ? stay({ ...model, importMeta: items }) : stay(model),
 		FailedImportMeta: () => stay(model),
-		CopiedPart: ({ work, done, of }) =>
-			stay(changeCopying(model, work, (copying) => ({ ...copying, done, of }))),
+		CopiedPart: ({ work, done, of }) => stay(copiedPart(model, work, done, of)),
 		KeptCopy: ({ work, copy }) =>
 			!isPersonalWork(work) ||
 			Option.exists(model.copying, (active) => active.work === work)
@@ -705,6 +720,9 @@ export const hubUpdate = (
 					problem: reason,
 				}))
 			),
+		InterruptedCopy: ({ work }) => interruptedCopy(model, work),
+		LearnedStorage: ({ mayClear }) =>
+			stay({ ...model, mayClearCopies: mayClear }),
 		RemovedCopy: ({ work }) =>
 			doing(
 				showToast(withoutCopy(model, work), "Removed from this device"),
@@ -744,24 +762,27 @@ const toastTimer = (
 		}
 	);
 
+const activeCopying = (model: HubModel): Option.Option<Copying> =>
+	Option.filter(
+		model.copying,
+		({ problem }) => problem === null && isWatching(model)
+	);
+
 const copyingSubscription = (
 	model: HubModel
 ): Subscription.Subscription<HubMessage> | false =>
-	Option.match(
-		Option.filter(model.copying, ({ problem }) => problem === null),
-		{
-			onNone: () => false,
-			onSome: ({ work, title, author }) => {
-				const reader = Option.getOrUndefined(readerIn(model));
+	Option.match(activeCopying(model), {
+		onNone: () => false,
+		onSome: ({ work, title, author }) => {
+			const reader = Option.getOrUndefined(readerIn(model));
 
-				return Subscription.make(
-					"copying",
-					[work, title, author, reader ?? ""],
-					() => keepCopy(work, title, author, reader)
-				);
-			},
-		}
-	);
+			return Subscription.make(
+				"copying",
+				[work, title, author, reader ?? ""],
+				() => keepCopy({ work, title, author }, reader)
+			);
+		},
+	});
 
 const authChannelChanges: Subscription.Subscription<HubMessage> =
 	Subscription.make("authChannel", [], () =>
@@ -807,6 +828,8 @@ export const hubSubscriptions = (model: HubModel) => [
 	),
 	toastTimer(model.toast),
 	copyingSubscription(model),
+	Option.isSome(activeCopying(model)) &&
+		Subscription.make("copyingWakeLock", wakeLock),
 	watchView(
 		"shelf",
 		(client) => client.Shelf,

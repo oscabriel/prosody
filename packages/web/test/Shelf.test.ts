@@ -303,6 +303,7 @@ describe("keeping a book on this device", () => {
 				author: "Lewis Carroll",
 				done: 0,
 				of: 0,
+				drops: 0,
 				problem: null,
 			}),
 		};
@@ -319,6 +320,7 @@ describe("keeping a book on this device", () => {
 				author: "Lewis Carroll",
 				done: 10,
 				of: 100,
+				drops: 0,
 				problem: "The connection failed",
 			}),
 		};

@@ -33,7 +33,7 @@ const makeMemoryCache = (entries: Map<string, Response>): Cache => ({
 	matchAll: async () => {
 		await tick();
 
-		return [];
+		return [...entries.values()].map((response) => response.clone());
 	},
 	put: async (request, response) => {
 		await tick();

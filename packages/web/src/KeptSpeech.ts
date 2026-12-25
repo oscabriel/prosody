@@ -8,6 +8,7 @@ import {
 } from "@prosody/domain/Reading/Speech";
 import { Effect, Option, Schema } from "effect";
 
+import { reasonOf } from "./DeviceStorage.ts";
 import { changedText, openKeptText, replaceText } from "./KeptText.ts";
 import type { KeptTextFailed } from "./KeptText.ts";
 import {
@@ -22,10 +23,17 @@ import {
 	speechFileUrl,
 	speechUrl,
 } from "./OnDevice.ts";
+import { download, downloadPart } from "./Transfer.ts";
+import type { Interrupted, Unexpected } from "./Transfer.ts";
 
 export class SpeechKeepFailed extends Schema.TaggedError<SpeechKeepFailed>()(
 	"SpeechKeepFailed",
 	{ reason: Schema.String }
+) {}
+
+export class KeepInterrupted extends Schema.TaggedError<KeepInterrupted>()(
+	"KeepInterrupted",
+	{ held: Schema.Int }
 ) {}
 
 class SpeechRefused extends Schema.TaggedError<SpeechRefused>()(
@@ -37,28 +45,24 @@ const StatusJson = Schema.fromJsonString(SpeechStatus);
 
 const REFUSALS = new Set([401, 403, 404]);
 
-const attempt = <A>(run: (signal: AbortSignal) => Promise<A>) =>
+const attempt = <A>(run: () => Promise<A>) =>
 	Effect.tryPromise({
 		try: run,
-		catch: (cause) =>
-			new SpeechKeepFailed({
-				reason: cause instanceof Error ? cause.message : String(cause),
-			}),
+		catch: (cause) => new SpeechKeepFailed({ reason: reasonOf(cause) }),
 	});
 
-const accepted = (response: Response, wanted: number, what: string) => {
-	if (response.status === wanted) {
-		return Effect.succeed(response);
-	}
+const answering =
+	(what: string) =>
+	<A>(answer: Effect.Effect<A, Interrupted | Unexpected>) =>
+		Effect.catchTag(answer, "Unexpected", ({ status }) => {
+			const reason = `${what} answered ${status}`;
 
-	const reason = `${what} answered ${response.status}`;
-
-	return Effect.fail(
-		REFUSALS.has(response.status)
-			? new SpeechRefused({ reason })
-			: new SpeechKeepFailed({ reason })
-	);
-};
+			return Effect.fail(
+				REFUSALS.has(status)
+					? new SpeechRefused({ reason })
+					: new SpeechKeepFailed({ reason })
+			);
+		});
 
 const isActive = async (reader: ReaderId): Promise<boolean> => {
 	const stored = await caches.match(ACTIVE_READER_KEY, {
@@ -92,9 +96,9 @@ const ensureStillKept = (reader: ReaderId, cacheName: string) =>
 		Effect.asVoid
 	);
 
-const rangeSaid = (response: Response) => {
+const rangeSaid = (headers: Headers) => {
 	const said = /^bytes (?<from>\d+)-(?<to>\d+)\/(?<size>\d+)$/u.exec(
-		response.headers.get("content-range") ?? ""
+		headers.get("content-range") ?? ""
 	)?.groups;
 
 	return {
@@ -127,12 +131,11 @@ const statusIn = (cacheName: string, work: WorkId) =>
 
 const readyStatus = (work: WorkId, version: SpeechVersion) =>
 	Effect.gen(function* () {
-		const response = yield* attempt(
-			async (signal) => await fetch(freshUrl(speechUrl(work)), { signal })
+		const { blob } = yield* download(freshUrl(speechUrl(work)), 200).pipe(
+			answering("its voice")
 		);
 
-		const answer = yield* accepted(response, 200, "its voice");
-		const json = yield* attempt(async () => await answer.text());
+		const json = yield* attempt(async () => await blob.text());
 		const status = Schema.decodeOption(StatusJson)(json);
 
 		if (Option.isNone(status)) {
@@ -160,12 +163,7 @@ const keepTimeline = (cache: Cache, url: string) =>
 			return blob.size;
 		}
 
-		const response = yield* attempt(
-			async (signal) => await fetch(url, { signal })
-		);
-
-		const answer = yield* accepted(response, 200, "its timeline");
-		const blob = yield* attempt(async () => await answer.blob());
+		const { blob } = yield* download(url, 200).pipe(answering("its timeline"));
 
 		yield* attempt(async () => {
 			await cache.put(
@@ -188,22 +186,18 @@ const keepPiece = (
 		const kept = yield* attempt(async () => await cache.match(key));
 
 		if (kept !== undefined) {
-			return rangeSaid(kept).size;
+			return rangeSaid(kept.headers).size;
 		}
 
 		const from = index * PIECE;
 
-		const response = yield* attempt(
-			async (signal) =>
-				await fetch(audio, {
-					headers: { range: `bytes=${from}-${from + PIECE - 1}` },
-					signal,
-				})
-		);
+		const { blob, headers } = yield* downloadPart(
+			audio,
+			from,
+			from + PIECE - 1
+		).pipe(answering("its audio"));
 
-		const answer = yield* accepted(response, 206, "its audio");
-		const said = rangeSaid(answer);
-		const blob = yield* attempt(async () => await answer.blob());
+		const said = rangeSaid(headers);
 		const last = Math.min(said.size, from + PIECE) - 1;
 
 		if (
@@ -223,7 +217,7 @@ const keepPiece = (
 				new Response(blob, {
 					headers: {
 						"content-range": `bytes ${from}-${last}/${said.size}`,
-						"content-type": answer.headers.get("content-type") ?? "audio/mp4",
+						"content-type": headers.get("content-type") ?? "audio/mp4",
 					},
 				})
 			);
@@ -263,9 +257,12 @@ const dropOtherVoices = (work: WorkId, cacheName: string) =>
 		);
 	});
 
-const asKeepFailure = Effect.mapError(
-	({ reason }: KeptTextFailed) => new SpeechKeepFailed({ reason })
-);
+const asKeepFailure = <A>(
+	kept: Effect.Effect<A, KeptTextFailed | Interrupted>
+) =>
+	Effect.catchTag(kept, "KeptTextFailed", ({ reason }) =>
+		Effect.fail(new SpeechKeepFailed({ reason }))
+	);
 
 interface Keeping {
 	readonly reader: ReaderId;
@@ -362,11 +359,28 @@ const keepVersion = (keeping: Keeping) => {
 	);
 };
 
+const filesIn = (cacheName: string) =>
+	attempt(async () => {
+		const cache = await caches.open(cacheName);
+		const files = await cache.keys();
+
+		return files.length;
+	}).pipe(Effect.orElseSucceed(() => 0));
+
+export const isSpeechBegun = (
+	reader: ReaderId,
+	work: WorkId,
+	version: SpeechVersion
+): Effect.Effect<boolean> =>
+	attempt(
+		async () => await caches.has(speechCacheOf(reader, work, version))
+	).pipe(Effect.orElseSucceed(() => false));
+
 export const keepSpeech = Effect.fn("KeptSpeech.keepSpeech")(function* (
 	reader: ReaderId,
 	work: WorkId,
 	version: string
-): Effect.fn.Return<number, SpeechKeepFailed> {
+): Effect.fn.Return<number, SpeechKeepFailed | KeepInterrupted> {
 	const known = Schema.decodeOption(SpeechVersion)(version);
 
 	if (Option.isNone(known)) {
@@ -375,12 +389,20 @@ export const keepSpeech = Effect.fn("KeptSpeech.keepSpeech")(function* (
 		});
 	}
 
+	const cacheName = speechCacheOf(reader, work, known.value);
+
 	return yield* keepVersion({
 		reader,
 		work,
 		version: known.value,
-		cacheName: speechCacheOf(reader, work, known.value),
-	});
+		cacheName,
+	}).pipe(
+		Effect.catchTag("Interrupted", () =>
+			Effect.flatMap(filesIn(cacheName), (held) =>
+				Effect.fail(new KeepInterrupted({ held }))
+			)
+		)
+	);
 });
 
 export const keptSpeechVersion = Effect.fn("KeptSpeech.keptSpeechVersion")(

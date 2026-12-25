@@ -17,6 +17,7 @@ import type { HubShared } from "./HubContract.ts";
 import { creditOf, sourceNameOf } from "./ImportSource.ts";
 import { Book, Section } from "./Model.ts";
 import type { DevicePlace, RoomPanel, ToastAction } from "./Model.ts";
+import { isUnderway } from "./Passages.ts";
 import { LeaveAudio, Pause, Seek } from "./Player.ts";
 import { progressOf } from "./Progress.ts";
 import { Room } from "./RoomContract.ts";
@@ -379,17 +380,16 @@ export const spotOf = (room: Room): Option.Option<Spot> =>
 				});
 			}
 
-			if (
-				hearsAlong(room) &&
-				hasListeningPlace(room) &&
-				Option.isNone(room.sentence)
-			) {
-				return Option.some({ sentence: null, time: room.time, page: null });
+			const time =
+				hasListeningPlace(room) && !isUnderway(room) ? room.time : null;
+
+			if (time !== null && hearsAlong(room) && Option.isNone(room.sentence)) {
+				return Option.some({ sentence: null, time, page: null });
 			}
 
 			return Option.map(room.sentence, (sentence) => ({
 				sentence,
-				time: hasListeningPlace(room) ? room.time : null,
+				time,
 				page: null,
 			}));
 		},

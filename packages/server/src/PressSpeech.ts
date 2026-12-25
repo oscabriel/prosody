@@ -1,7 +1,7 @@
 import { SpeechStatus } from "@prosody/domain/Reading/Speech";
 import type { SpeechRequest } from "@prosody/domain/Reading/Speech";
-import { Context, Effect, Layer, Option, Schema } from "effect";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { Context, Effect, identity, Layer, Option, Schema } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { PRESS_ALIAS } from "./Front.ts";
 
@@ -26,16 +26,22 @@ export class SpeechUnavailable extends Schema.TaggedError<SpeechUnavailable>()(
 const urlOf = ({ reader, work }: SpeechRequest) =>
 	`http://${PRESS_ALIAS}:3000/speech/${reader}/${work}`;
 
-type Asked = (
-	request: SpeechRequest
-) => Effect.Effect<SpeechStatus, SpeechRefused | SpeechUnavailable>;
+const wanting = (from: Option.Option<string>) =>
+	Option.match(from, {
+		onNone: () => identity,
+		onSome: (sentence) => HttpClientRequest.setUrlParam("from", sentence),
+	});
+
+type Answer = Effect.Effect<SpeechStatus, SpeechRefused | SpeechUnavailable>;
+
+type Heard = (request: SpeechRequest, from: Option.Option<string>) => Answer;
 
 export class PressSpeech extends Context.Service<
 	PressSpeech,
 	{
-		readonly status: Asked;
-		readonly start: Asked;
-		readonly remove: Asked;
+		readonly status: Heard;
+		readonly start: Heard;
+		readonly remove: (request: SpeechRequest) => Answer;
 	}
 >()("@prosody/server/PressSpeech", {
 	make: Effect.gen(function* () {
@@ -78,17 +84,20 @@ export class PressSpeech extends Context.Service<
 							new SpeechUnavailable({ reason: "press did not answer in time" })
 						),
 				}),
+			Effect.provideService(FetchHttpClient.RequestInit, { keepalive: false }),
 			Effect.tapErrorTag("SpeechUnavailable", ({ reason }) =>
 				Effect.logWarning("generated speech is unavailable", reason)
 			)
 		);
 
-		const status = Effect.fn("PressSpeech.status")((request: SpeechRequest) =>
-			ask(HttpClientRequest.get(urlOf(request)))
+		const status = Effect.fn("PressSpeech.status")(
+			(request: SpeechRequest, from: Option.Option<string>) =>
+				ask(wanting(from)(HttpClientRequest.get(urlOf(request))))
 		);
 
-		const start = Effect.fn("PressSpeech.start")((request: SpeechRequest) =>
-			ask(HttpClientRequest.post(urlOf(request)))
+		const start = Effect.fn("PressSpeech.start")(
+			(request: SpeechRequest, from: Option.Option<string>) =>
+				ask(wanting(from)(HttpClientRequest.post(urlOf(request))))
 		);
 
 		const remove = Effect.fn("PressSpeech.remove")((request: SpeechRequest) =>

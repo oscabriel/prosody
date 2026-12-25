@@ -561,6 +561,7 @@ describe("account isolation and offline cache scoping", () => {
 					author: "Clara Reed",
 					done: 1,
 					of: 2,
+					drops: 0,
 					problem: null,
 				}),
 			},
@@ -667,6 +668,7 @@ describe("account isolation and offline cache scoping", () => {
 				author: copy.author,
 				done: 0,
 				of: 0,
+				drops: 0,
 				problem: null,
 			}),
 		});
@@ -729,6 +731,7 @@ describe("account isolation and offline cache scoping", () => {
 				author: "Clara",
 				done: 1,
 				of: 2,
+				drops: 0,
 				problem: null,
 			}),
 		});

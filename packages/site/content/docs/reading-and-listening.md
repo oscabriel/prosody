@@ -74,9 +74,11 @@ You can keep the book on your device once it is synced.
 
 You can read an EPUB without an audiobook, or any [personal import](/docs/adding-books#personal-imports), at your own pace. Prosody keeps your place by sentence. The foot of the screen shows your page or section and overall progress.
 
-**To hear the text, tap or click a sentence.** The first time, the host prepares an English narration for your account. It can take a while for a long book. You can keep reading as the percentage rises, or choose **Cancel** to stop the job. If you leave the book, you can come back to it later.
+**To hear the text, tap or click a sentence.** The first time, the host prepares an English narration for your account. It starts with the sentence you chose, so you can listen while it prepares the rest. If the host is busy syncing a book, narration waits its turn.
 
-Once the recording is ready, the same player and highlighting work as in [synced books](#synced-books). If playback does not start automatically, press **Play**. You can [keep the recording offline](/docs/phone-and-offline#generated-narration) or choose **Remove narration…** in the book menu to delete the audio and keep the text.
+The same highlighting and controls work as in [synced books](#synced-books), except you cannot drag the scrubber yet and the player shows how much is prepared instead of times. You can tap any sentence. If that part is not ready, the player shows `Preparing this part…`, keeps your place and plays once it is. If playback does not start automatically, press **Play**.
+
+The host carries on if you leave the book. To stop it, choose **Cancel** in the book menu. Once the whole recording is ready, the player switches to it when paused or at a break between sentences. You can [keep the recording offline](/docs/phone-and-offline#generated-narration) or choose **Remove narration…** in the book menu to delete the audio and keep the text.
 
 If an audiobook joins the shelf later, Prosody plays that recording when you open the book. You can still remove the generated voice from the book menu.
 

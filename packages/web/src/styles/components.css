@@ -577,6 +577,14 @@
 	transition: transform var(--dur-press) var(--ease-out);
 }
 
+.scrubber:disabled::-webkit-slider-thumb {
+	visibility: hidden;
+}
+
+.scrubber:disabled::-moz-range-thumb {
+	visibility: hidden;
+}
+
 .scrubber:active::-webkit-slider-thumb {
 	transform: scale(1.25);
 }

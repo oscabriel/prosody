@@ -118,6 +118,9 @@ export const Room = Schema.Struct({
 	isSearching: Schema.Boolean.pipe(
 		Schema.withConstructorDefault(Effect.succeed(false))
 	),
+	keepBytes: Schema.Option(Schema.Int).pipe(
+		Schema.withConstructorDefault(Effect.succeedNone)
+	),
 	confirm: Schema.Option(ConfirmAction).pipe(
 		Schema.withConstructorDefault(Effect.succeedNone)
 	),
@@ -238,6 +241,7 @@ export const RoomMessage = UiSchema.TaggedEnum({
 	ClickedOpenAgain: {},
 	ClickedKeepCopy: {},
 	ClickedStopCopy: {},
+	MeasuredCopy: { work: WorkId, bytes: Schema.Int },
 	ClickedRemoveCopy: {},
 	OpenedPanel: { panel: RoomPanel, fromPlayerSheet: Schema.Boolean },
 	SetSpeed: { rate: Schema.Finite },

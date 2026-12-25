@@ -35,7 +35,9 @@ To read or listen offline, open a book while online and click **Keep on this dev
 
 A book that is still `Syncing…` or `Not synced` cannot be kept yet. The book menu says `Available to keep once synced`.
 
-While downloading, the book menu displays progress and a **Stop** button, and the top bar across the app tracks progress as well. Once stored, the book shows `Kept` on the shelf (and its size badge in list view), and the **On this device** filter chip shows how many books are kept and how much space they occupy.
+For books with audio, **Keep on this device** in the book menu shows the size of the audio. If the browser does not have enough room, Prosody says how much space the download needs and how much is left.
+
+While downloading, the book menu displays progress and a **Stop** button, and the top bar across the app tracks progress as well. Leave Prosody open and on screen until it is done, because phones pause web apps in the background. Prosody tries to keep the screen lit while it downloads. If the connection drops or the app closes, the download carries on from where it was once Prosody is open and can reach your host. Once stored, the book shows `Kept` on the shelf (and its size badge in list view), and the **On this device** filter chip shows how many books are kept and how much space they occupy.
 
 | Edition type | Typical size on device |
 |---|---|
@@ -49,12 +51,14 @@ Personal imports can be kept on your device the same way. They are stored separa
 
 ### Generated narration
 
-Once the recording is ready, choose **Keep on this device** in the book menu. If you already have the text, choose **Keep the narration too**. Keep the book open until you see **Narration kept too**. You can keep reading the text during the download. Once the voice is on your device, you can tap a sentence to hear it even without a connection.
+You can keep a narration once all of it is ready. While the host is still preparing it, listening needs a connection. A phone may also pause Prosody in the background if playback has to wait for the next part with the screen locked.
+
+Choose **Keep on this device** in the book menu. If you already have the text, choose **Keep the narration too**. Keep the book open until you see **Narration kept too**. If the download is interrupted, it carries on when your connection returns or the next time you open the book online. You can keep reading the text during the download. Once the voice is on your device, you can tap a sentence to hear it even without a connection.
 
 Generated narration belongs to your account, including when the book is on the shared shelf. Removing a book from the device also removes its downloaded narration. Signing out or switching accounts clears all your downloaded narration. A shared book's text stays on the device.
 
 ## Limits to keep in mind
 
 - **Phone audio is lightly tested.** Background playback, lock-screen controls and offline playback have only been verified on an iPhone in short runs of one to four minutes. Long sessions, interruptions (calls, other apps, Bluetooth) and Android playback are untested.
-- **Browser storage eviction.** Prosody requests persistent storage when keeping a book, but a mobile browser may still evict site caches when the device runs low on space. If that happens, keep the book again when you are back online.
+- **Browser storage eviction.** Prosody asks your browser not to clear kept books, but a browser may refuse and remove them when the device runs low on space. When the browser refuses, the book menu warns you on kept books. Installing Prosody to the home screen makes a refusal less likely. If a copy is cleared, keep the book again when you are back online.
 - **Native app.** There is no native mobile app yet. A native iOS app is planned next.

@@ -19,7 +19,8 @@ import { AuthCommands, CheckInvite } from "./AuthCommands.ts";
 import { CatalogueApi } from "./CatalogueApi.ts";
 import { CatalogueQueries } from "./CatalogueQueries.ts";
 import { CopyCommands, CopyFiles } from "./Copy.ts";
-import { savedCopiesFor } from "./DeviceCopies.ts";
+import { savedCopiesFor, unfinishedCopyFor } from "./DeviceCopies.ts";
+import { isStandalone, mayClear } from "./DeviceStorage.ts";
 import { HardNavigation, HardNavigationCommands } from "./HardNavigation.ts";
 import { ImportApi, ImportCommands } from "./ImportApi.ts";
 import { App } from "./Main.ts";
@@ -32,9 +33,6 @@ import { AppRoute, roomHref } from "./Route.ts";
 if (import.meta.env.PROD) {
 	void navigator.serviceWorker.register("/worker.js");
 }
-
-const isStandalone = (): boolean =>
-	window.matchMedia("(display-mode: standalone)").matches;
 
 const resumeLastRoom = Effect.gen(function* () {
 	const lastRoom = yield* savedLastRoom;
@@ -70,6 +68,8 @@ const flags = Effect.gen(function* () {
 		reader,
 		places: yield* savedPlaces(readerId),
 		copies: yield* savedCopiesFor(readerId),
+		unfinished: yield* unfinishedCopyFor(readerId),
+		mayClearCopies: yield* mayClear,
 		appearance,
 		shelfLayout: yield* savedShelfLayout,
 		systemDark: window.matchMedia("(prefers-color-scheme: dark)").matches,

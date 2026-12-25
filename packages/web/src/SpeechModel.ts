@@ -1,8 +1,29 @@
 import { WorkId } from "@prosody/domain/Library/Work.id";
 import { Contents, Timeline } from "@prosody/domain/Reading/Copy";
-import { SpeechStatus, SpeechVersion } from "@prosody/domain/Reading/Speech";
+import {
+	SpeechPlan,
+	SpeechStatus,
+	SpeechVersion,
+} from "@prosody/domain/Reading/Speech";
 import { Effect, Option, Schema } from "effect";
 import { UiSchema } from "effect/ui";
+
+const PassagePlan = SpeechPlan.fields.passages;
+
+const LoadedPassage = Schema.Struct({
+	url: Schema.String,
+	seconds: Schema.Finite,
+	timeline: Timeline,
+});
+
+export const Passages = Schema.Struct({
+	version: SpeechVersion,
+	made: Schema.Array(Schema.Int),
+	plan: PassagePlan,
+	loaded: Schema.Record(Schema.String, LoadedPassage),
+});
+
+export type Passages = typeof Passages.Type;
 
 export const SpeechPhase = UiSchema.TaggedEnum({
 	Unchecked: {},
@@ -11,7 +32,19 @@ export const SpeechPhase = UiSchema.TaggedEnum({
 	Unavailable: {},
 	Silent: {},
 	Asking: {},
-	Making: { done: Schema.Int, total: Schema.Int },
+	Making: {
+		done: Schema.Int,
+		total: Schema.Int,
+		passages: Schema.Option(Passages),
+	},
+	Underway: {
+		done: Schema.Int,
+		total: Schema.Int,
+		passages: Passages,
+		track: Schema.Int,
+		isFinished: Schema.Boolean,
+		whole: Schema.Option(Timeline),
+	},
 	Cancelling: {},
 	Fetching: { version: SpeechVersion },
 	Held: { version: SpeechVersion, timeline: Timeline },
@@ -29,11 +62,16 @@ export type SpeechCue = typeof SpeechCue.Type;
 export const SpeechKeeping = UiSchema.TaggedEnum({
 	Idle: {},
 	AfterText: {},
-	Keeping: {},
+	Keeping: { held: Schema.Int, drops: Schema.Int },
 	Failed: { reason: Schema.String },
 });
 
 export type SpeechKeeping = typeof SpeechKeeping.Type;
+
+export const KEEPING: SpeechKeeping = SpeechKeeping.Keeping({
+	held: 0,
+	drops: 0,
+});
 
 export const OpenText = Schema.Struct({
 	contents: Contents,
@@ -47,6 +85,7 @@ export const RoomSpeech = Schema.Struct({
 	turn: Schema.Int,
 	wantsPlay: Schema.Boolean,
 	isCheckDue: Schema.Boolean,
+	isAdvancing: Schema.Boolean,
 	cue: SpeechCue,
 	keptVersion: Schema.Option(SpeechVersion),
 	isSourceKept: Schema.Boolean,
@@ -60,6 +99,7 @@ export const NO_SPEECH: RoomSpeech = RoomSpeech.make({
 	turn: 0,
 	wantsPlay: false,
 	isCheckDue: false,
+	isAdvancing: false,
 	cue: "none",
 	keptVersion: Option.none(),
 	isSourceKept: false,
@@ -85,10 +125,29 @@ export const SpeechMessages = {
 		text: OpenText,
 		timeline: Timeline,
 		keptVersion: Schema.Option(SpeechVersion),
+		isPartlyKept: Schema.Boolean,
 		seen: Schema.Option(Schema.String),
 		isHidden: Schema.Boolean,
 	},
+	FetchedPlan: {
+		work: WorkId,
+		version: SpeechVersion,
+		plan: PassagePlan,
+		text: OpenText,
+	},
+	FetchedPassage: {
+		work: WorkId,
+		version: SpeechVersion,
+		passage: Schema.Int,
+		...LoadedPassage.fields,
+		isHidden: Schema.Boolean,
+	},
 	SavedSpeech: { work: WorkId, version: SpeechVersion },
+	InterruptedSaveSpeech: {
+		work: WorkId,
+		version: SpeechVersion,
+		held: Schema.Int,
+	},
 	FailedSaveSpeech: {
 		work: WorkId,
 		version: SpeechVersion,

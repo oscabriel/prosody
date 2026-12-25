@@ -5,12 +5,15 @@ import { isSpeakable, sayable } from "@prosody/aligner/SpeechWords";
 import { ReaderId } from "@prosody/domain/Reader.id";
 import {
 	SPEECH_AUDIO,
+	SPEECH_PLAN,
 	SPEECH_TIMELINE,
 	speechFolder,
+	speechMakingFolder,
 	SpeechVersion,
 	SpeechWorkId,
 } from "@prosody/domain/Reading/Speech";
 import type {
+	SpeechMaking,
 	SpeechRequest,
 	SpeechStatus,
 } from "@prosody/domain/Reading/Speech";
@@ -33,12 +36,11 @@ import { SecureRandom } from "effect/crypto";
 import { CpuTurns } from "./CpuTurns.ts";
 import { PRIVATE_ROOT } from "./PersonalImports.ts";
 import { CopiesFolder } from "./ReadingCopies.ts";
-import { SpeechEngine } from "./SpeechEngine.ts";
+import { SpeechEngine, WHOLE } from "./SpeechEngine.ts";
+import { madeOf } from "./SpeechPassages.ts";
 import { SpeechText } from "./SpeechText.ts";
 
 const RECORD = "speech.json";
-
-const MAKING = ".making";
 
 const FILES = new Set([SPEECH_AUDIO, SPEECH_TIMELINE]);
 
@@ -55,6 +57,8 @@ export interface SpeechBounds {
 	readonly maxWaiting: number;
 	readonly maxStarts: number;
 	readonly stallMs: number;
+	readonly turnPassages: number;
+	readonly listeningMs: number;
 }
 
 export const SpeechLimits = Context.Reference<SpeechBounds>(
@@ -67,6 +71,8 @@ export const SpeechLimits = Context.Reference<SpeechBounds>(
 			maxWaiting: 3,
 			maxStarts: 5,
 			stallMs: 20 * 60 * 1000,
+			turnPassages: 12,
+			listeningMs: 2 * 60 * 1000,
 		}),
 	}
 );
@@ -107,6 +113,7 @@ const Job = Schema.Struct({
 	revision: Schema.NullOr(Schema.String),
 	total: Schema.Int,
 	starts: Schema.Int,
+	done: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
 	reason: Schema.NullOr(Schema.String),
 	requestedAt: Schema.Int,
 });
@@ -152,6 +159,11 @@ interface Running extends Waiting {
 	readonly cancelled: Deferred.Deferred<true>;
 }
 
+interface Wanted {
+	readonly sentence: string;
+	readonly at: number;
+}
+
 const EMPTY: SpeechRecord = { job: null, published: null };
 
 const NONE: SpeechStatus = {
@@ -162,10 +174,19 @@ const NONE: SpeechStatus = {
 	reason: null,
 };
 
+const leaving =
+	(attempt: SpeechVersion) =>
+	<A>(held: ReadonlyMap<SpeechVersion, A>): ReadonlyMap<SpeechVersion, A> =>
+		new Map([...held].filter(([each]) => each !== attempt));
+
 const isSame = (one: SpeechRequest, other: SpeechRequest) =>
 	one.reader === other.reader && one.work === other.work;
 
-const jobStatus = (job: Job, running: Option.Option<Running>): SpeechStatus => {
+const jobStatus = (
+	job: Job,
+	running: Option.Option<Running>,
+	making: Option.Option<SpeechMaking>
+): SpeechStatus => {
 	if (job.state === "failed") {
 		return {
 			state: "failed",
@@ -176,30 +197,35 @@ const jobStatus = (job: Job, running: Option.Option<Running>): SpeechStatus => {
 		};
 	}
 
-	return Option.match(
-		Option.filter(running, ({ attempt }) => attempt === job.attempt),
-		{
-			onNone: () => ({
-				state: "queued",
-				done: 0,
-				total: job.total,
-				version: null,
-				reason: null,
-			}),
-			onSome: ({ done }) => ({
-				state: "running",
-				done: Math.min(done, job.total),
-				total: job.total,
-				version: null,
-				reason: null,
-			}),
-		}
+	const current = Option.filter(
+		running,
+		({ attempt }) => attempt === job.attempt
 	);
+
+	const status: SpeechStatus = {
+		state: Option.isSome(current) ? "running" : "queued",
+		done: Math.min(
+			Option.match(current, {
+				onNone: () => job.done,
+				onSome: ({ done }) => Math.max(done, job.done),
+			}),
+			job.total
+		),
+		total: job.total,
+		version: null,
+		reason: null,
+	};
+
+	return Option.match(making, {
+		onNone: () => status,
+		onSome: (held) => ({ ...status, making: held }),
+	});
 };
 
 const statusOf = (
 	record: SpeechRecord,
-	running: Option.Option<Running>
+	running: Option.Option<Running>,
+	making: Option.Option<SpeechMaking>
 ): SpeechStatus => {
 	if (record.published !== null) {
 		return {
@@ -211,7 +237,7 @@ const statusOf = (
 		};
 	}
 
-	return record.job === null ? NONE : jobStatus(record.job, running);
+	return record.job === null ? NONE : jobStatus(record.job, running, making);
 };
 
 export type StartSpeechError =
@@ -230,6 +256,10 @@ export class GeneratedSpeech extends Context.Service<
 		readonly start: (
 			request: SpeechRequest
 		) => Effect.Effect<SpeechStatus, StartSpeechError>;
+		readonly want: (
+			request: SpeechRequest,
+			sentence: string
+		) => Effect.Effect<void, SpeechUnstored>;
 		readonly remove: (
 			request: SpeechRequest
 		) => Effect.Effect<SpeechStatus, SpeechUnstored>;
@@ -258,13 +288,20 @@ export class GeneratedSpeech extends Context.Service<
 			new Map()
 		);
 
+		const wants = yield* Ref.make<ReadonlyMap<SpeechVersion, Wanted>>(
+			new Map()
+		);
+
 		const removed = (reader: ReaderId) =>
 			path.join(copies, PRIVATE_ROOT, "removed", reader);
 
 		const turn = yield* Semaphore.make(1);
 
 		const root = path.join(copies, PRIVATE_ROOT, "speech");
-		const making = path.join(root, MAKING);
+		const making = path.join(root, ".making");
+
+		const stagingOf = (attempt: SpeechVersion) =>
+			path.join(copies, speechMakingFolder(attempt));
 
 		const folderOf = ({ reader, work }: SpeechRequest) =>
 			path.join(copies, speechFolder(reader, work));
@@ -329,9 +366,9 @@ export class GeneratedSpeech extends Context.Service<
 		}, unstored);
 
 		const forget = (attempt: SpeechVersion) =>
-			Ref.update(
-				asked,
-				(held) => new Map([...held].filter(([each]) => each !== attempt))
+			Effect.andThen(
+				Ref.update(asked, leaving(attempt)),
+				Ref.update(wants, leaving(attempt))
 			);
 
 		const isFilled = Effect.fnUntraced(function* (file: string) {
@@ -416,8 +453,28 @@ export class GeneratedSpeech extends Context.Service<
 			return next;
 		});
 
+		const makingOf = Effect.fnUntraced(function* ({
+			job,
+			published,
+		}: SpeechRecord) {
+			if (job?.state !== "queued" || published !== null) {
+				return Option.none<SpeechMaking>();
+			}
+
+			const names = yield* namesIn(stagingOf(job.attempt));
+
+			return names.includes(SPEECH_PLAN)
+				? Option.some<SpeechMaking>({
+						version: job.attempt,
+						made: madeOf(names),
+					})
+				: Option.none<SpeechMaking>();
+		});
+
 		const shown = (record: SpeechRecord) =>
-			Effect.map(Ref.get(running), (current) => statusOf(record, current));
+			Effect.zipWith(Ref.get(running), makingOf(record), (current, made) =>
+				statusOf(record, current, made)
+			);
 
 		const status = Effect.fn("GeneratedSpeech.status")(function* (
 			request: SpeechRequest
@@ -438,11 +495,44 @@ export class GeneratedSpeech extends Context.Service<
 			);
 		});
 
-		const roomLeft = Effect.fnUntraced(function* (reader: ReaderId) {
-			const ofReader =
-				limits.maxReaderBytes - (yield* bytesIn(path.join(root, reader)));
+		const want = Effect.fn("GeneratedSpeech.want")(function* (
+			request: SpeechRequest,
+			sentence: string
+		) {
+			const { job } = yield* load(request);
 
-			const ofHost = limits.maxHostBytes - (yield* bytesIn(root));
+			if (job?.state === "queued") {
+				const at = yield* Clock.currentTimeMillis;
+
+				yield* Ref.update(wants, (held) =>
+					new Map(held).set(job.attempt, { sentence, at })
+				);
+			}
+		});
+
+		const roomLeft = Effect.fnUntraced(function* (
+			reader: ReaderId,
+			own: Option.Option<SpeechVersion>
+		) {
+			let staged = 0;
+
+			for (const [attempt, owner] of yield* Ref.get(asked)) {
+				if (owner === reader && !Option.contains(own, attempt)) {
+					staged += yield* bytesIn(stagingOf(attempt));
+				}
+			}
+
+			const kept = yield* Option.match(own, {
+				onNone: () => Effect.succeed(0),
+				onSome: (attempt) => bytesIn(stagingOf(attempt)),
+			});
+
+			const ofReader =
+				limits.maxReaderBytes -
+				staged -
+				(yield* bytesIn(path.join(root, reader)));
+
+			const ofHost = limits.maxHostBytes + kept - (yield* bytesIn(root));
 
 			if (ofReader <= 0 || ofHost <= 0) {
 				return yield* new SpeechStorageFull({
@@ -506,7 +596,7 @@ export class GeneratedSpeech extends Context.Service<
 				return yield* new TooManyWaiting({ limit: limits.maxWaiting });
 			}
 
-			yield* roomLeft(request.reader);
+			yield* roomLeft(request.reader, Option.none());
 
 			const attempt = yield* newAttempt;
 
@@ -518,6 +608,7 @@ export class GeneratedSpeech extends Context.Service<
 					revision: text.revision,
 					total: text.sentences.length,
 					starts: 0,
+					done: 0,
 					reason: null,
 					requestedAt: yield* Clock.currentTimeMillis,
 				},
@@ -548,16 +639,24 @@ export class GeneratedSpeech extends Context.Service<
 				.remove(path.join(folder, RECORD), { force: true })
 				.pipe(unstored);
 
-			const attempt = Option.map(record, ({ job }) => job?.attempt);
-
-			if (Option.isSome(attempt) && attempt.value !== undefined) {
-				yield* forget(attempt.value);
-			}
+			const attempt = Option.flatMapNullishOr(
+				record,
+				({ job }) => job?.attempt
+			);
 
 			const current = yield* Ref.get(running);
 
-			if (Option.isSome(current) && isSame(current.value, request)) {
+			const isRunning =
+				Option.isSome(current) && isSame(current.value, request);
+
+			if (Option.isSome(attempt)) {
+				yield* forget(attempt.value);
+			}
+
+			if (isRunning) {
 				yield* Deferred.succeed(current.value.cancelled, true);
+			} else if (Option.isSome(attempt)) {
+				yield* discard(stagingOf(attempt.value)).pipe(unstored);
 			}
 
 			yield* discard(folder).pipe(unstored);
@@ -808,8 +907,6 @@ export class GeneratedSpeech extends Context.Service<
 		});
 
 		const resume = Effect.gen(function* () {
-			yield* turn.withPermit(discard(making)).pipe(unstored);
-
 			const readers = (yield* namesIn(root)).flatMap((name) =>
 				Option.toArray(Schema.decodeOption(ReaderId)(name))
 			);
@@ -852,6 +949,16 @@ export class GeneratedSpeech extends Context.Service<
 					)) {
 						if (!known.has(job.attempt)) {
 							yield* enqueue(request, job.attempt);
+						}
+					}
+
+					const wanted = yield* Ref.get(asked);
+
+					for (const name of yield* namesIn(making)) {
+						const attempt = Schema.decodeOption(SpeechVersion)(name);
+
+						if (Option.isNone(attempt) || !wanted.has(attempt.value)) {
+							yield* discard(path.join(making, name)).pipe(unstored);
 						}
 					}
 				})
@@ -947,6 +1054,35 @@ export class GeneratedSpeech extends Context.Service<
 			return true;
 		});
 
+		const isListenedTo = Effect.fnUntraced(function* (attempt: SpeechVersion) {
+			const wanted = (yield* Ref.get(wants)).get(attempt);
+
+			return (
+				wanted !== undefined &&
+				(yield* Clock.currentTimeMillis) - wanted.at <= limits.listeningMs
+			);
+		});
+
+		const mayKeepTurn = Effect.fnUntraced(function* (
+			attempt: SpeechVersion,
+			made: number
+		) {
+			const others = [...(yield* Ref.get(asked)).keys()].filter(
+				(other) => other !== attempt
+			);
+
+			if (others.length === 0) {
+				return true;
+			}
+
+			const listened = yield* Effect.filter(others, isListenedTo);
+			const isHeard = yield* isListenedTo(attempt);
+
+			return listened.length > 0 === isHeard
+				? made < limits.turnPassages
+				: isHeard;
+		});
+
 		const render = Effect.fnUntraced(function* (
 			ask: Waiting,
 			sentences: ReadonlyArray<MarkedSentence>,
@@ -955,6 +1091,7 @@ export class GeneratedSpeech extends Context.Service<
 		) {
 			const moves = yield* Ref.make(0);
 			const paused = yield* Ref.make(false);
+			const made = yield* Ref.make(0);
 
 			const progress = Effect.fnUntraced(function* (done: number) {
 				yield* Ref.update(
@@ -970,6 +1107,42 @@ export class GeneratedSpeech extends Context.Service<
 				yield* Ref.set(paused, false);
 				yield* Ref.update(moves, (count) => count + 1);
 			});
+
+			const mayGoOn = Effect.gen(function* () {
+				const current = yield* Ref.get(running);
+
+				yield* turn
+					.withPermit(
+						amend(ask, (job) => ({
+							published: null,
+							job: {
+								...job,
+								starts: 0,
+								done: Option.match(current, {
+									onNone: () => job.done,
+									onSome: ({ done }) => Math.max(done, job.done),
+								}),
+							},
+						}))
+					)
+					.pipe(
+						Effect.catchTag("SpeechUnstored", ({ reason }) =>
+							Effect.logWarning("speech progress was not saved", reason)
+						)
+					);
+
+				return yield* mayKeepTurn(
+					ask.attempt,
+					yield* Ref.updateAndGet(made, (count) => count + 1)
+				);
+			});
+
+			const wanted = Effect.map(Ref.get(wants), (held) =>
+				Option.map(
+					Option.fromUndefinedOr(held.get(ask.attempt)),
+					({ sentence }) => sentence
+				)
+			);
 
 			const stalled = Effect.gen(function* () {
 				while (true) {
@@ -988,8 +1161,15 @@ export class GeneratedSpeech extends Context.Service<
 				}
 			});
 
-			yield* engine
-				.render({ sentences, directory: staging, progress, maxBytes })
+			return yield* engine
+				.render({
+					sentences,
+					directory: staging,
+					maxBytes,
+					wanted,
+					progress,
+					mayGoOn,
+				})
 				.pipe(Effect.raceFirst(stalled));
 		});
 
@@ -999,7 +1179,10 @@ export class GeneratedSpeech extends Context.Service<
 		) {
 			const text = yield* textFor(ask, revision);
 
-			const maxBytes = yield* roomLeft(ask.reader).pipe(
+			const maxBytes = yield* roomLeft(
+				ask.reader,
+				Option.some(ask.attempt)
+			).pipe(
 				Effect.catchTag("SpeechStorageFull", () =>
 					Effect.fail(
 						new SpeechUnmade({ reason: "there is no room left for its audio" })
@@ -1007,24 +1190,27 @@ export class GeneratedSpeech extends Context.Service<
 				)
 			);
 
-			const staging = path.join(making, ask.attempt);
+			const staging = stagingOf(ask.attempt);
 
-			yield* Effect.acquireRelease(
-				fs.makeDirectory(staging, { recursive: true }).pipe(unstored),
-				() => Effect.ignore(discard(staging))
-			);
+			yield* fs.makeDirectory(staging, { recursive: true }).pipe(unstored);
 
-			yield* render(ask, text.sentences, staging, maxBytes);
-			const seconds = yield* finished(staging, text.sentences, maxBytes);
+			if (!(yield* render(ask, text.sentences, staging, maxBytes))) {
+				return true;
+			}
 
-			if (yield* turn.withPermit(publish(ask, staging))) {
+			const whole = path.join(staging, WHOLE);
+			const seconds = yield* finished(whole, text.sentences, maxBytes);
+
+			if (yield* turn.withPermit(publish(ask, whole))) {
 				yield* Effect.log("read aloud", {
 					work: ask.work,
 					sentences: text.sentences.length,
 					seconds: Math.round(seconds),
 				});
 			}
-		}, Effect.scoped);
+
+			return false;
+		});
 
 		const claim = Effect.fnUntraced(function* (ask: Waiting) {
 			const job = yield* amend(ask, (found) => ({
@@ -1045,7 +1231,7 @@ export class GeneratedSpeech extends Context.Service<
 
 			const current: Running = {
 				...ask,
-				done: 0,
+				done: job.value.done,
 				cancelled: yield* Deferred.make<true>(),
 			};
 
@@ -1057,48 +1243,89 @@ export class GeneratedSpeech extends Context.Service<
 			});
 		});
 
+		const rested = Effect.fnUntraced(function* (ask: Waiting) {
+			const { job } = yield* load(ask);
+
+			if (job?.attempt !== ask.attempt || job.state !== "queued") {
+				return false;
+			}
+
+			yield* Ref.set(running, Option.none());
+			yield* Queue.offer(waiting, ask);
+
+			return true;
+		}, Effect.uninterruptible);
+
 		const carryOut = Effect.fnUntraced(function* (ask: Waiting) {
 			const claimed = yield* turn.withPermit(claim(ask));
 
 			if (Option.isNone(claimed)) {
-				return;
+				return false;
 			}
 
 			yield* Effect.log("reading aloud", { work: ask.work });
 
-			yield* generate(ask, claimed.value.revision).pipe(
+			const failedWith = (reason: string) =>
+				Effect.as(fail(ask, reason), false);
+
+			const isUnfinished = yield* generate(ask, claimed.value.revision).pipe(
 				Effect.catchTags({
-					SpeechFailed: ({ reason }) => fail(ask, reason),
-					SpeechUnmade: ({ reason }) => fail(ask, reason),
+					SpeechFailed: ({ reason }) => failedWith(reason),
+					SpeechUnmade: ({ reason }) => failedWith(reason),
 					SpeechUnstored: ({ reason }) =>
 						Effect.andThen(
 							Effect.logWarning("speech was not stored", reason),
-							fail(ask, "its audio could not be stored")
+							failedWith("its audio could not be stored")
 						),
 				}),
 				Effect.catchCause((cause) =>
 					Effect.andThen(
 						Effect.logError("speech stopped unexpectedly", cause),
-						fail(ask, "the voice stopped unexpectedly")
+						failedWith("the voice stopped unexpectedly")
 					)
 				),
-				Effect.raceFirst(Deferred.await(claimed.value.cancelled))
+				Effect.raceFirst(
+					Effect.as(Deferred.await(claimed.value.cancelled), false)
+				)
 			);
+
+			return isUnfinished && (yield* turn.withPermit(rested(ask)));
 		});
 
-		const runNext = Effect.gen(function* () {
-			const ask = yield* Queue.take(waiting);
+		const nextAsk = Effect.uninterruptibleMask((restore) =>
+			Effect.gen(function* () {
+				const asks = yield* restore(Queue.takeAll(waiting));
 
-			yield* turns
-				.spare(carryOut(ask))
-				.pipe(
-					Effect.ensuring(Ref.set(running, Option.none())),
-					Effect.catchCause(Effect.logError),
-					Effect.ensuring(forget(ask.attempt))
+				const heard = yield* Effect.filter(asks, ({ attempt }) =>
+					isListenedTo(attempt)
 				);
+
+				const next = heard[0] ?? asks[0];
+
+				yield* Queue.offerAll(
+					waiting,
+					asks.filter((ask) => ask !== next)
+				);
+
+				return next;
+			})
+		);
+
+		const runNext = Effect.gen(function* () {
+			const ask = yield* nextAsk;
+
+			const isResting = yield* turns.spare(carryOut(ask)).pipe(
+				Effect.catchCause((cause) => Effect.as(Effect.logError(cause), false)),
+				Effect.ensuring(Ref.set(running, Option.none()))
+			);
+
+			if (!isResting) {
+				yield* Effect.ignore(discard(stagingOf(ask.attempt)));
+				yield* forget(ask.attempt);
+			}
 		}).pipe(Effect.withSpan("GeneratedSpeech.runNext"));
 
-		return { status, start, remove, removeReader, resume, runNext };
+		return { status, start, want, remove, removeReader, resume, runNext };
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make);

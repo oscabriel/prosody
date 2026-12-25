@@ -302,6 +302,7 @@ describe("the shell", () => {
 						author: "Matt",
 						done: 50,
 						of: 100,
+						drops: 0,
 						problem: null,
 					}),
 				})

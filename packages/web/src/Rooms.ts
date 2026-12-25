@@ -16,6 +16,7 @@ import { Book } from "./Model.ts";
 import type { Move, UnsyncedMode } from "./Model.ts";
 import { Stamp } from "./Nightstand.ts";
 import { PRINTED } from "./Pages.ts";
+import { isOnTrack, passagesIn, skippedTo } from "./Passages.ts";
 import { Play, Seek, SetRate } from "./Player.ts";
 import { RoomMessage } from "./RoomContract.ts";
 import type { Room } from "./RoomContract.ts";
@@ -177,6 +178,10 @@ const heard = (room: Room, time: number): Step =>
 	});
 
 export const follow = (room: Room, time: number, at: number): Step => {
+	if (!isOnTrack(room, time)) {
+		return [room, []];
+	}
+
 	const followed =
 		isDue(room, at) || isMovedByHand(room, time)
 			? keepIn(room, (open) => {
@@ -732,7 +737,15 @@ export const skip = (room: Room, seconds: number): Step =>
 		? Book.match(room.book, {
 				Open: ({ contents, timeline }): Step => {
 					const end = bookEnd(contents, timeline, activeKindIn(room, contents));
-					const on = Math.max(0, room.time + seconds);
+
+					const on = Option.match(
+						Option.filter(passagesIn(room), () => hearsAlong(room)),
+						{
+							onNone: () => Math.max(0, room.time + seconds),
+							onSome: (passages) => skippedTo(passages, room.time, seconds),
+						}
+					);
+
 					const to = end > 0 ? Math.min(end, on) : on;
 
 					return hearsAlong(room) ? landedAt(room, to) : listenFrom(room, to);

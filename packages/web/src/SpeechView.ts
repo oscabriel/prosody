@@ -5,6 +5,7 @@ import type { HubShared } from "./HubContract.ts";
 import { closeIcon, keptIcon } from "./Icons.ts";
 import { ConfirmAction } from "./Model.ts";
 import { percentOf } from "./OnDevice.ts";
+import { awaitsPassage } from "./Passages.ts";
 import { RoomMessage } from "./RoomContract.ts";
 import type { Room } from "./RoomContract.ts";
 import { SpeechKeeping, SpeechPhase } from "./SpeechModel.ts";
@@ -39,8 +40,15 @@ const preparing = (
 		canCancel,
 	});
 
+const measuredOf = (done: number, total: number): Option.Option<number> =>
+	total > 0 && done > 0 ? Option.some(percentOf(done, total)) : Option.none();
+
 export const preparingOf = (room: Room): Option.Option<Preparing> => {
 	const { phase, wantsPlay } = room.speech;
+
+	if (SpeechPhase.guards.Underway(phase)) {
+		return preparing(measuredOf(phase.done, phase.total), true);
+	}
 
 	if (!offersSpeech(room)) {
 		return Option.none();
@@ -51,13 +59,8 @@ export const preparingOf = (room: Room): Option.Option<Preparing> => {
 
 	return SpeechPhase.match(phase, {
 		Asking: () => preparing(Option.none(), true),
-		Making: ({ done, total }) =>
-			preparing(
-				total > 0 && done > 0
-					? Option.some(percentOf(done, total))
-					: Option.none(),
-				true
-			),
+		Making: ({ done, total }) => preparing(measuredOf(done, total), true),
+		Underway: () => Option.none(),
 		Fetching: ifWanted,
 		Checking: ifWanted,
 		Cancelling: ifWanted,
@@ -70,6 +73,25 @@ export const preparingOf = (room: Room): Option.Option<Preparing> => {
 		Spare: () => Option.none(),
 		Failed: () => Option.none(),
 	});
+};
+
+export const underwayLabel = (room: Room): string | undefined => {
+	const { phase } = room.speech;
+
+	if (!SpeechPhase.guards.Underway(phase)) {
+		return undefined;
+	}
+
+	if (awaitsPassage(room)) {
+		return "Preparing this part…";
+	}
+
+	return phase.isFinished
+		? "Narration ready"
+		: Option.match(measuredOf(phase.done, phase.total), {
+				onNone: () => "Preparing the rest…",
+				onSome: (done) => `Preparing the rest · ${done}%`,
+			});
 };
 
 const trackView = (h: H, percent: Option.Option<number>) => {
@@ -344,7 +366,13 @@ export const voiceKeepView = (h: H, hub: HubShared, room: Room) =>
 			h.div.class("keep-progress").children(
 				h.div
 					.class("keep-progress-row")
-					.children(h.span.children("Keeping the narration…")),
+					.children(
+						h.span.children(
+							hub.isOnline
+								? "Keeping the narration…"
+								: "Waiting for a connection"
+						)
+					),
 				h.button
 					.attr("type", "button")
 					.class("btn btn-ghost btn-sm keep-stop")

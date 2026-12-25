@@ -1,9 +1,19 @@
-import { Clock, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
+import {
+	Clock,
+	Duration,
+	Effect,
+	Option,
+	Queue,
+	Schedule,
+	Schema,
+	Stream,
+} from "effect";
 import { Command, Component, Mount } from "effect/ui";
 
 import { saveRate } from "./Appearance.ts";
 import { afterPaint } from "./Dom.ts";
 import { RoomMessage } from "./RoomContract.ts";
+import { timeOn as timeOnTrack, trackOf, withinTrack } from "./Tracks.ts";
 
 export const PLAYER = "prosody-player";
 
@@ -12,6 +22,11 @@ export const SKIP_BACK = 15;
 export const SKIP_AHEAD = 30;
 
 const METADATA_WAIT = Duration.seconds(15);
+
+const TRACK_CHECKS = Schedule.max([
+	Schedule.spaced("10 millis"),
+	Schedule.recurs(200),
+]);
 
 const NOT_PLAYED = "The audio could not play";
 
@@ -106,8 +121,20 @@ const rateOn = (audio: HTMLAudioElement, rate: number): void => {
 	}
 };
 
-const knownTime = (audio: HTMLAudioElement): number =>
-	lastKnown.time > 0 ? lastKnown.time : numberIn(audio.dataset.resumeTime, 0);
+const trackIn = (audio: HTMLAudioElement): number =>
+	numberIn(audio.dataset.track, 0);
+
+const timeOf = (audio: HTMLAudioElement): number =>
+	timeOnTrack(trackIn(audio), audio.currentTime);
+
+const knownTime = (audio: HTMLAudioElement): number => {
+	const known =
+		lastKnown.time > 0 ? lastKnown.time : numberIn(audio.dataset.resumeTime, 0);
+
+	return trackOf(known) === trackIn(audio)
+		? known
+		: timeOnTrack(trackIn(audio), 0);
+};
 
 const knownRate = (audio: HTMLAudioElement): number =>
 	lastKnown.rate > 0 ? lastKnown.rate : numberIn(audio.dataset.rate, 1);
@@ -115,7 +142,7 @@ const knownRate = (audio: HTMLAudioElement): number =>
 const positionOf = (audio: HTMLAudioElement): number =>
 	seeking.isPending || audio.readyState === HTMLMediaElement.HAVE_NOTHING
 		? knownTime(audio)
-		: audio.currentTime;
+		: timeOf(audio);
 
 export const leavingRoom = (): RoomMessage => {
 	const audio = player();
@@ -123,7 +150,7 @@ export const leavingRoom = (): RoomMessage => {
 
 	return audio === undefined || seeking.isPending || audio.readyState === 0
 		? RoomMessage.PageHidden({ at })
-		: RoomMessage.PageHidden({ at, time: audio.currentTime });
+		: RoomMessage.PageHidden({ at, time: timeOf(audio) });
 };
 
 export const KeepLeaving = Command.make(
@@ -138,7 +165,7 @@ const learnPosition = (audio: HTMLAudioElement): void => {
 		audio.readyState > HTMLMediaElement.HAVE_NOTHING &&
 		Number.isFinite(audio.currentTime)
 	) {
-		lastKnown.time = audio.currentTime;
+		lastKnown.time = timeOf(audio);
 	}
 };
 
@@ -202,7 +229,7 @@ const seekTo = (
 			return "unready";
 		}
 
-		audio.currentTime = time;
+		audio.currentTime = withinTrack(time);
 
 		return "sought";
 	});
@@ -239,7 +266,7 @@ const loadAndPlay = (
 			audio.load();
 		}
 
-		audio.currentTime = resumeTime;
+		audio.currentTime = withinTrack(resumeTime);
 		rateOn(audio, rate);
 
 		lastKnown.time = resumeTime;
@@ -271,14 +298,18 @@ export const resumeAudio = (
 
 		const resumeTime = knownTime(audio);
 
-		if (!seeking.isPending && audio.currentTime < 1 && resumeTime > 2) {
-			audio.currentTime = resumeTime;
+		if (
+			!seeking.isPending &&
+			audio.currentTime < 1 &&
+			withinTrack(resumeTime) > 2
+		) {
+			audio.currentTime = withinTrack(resumeTime);
 		}
 
-		const back = rewound(audio.currentTime);
+		const back = rewound(timeOf(audio));
 
-		if (!seeking.isPending && back < audio.currentTime) {
-			audio.currentTime = back;
+		if (!seeking.isPending && back < timeOf(audio)) {
+			audio.currentTime = withinTrack(back);
 			lastKnown.time = back;
 		}
 
@@ -301,7 +332,9 @@ const sessionIs = (state: MediaSessionPlaybackState): Effect.Effect<void> =>
 const showPosition = (audio: HTMLAudioElement): Effect.Effect<void> =>
 	Effect.try({
 		try: () => {
-			if (Number.isFinite(audio.duration) && audio.duration > 0) {
+			if (trackIn(audio) > 0) {
+				navigator.mediaSession.setPositionState();
+			} else if (Number.isFinite(audio.duration) && audio.duration > 0) {
 				navigator.mediaSession.setPositionState({
 					duration: audio.duration,
 					playbackRate: audio.playbackRate > 0 ? audio.playbackRate : 1,
@@ -330,6 +363,12 @@ const takeControls = (
 		const session = navigator.mediaSession;
 
 		session.setActionHandler("play", () => {
+			if (trackIn(audio) > 0 && audio.ended) {
+				emit(RoomMessage.ClickedPlay());
+
+				return;
+			}
+
 			Effect.runFork(
 				resumeAudio(audio).pipe(
 					Effect.tap((failure) =>
@@ -344,14 +383,30 @@ const takeControls = (
 		});
 		session.setActionHandler("pause", () => {
 			audio.pause();
+
+			if (trackIn(audio) > 0) {
+				emit(RoomMessage.ClickedPause());
+			}
 		});
 		session.setActionHandler("seekbackward", ({ seekOffset }) => {
+			if (trackIn(audio) > 0) {
+				emit(RoomMessage.ClickedSkip({ seconds: -(seekOffset ?? SKIP_BACK) }));
+
+				return;
+			}
+
 			audio.currentTime = Math.max(
 				0,
 				audio.currentTime - (seekOffset ?? SKIP_BACK)
 			);
 		});
 		session.setActionHandler("seekforward", ({ seekOffset }) => {
+			if (trackIn(audio) > 0) {
+				emit(RoomMessage.ClickedSkip({ seconds: seekOffset ?? SKIP_AHEAD }));
+
+				return;
+			}
+
 			const ahead = audio.currentTime + (seekOffset ?? SKIP_AHEAD);
 
 			audio.currentTime = Number.isFinite(audio.duration)
@@ -359,7 +414,11 @@ const takeControls = (
 				: ahead;
 		});
 		session.setActionHandler("seekto", ({ seekTime }) => {
-			if (seekTime !== undefined && Number.isFinite(seekTime)) {
+			if (
+				trackIn(audio) === 0 &&
+				seekTime !== undefined &&
+				Number.isFinite(seekTime)
+			) {
 				audio.currentTime = seekTime;
 			}
 		});
@@ -428,6 +487,7 @@ const heard = (audio: HTMLAudioElement): Stream.Stream<RoomMessage> => {
 				lastKnown.pausedAt = audio.ended ? 0 : now;
 			})
 		),
+		Stream.filter(() => trackIn(audio) === 0 || !audio.ended),
 		Stream.tap(() => sessionIs("paused")),
 		Stream.tap(() => showPosition(audio)),
 		Stream.map(() =>
@@ -447,7 +507,7 @@ const heard = (audio: HTMLAudioElement): Stream.Stream<RoomMessage> => {
 			})
 		),
 		Stream.map(() =>
-			RoomMessage.Ticked({ time: audio.currentTime, at: Date.now() })
+			RoomMessage.Ticked({ time: timeOf(audio), at: Date.now() })
 		)
 	);
 
@@ -497,7 +557,7 @@ const heard = (audio: HTMLAudioElement): Stream.Stream<RoomMessage> => {
 				lastKnown.pausedAt = 0;
 			})
 		),
-		Stream.tap(() => sessionIs("none")),
+		Stream.tap(() => (trackIn(audio) > 0 ? Effect.void : sessionIs("none"))),
 		Stream.map(() => RoomMessage.AudioEnded())
 	);
 
@@ -616,6 +676,20 @@ const playerOnPage: Effect.Effect<Option.Option<HTMLAudioElement>> =
 			: Effect.succeedSome(audio);
 	});
 
+class TrackAway extends Schema.TaggedError<TrackAway>()("TrackAway", {}) {}
+
+const playerOnTrack = (
+	time: number
+): Effect.Effect<Option.Option<HTMLAudioElement>> =>
+	playerOnPage.pipe(
+		Effect.filterOrFail(
+			Option.exists((audio) => trackIn(audio) === trackOf(time)),
+			() => new TrackAway()
+		),
+		Effect.retry({ schedule: TRACK_CHECKS }),
+		Effect.catchTag("TrackAway", () => Effect.succeedNone)
+	);
+
 const seekOn = (
 	audio: HTMLAudioElement,
 	time: number,
@@ -651,7 +725,7 @@ export const Seek = Command.make(
 	"Seek",
 	{ args: { time: Schema.Finite, play: Schema.Boolean } },
 	({ time, play }): Effect.Effect<PlayerResult> =>
-		Effect.flatMap(playerOnPage, (found) =>
+		Effect.flatMap(playerOnTrack(time), (found) =>
 			Option.match(found, {
 				onNone: () => done,
 				onSome: (audio) => seekOn(audio, time, play),
@@ -684,8 +758,13 @@ export const SyncPlayer = Command.make(
 				return Component.noop;
 			}
 
-			if (!seeking.isPending && audio.currentTime < 1 && time > 2) {
-				audio.currentTime = time;
+			if (
+				!seeking.isPending &&
+				audio.currentTime < 1 &&
+				trackOf(time) === trackIn(audio) &&
+				withinTrack(time) > 2
+			) {
+				audio.currentTime = withinTrack(time);
 			}
 
 			yield* sessionIs(audio.paused ? "paused" : "playing");

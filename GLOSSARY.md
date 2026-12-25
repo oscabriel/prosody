@@ -178,7 +178,7 @@ Moving a work from `"reading"` to `"setAside"` (`SetAside` command in `packages/
 _Avoid_: Archive, pause, hide
 
 **Kept copy**:
-A reading copy stored in full in a device's browser Cache Storage (`packages/web/src/DeviceCopies.ts`) so the work can be opened offline.
+A reading copy stored in full in a device's browser Cache Storage (`packages/web/src/DeviceCopies.ts`) so the work can be opened offline. A copy that is still downloading has a `keeping.json` marker and carries on after a lost connection or when the app reopens.
 _Avoid_: Download, offline cache
 
 **Bar**:
@@ -332,3 +332,7 @@ One fixed version of the words, their order and their sentence identifiers. Seve
 
 **Generated narration**:
 Speech made from a text revision, with timings for following the sentences. It leaves the work's audio edition available for a published audiobook.
+
+**Passage**:
+A run of sentences from one section, about 500 letters long, that the press reads aloud as one file. A reader can hear a finished passage while the press makes the others. The finished narration joins them all.
+_Avoid_: Chunk, segment; "part" in code and technical docs

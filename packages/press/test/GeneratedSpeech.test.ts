@@ -46,6 +46,8 @@ const bounds: SpeechBounds = {
 	maxWaiting: 3,
 	maxStarts: 2,
 	stallMs: 60_000,
+	turnPassages: 2,
+	listeningMs: 30_000,
 };
 
 const standWith = (limits: Partial<SpeechBounds> = {}) =>
@@ -240,6 +242,230 @@ layer(standWith({ maxReaderBytes: 300 }), { buildPerTest: true })(
 				yield* speech.remove(first);
 
 				assert.strictEqual((yield* speech.start(second)).state, "queued");
+			})
+		);
+	}
+);
+
+const writePassages = Effect.fn("writePassages")(function* (
+	directory: string,
+	passages: ReadonlyArray<number>
+) {
+	const fs = yield* FileSystem.FileSystem;
+
+	yield* fs.writeFileString(`${directory}/plan.json`, "{}");
+
+	for (const passage of passages) {
+		yield* fs.writeFileString(`${directory}/${passage}.m4a`, "sound");
+		yield* fs.writeFileString(`${directory}/${passage}.json`, "{}");
+	}
+});
+
+const interruptedMidway = Effect.fn("interruptedMidway")(function* (
+	speech: GeneratedSpeech["Service"],
+	passages: ReadonlyArray<number>
+) {
+	const voice = yield* Voice;
+	const running = yield* Effect.forkChild(speech.runNext);
+	const rendering = yield* Queue.take(voice.started);
+
+	if (passages.length > 0) {
+		yield* writePassages(rendering.directory, passages);
+		yield* Queue.offer(voice.steps, passages.length);
+		yield* Queue.take(voice.stepped);
+		yield* rendering.mayGoOn;
+	}
+
+	yield* Fiber.interrupt(running);
+
+	return rendering.directory;
+});
+
+layer(standWith(), { buildPerTest: true })(
+	"speech made in passages",
+	(test) => {
+		test.effect("offers finished passages and keeps them over a restart", () =>
+			Effect.gen(function* () {
+				const first = yield* GeneratedSpeech;
+				const voice = yield* Voice;
+				const fs = yield* FileSystem.FileSystem;
+				const path = yield* Path.Path;
+				const about = yield* savedImport(alice);
+
+				assert.notProperty(yield* first.start(about), "making");
+
+				const directory = yield* interruptedMidway(first, [2, 0]);
+				const stray = path.join(yield* speechRoot, ".making", "stray");
+
+				yield* fs.writeFileString(`${directory}/1.m4a`, "half");
+				yield* fs.makeDirectory(stray);
+
+				const second = yield* GeneratedSpeech.make;
+
+				yield* second.resume;
+
+				assert.isFalse(yield* fs.exists(stray));
+
+				const queued = yield* second.status(about);
+
+				assert.strictEqual(queued.state, "queued");
+				assert.strictEqual(queued.done, 2);
+				assert.deepStrictEqual(queued.making?.made, [0, 2]);
+				assert.strictEqual(queued.making?.version, path.basename(directory));
+
+				const running = yield* Effect.forkChild(second.runNext);
+				const rendering = yield* Queue.take(voice.started);
+
+				assert.strictEqual(rendering.directory, directory);
+				assert.isTrue(yield* fs.exists(`${directory}/0.json`));
+
+				yield* Queue.offer(voice.verdicts, "finish");
+				yield* Fiber.join(running);
+
+				const ready = yield* second.status(about);
+
+				assert.strictEqual(ready.state, "ready");
+				assert.strictEqual(ready.version, queued.making?.version);
+				assert.notProperty(ready, "making");
+				assert.deepStrictEqual(yield* stagedNow, []);
+			})
+		);
+
+		test.effect(
+			"counts only restarts that made nothing against the limit",
+			() =>
+				Effect.gen(function* () {
+					const about = yield* savedImport(alice);
+
+					yield* (yield* GeneratedSpeech).start(about);
+
+					for (const passages of [[], [0], [], [0, 1], []]) {
+						const speech = yield* GeneratedSpeech.make;
+
+						yield* speech.resume;
+						yield* interruptedMidway(speech, passages);
+					}
+
+					const last = yield* GeneratedSpeech.make;
+
+					yield* last.resume;
+					yield* interruptedMidway(last, []);
+
+					const spent = yield* GeneratedSpeech.make;
+
+					yield* spent.resume;
+					yield* spent.runNext;
+
+					assert.strictEqual((yield* spent.status(about)).state, "failed");
+					assert.deepStrictEqual(yield* stagedNow, []);
+				})
+		);
+
+		test.effect("shares its time between waiting works", () =>
+			Effect.gen(function* () {
+				const speech = yield* GeneratedSpeech;
+				const voice = yield* Voice;
+				const hers = yield* savedImport(alice);
+				const his = yield* savedImport(bob);
+
+				yield* speech.start(hers);
+
+				const running = yield* Effect.forkChild(speech.runNext);
+				const first = yield* Queue.take(voice.started);
+
+				yield* writePassages(first.directory, [0]);
+
+				assert.isTrue(yield* first.mayGoOn);
+				assert.isTrue(yield* first.mayGoOn);
+
+				yield* speech.start(his);
+
+				assert.isFalse(yield* first.mayGoOn);
+
+				yield* Queue.offer(voice.verdicts, "rest");
+				yield* Fiber.join(running);
+
+				const resting = yield* speech.status(hers);
+
+				assert.strictEqual(resting.state, "queued");
+				assert.deepStrictEqual(resting.making?.made, [0]);
+
+				for (const about of [his, hers]) {
+					yield* Queue.offer(voice.verdicts, "finish");
+					yield* speech.runNext;
+					yield* Queue.take(voice.started);
+
+					assert.strictEqual((yield* speech.status(about)).state, "ready");
+				}
+			})
+		);
+
+		test.effect("goes first to someone who is listening", () =>
+			Effect.gen(function* () {
+				const speech = yield* GeneratedSpeech;
+				const voice = yield* Voice;
+				const hers = yield* savedImport(alice);
+				const his = yield* savedImport(bob);
+
+				yield* speech.start(hers);
+
+				const running = yield* Effect.forkChild(speech.runNext);
+				const first = yield* Queue.take(voice.started);
+
+				yield* speech.start(his);
+
+				assert.deepStrictEqual(yield* first.wanted, Option.none());
+				assert.isTrue(yield* first.mayGoOn);
+
+				yield* speech.want(his, "text/one.xhtml#ps-2");
+
+				assert.isFalse(yield* first.mayGoOn);
+
+				yield* speech.want(hers, "text/one.xhtml#ps-3");
+
+				assert.deepStrictEqual(
+					yield* first.wanted,
+					Option.some("text/one.xhtml#ps-3")
+				);
+
+				yield* TestClock.adjust("31 seconds");
+				yield* speech.want(his, "text/one.xhtml#ps-2");
+				yield* speech.start(yield* savedImport(alice));
+				yield* Queue.offer(voice.verdicts, "rest");
+				yield* Fiber.join(running);
+				yield* Queue.offer(voice.verdicts, "finish");
+				yield* speech.runNext;
+
+				assert.strictEqual((yield* speech.status(his)).state, "ready");
+				assert.strictEqual((yield* speech.status(hers)).state, "queued");
+			})
+		);
+
+		test.effect("throws passages away with the request that made them", () =>
+			Effect.gen(function* () {
+				const speech = yield* GeneratedSpeech;
+				const voice = yield* Voice;
+				const about = yield* savedImport(alice);
+
+				yield* speech.start(about);
+
+				const running = yield* Effect.forkChild(speech.runNext);
+				const { directory } = yield* Queue.take(voice.started);
+
+				yield* writePassages(directory, [0]);
+				yield* Queue.offer(voice.verdicts, "rest");
+				yield* Fiber.join(running);
+
+				assert.lengthOf(yield* stagedNow, 1);
+
+				yield* speech.remove(about);
+
+				assert.deepStrictEqual(yield* stagedNow, []);
+				assert.strictEqual((yield* speech.status(about)).state, "none");
+
+				yield* speech.runNext;
+
+				assert.strictEqual(yield* Queue.size(voice.started), 0);
 			})
 		);
 	}
@@ -978,6 +1204,9 @@ layer(standWith(), { buildPerTest: true })("generated speech", (test) => {
 
 	test.effect("answers the server in statuses and refusals", () =>
 		Effect.gen(function* () {
+			const speech = yield* GeneratedSpeech;
+			const voice = yield* Voice;
+
 			const ask = Effect.fn("ask")(function* (method: string, path: string) {
 				const response = yield* Effect.provideService(
 					answerSpeech,
@@ -1000,7 +1229,21 @@ layer(standWith(), { buildPerTest: true })("generated speech", (test) => {
 			assert.strictEqual(queued.status, 200);
 			assert.include(queued.body, '"state":"queued"');
 
+			const heard = yield* ask(
+				"GET",
+				`/speech/${alice}/${about.work}?from=text%2Fone.xhtml%23ps-2`
+			);
+
+			assert.strictEqual(heard.body, queued.body);
+
+			const running = yield* Effect.forkChild(speech.runNext);
+			const { wanted } = yield* Queue.take(voice.started);
+
+			assert.deepStrictEqual(yield* wanted, Option.some("text/one.xhtml#ps-2"));
+
 			const removed = yield* ask("DELETE", `/speech/${alice}/${about.work}`);
+
+			yield* Fiber.join(running);
 
 			assert.include(removed.body, '"state":"none"');
 

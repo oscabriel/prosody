@@ -13,16 +13,25 @@ import {
 	Ref,
 	Schema,
 } from "effect";
+import type { Option } from "effect";
 
 import { CopiesFolder } from "../src/ReadingCopies.ts";
-import { SpeechEngine, SpeechFailed } from "../src/SpeechEngine.ts";
+import { SpeechEngine, SpeechFailed, WHOLE } from "../src/SpeechEngine.ts";
 
-export type Verdict = "finish" | "fail" | "skip-one" | "too-long" | "die";
+export type Verdict =
+	| "finish"
+	| "fail"
+	| "skip-one"
+	| "too-long"
+	| "die"
+	| "rest";
 
 export interface Rendering {
 	readonly directory: string;
 	readonly keys: ReadonlyArray<string>;
 	readonly maxBytes: number;
+	readonly wanted: Effect.Effect<Option.Option<string>>;
+	readonly mayGoOn: Effect.Effect<boolean>;
 }
 
 export class Voice extends Context.Service<
@@ -70,12 +79,14 @@ export const StubEngine = Layer.unwrap(
 		const path = yield* Path.Path;
 
 		const engine = SpeechEngine.of({
-			render: ({ sentences, directory, progress, maxBytes }) =>
+			render: ({ sentences, directory, progress, maxBytes, wanted, mayGoOn }) =>
 				Effect.gen(function* () {
 					yield* Queue.offer(voice.started, {
 						directory,
 						keys: sentences.map(({ key }) => key),
 						maxBytes,
+						wanted,
+						mayGoOn,
 					});
 
 					const steps = Effect.forever(
@@ -93,6 +104,10 @@ export const StubEngine = Layer.unwrap(
 						return yield* new SpeechFailed({ reason: "the voice went hoarse" });
 					}
 
+					if (verdict === "rest") {
+						return false;
+					}
+
 					if (verdict === "die") {
 						return yield* Effect.die("engine defect");
 					}
@@ -104,11 +119,14 @@ export const StubEngine = Layer.unwrap(
 						voice.seconds,
 						verdict === "too-long" ? spoken.length + 60 : spoken.length
 					);
-					yield* fs.writeFileString(path.join(directory, "voice.m4a"), "voice");
-					yield* fs.writeFileString(path.join(directory, "scratch.wav"), "raw");
 
-					return yield* fs.writeFileString(
-						path.join(directory, "timeline.json"),
+					const whole = path.join(directory, WHOLE);
+
+					yield* fs.makeDirectory(whole, { recursive: true });
+					yield* fs.writeFileString(path.join(whole, "voice.m4a"), "voice");
+					yield* fs.writeFileString(path.join(whole, "scratch.wav"), "raw");
+					yield* fs.writeFileString(
+						path.join(whole, "timeline.json"),
 						yield* encodeTimeline(
 							spoken.map(({ key }, index) => ({
 								sentence: key,
@@ -118,6 +136,8 @@ export const StubEngine = Layer.unwrap(
 							}))
 						)
 					);
+
+					return true;
 				}).pipe(
 					Effect.onInterrupt(() =>
 						Ref.update(voice.interrupted, (count) => count + 1)

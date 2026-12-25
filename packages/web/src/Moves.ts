@@ -20,6 +20,9 @@ type H = Html.H<RoomMessage>;
 
 export const KEPT_ONCE_SYNCED = "Available to keep once synced";
 
+const MAY_CLEAR =
+	"Your browser may clear this if the device runs low on space.";
+
 export interface Keeping {
 	readonly kept: DeviceCopy | undefined;
 	readonly copying: Option.Option<Copying>;
@@ -126,12 +129,17 @@ const nightstandView = (h: H, hub: HubShared, room: Room) =>
 			.children(h.span.children("Set it aside"))
 	);
 
-const keepButton = (h: H) =>
+const keepButton = (h: H, room: Room) =>
 	h.button
 		.attr("type", "button")
 		.class(`btn btn-secondary btn-sm ${KEEP_BUTTON}`)
 		.on("click", () => RoomMessage.ClickedKeepCopy())
-		.children("Keep on this device");
+		.children(
+			Option.match(room.keepBytes, {
+				onNone: () => "Keep on this device",
+				onSome: (bytes) => `Keep on this device · ${sizeIn(bytes)}`,
+			})
+		);
 
 const keepNote = (h: H, text: string) => h.p.class("keep-note").children(text);
 
@@ -159,17 +167,24 @@ const trackView = (h: H, done: number, of: number) => {
 		);
 };
 
-const copyingView = (h: H, { done, of }: Copying) =>
+const copyingView = (h: H, isOnline: boolean, { done, of }: Copying) =>
 	h.div.class("keep-progress").children(
 		h.div
 			.class("keep-progress-row tabular")
 			.children(
-				h.span.children("Keeping on this device"),
 				h.span.children(
-					of > 0 ? `${sizeIn(done)} of ${sizeIn(of)}` : "Keeping…"
-				)
+					isOnline ? "Keeping on this device" : "Waiting for a connection"
+				),
+				(isOnline || of > 0) &&
+					h.span.children(
+						of > 0 ? `${sizeIn(done)} of ${sizeIn(of)}` : "Keeping…"
+					)
 			),
 		trackView(h, done, of),
+		keepNote(
+			h,
+			"Leave Prosody open until the download finishes. If interrupted, it carries on when you reconnect or come back."
+		),
 		h.button
 			.attr("type", "button")
 			.class("btn btn-ghost btn-sm keep-stop")
@@ -203,19 +218,20 @@ const keepView = (h: H, hub: HubShared, room: Room) => {
 	if (keeping.kept !== undefined) {
 		return [
 			keptView(h, hub, room, keeping.kept),
+			hub.mayClearCopies && keepNote(h, MAY_CLEAR),
 			...voiceKeepView(h, hub, room),
 		];
 	}
 
 	if (Option.isSome(keeping.copying)) {
-		return [copyingView(h, keeping.copying.value)];
+		return [copyingView(h, hub.isOnline, keeping.copying.value)];
 	}
 
 	if (keeping.isUnsynced) {
 		return [keepNote(h, KEPT_ONCE_SYNCED)];
 	}
 
-	const retry = keeping.canKeep ? [keepButton(h)] : [];
+	const retry = keeping.canKeep ? [keepButton(h, room)] : [];
 
 	if (Option.isSome(keeping.problem)) {
 		return [

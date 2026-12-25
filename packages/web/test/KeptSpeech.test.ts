@@ -12,6 +12,7 @@ import {
 } from "../src/DeviceCopies.ts";
 import {
 	dropSpeech,
+	KeepInterrupted,
 	keepSpeech,
 	keptSpeechVersion,
 } from "../src/KeptSpeech.ts";
@@ -30,6 +31,7 @@ import {
 } from "../src/OnDevice.ts";
 import { clearPrivateDeviceData } from "../src/PrivateDevice.ts";
 import { installMemoryCaches } from "./MemoryCaches.ts";
+import { patiently } from "./Patience.ts";
 
 const ADA = ReaderId.make("u-ada");
 
@@ -206,6 +208,12 @@ const device = Effect.acquireRelease(
 		})
 );
 
+const failureOf = (reader: ReaderId, work: WorkId, version: string) =>
+	keepSpeech(reader, work, version).pipe(
+		Effect.catchTag("KeepInterrupted", () => Effect.die("interrupted")),
+		Effect.flip
+	);
+
 const pausedSecondPiece = () => {
 	const reached = Promise.withResolvers<null>();
 	const release = Promise.withResolvers<null>();
@@ -342,9 +350,11 @@ describe("speech kept on this device", () => {
 				throw new Error("offline");
 			});
 
-			const failure = yield* Effect.flip(keepSpeech(ADA, BOOK, SECOND));
+			const dropped = yield* patiently(
+				Effect.flip(keepSpeech(ADA, BOOK, SECOND))
+			);
 
-			assert.strictEqual(failure.reason, "offline");
+			assert.deepStrictEqual(dropped, new KeepInterrupted({ held: 1 }));
 			assert.strictEqual(yield* keptSpeechVersion(ADA, BOOK), FIRST);
 
 			answer(asUsual);
@@ -370,16 +380,16 @@ describe("speech kept on this device", () => {
 					range === null ? null : new Response(null, { status })
 				);
 
-				const failure = yield* Effect.flip(keepSpeech(ADA, ESSAY, FIRST));
+				const failure = yield* failureOf(ADA, ESSAY, FIRST);
 
 				assert.strictEqual(failure.reason, `its audio answered ${status}`);
 				assert.deepStrictEqual(yield* names, [APP_CACHE, textCache]);
 			}
 
 			publish(SECOND);
-			yield* Effect.flip(keepSpeech(ADA, ESSAY, FIRST));
+			yield* failureOf(ADA, ESSAY, FIRST);
 			answer(() => statusOf(FIRST, "running"));
-			yield* Effect.flip(keepSpeech(ADA, ESSAY, FIRST));
+			yield* failureOf(ADA, ESSAY, FIRST);
 			yield* Effect.flip(keepSpeech(ADA, ESSAY, "../other"));
 			yield* Effect.flip(keepSpeech(BEA, ESSAY, FIRST));
 			assert.deepStrictEqual(yield* names, [APP_CACHE, textCache]);
@@ -402,7 +412,7 @@ describe("speech kept on this device", () => {
 						})
 			);
 
-			const failure = yield* Effect.flip(keepSpeech(ADA, BOOK, FIRST));
+			const failure = yield* failureOf(ADA, BOOK, FIRST);
 
 			assert.strictEqual(failure.reason, "its audio arrived incomplete");
 			assert.isNull(yield* keptSpeechVersion(ADA, BOOK));
@@ -484,12 +494,12 @@ describe("speech kept on this device", () => {
 					const { answer, keptText } = yield* replaced;
 
 					answer((path) =>
-						path.includes(file) ? new Response(null, { status: 503 }) : null
+						path.includes(file) ? new Response(null, { status: 410 }) : null
 					);
 
-					const failure = yield* Effect.flip(keepSpeech(ADA, BOOK, SECOND));
+					const failure = yield* failureOf(ADA, BOOK, SECOND);
 
-					assert.strictEqual(failure.reason, "its text answered 503");
+					assert.strictEqual(failure.reason, "its text answered 410");
 					assert.deepStrictEqual(yield* keptText(ADA, BOOK), OLD);
 					assert.strictEqual(yield* keptSpeechVersion(ADA, BOOK), FIRST);
 
@@ -513,7 +523,7 @@ describe("speech kept on this device", () => {
 					return null;
 				});
 
-				const failure = yield* Effect.flip(keepSpeech(ADA, BOOK, SECOND));
+				const failure = yield* failureOf(ADA, BOOK, SECOND);
 
 				assert.strictEqual(
 					failure.reason,
@@ -547,7 +557,7 @@ describe("speech kept on this device", () => {
 					return cache;
 				};
 
-				const failure = yield* Effect.flip(keepSpeech(ADA, BOOK, SECOND));
+				const failure = yield* failureOf(ADA, BOOK, SECOND);
 
 				assert.strictEqual(failure.reason, "the device is full");
 				assert.deepStrictEqual(yield* keptText(ADA, BOOK), OLD);
@@ -566,7 +576,7 @@ describe("speech kept on this device", () => {
 
 				rewrite("New", "book.m4b");
 
-				const failure = yield* Effect.flip(keepSpeech(ADA, BOOK, SECOND));
+				const failure = yield* failureOf(ADA, BOOK, SECOND);
 
 				assert.strictEqual(failure.reason, "it has a published audiobook now");
 				assert.deepStrictEqual(yield* keptText(ADA, BOOK), OLD);
@@ -577,7 +587,7 @@ describe("speech kept on this device", () => {
 		it.effect("must be on this device first", () =>
 			Effect.gen(function* () {
 				const { names } = yield* device;
-				const failure = yield* Effect.flip(keepSpeech(ADA, BOOK, FIRST));
+				const failure = yield* failureOf(ADA, BOOK, FIRST);
 
 				assert.strictEqual(failure.reason, "its text is not on this device");
 				assert.isFalse((yield* names).includes(cacheOf(BOOK)));

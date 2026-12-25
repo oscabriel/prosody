@@ -1098,6 +1098,27 @@ describe("the panels of a room", () => {
 		expect(namesOf(orders)).toStrictEqual(["EnterPanel"]);
 	});
 
+	it("measures the audio once, when the menu offers to keep it", () => {
+		const [menu, orders] = stepIn(online, inPair(), openMenu);
+
+		expect(namesOf(orders)).toStrictEqual(["EnterPanel", "MeasureCopy"]);
+
+		const [measured] = stepIn(
+			online,
+			menu,
+			RoomMessage.MeasuredCopy({ work: menu.work, bytes: 620_000_000 })
+		);
+
+		expect(measured.keepBytes).toStrictEqual(Option.some(620_000_000));
+
+		const [, again] = through(online, measured, [openMenu, openMenu]);
+
+		const [, away] = stepIn({ ...online, isOnline: false }, inPair(), openMenu);
+
+		expect(namesOf(again)).not.toContain("MeasureCopy");
+		expect(namesOf(away)).not.toContain("MeasureCopy");
+	});
+
 	it("give way to the next one opened, which closes when asked for again", () => {
 		const [menu] = through(online, inPair(), [openToc, openMenu]);
 		const [again, orders] = stepIn(online, menu, openMenu);

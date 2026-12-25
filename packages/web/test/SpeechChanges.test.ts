@@ -66,13 +66,20 @@ const hostWith = (answer: SpeechStatus) => {
 		remove: () => answered("remove", none),
 		text: () => Effect.die("No text is read here."),
 		timeline: () => Effect.succeed([]),
+		plan: () => Effect.die("No plan is read here."),
+		passage: () => Effect.die("No passage is read here."),
 	});
 
 	return { calls, serve };
 };
 
 const ask = (reader: ReaderId) =>
-	AskSpeech.make({ work: BOOK, turn: 1, reader: Option.some(reader) }).effect;
+	AskSpeech.make({
+		work: BOOK,
+		turn: 1,
+		reader: Option.some(reader),
+		from: Option.none(),
+	}).effect;
 
 const remove = (reader: ReaderId) =>
 	RemoveSpeech.make({ work: BOOK, turn: 2, reader: Option.some(reader) })

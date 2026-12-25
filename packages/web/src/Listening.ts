@@ -22,6 +22,7 @@ import {
 import type { RoomPanel } from "./Model.ts";
 import { keepingOf, KEPT_ONCE_SYNCED } from "./Moves.ts";
 import { percentOf, sizeIn } from "./OnDevice.ts";
+import { isGoing, isUnderway } from "./Passages.ts";
 import { Listen, PLAYER, Scrub, SKIP_AHEAD, SKIP_BACK } from "./Player.ts";
 import { RoomMessage } from "./RoomContract.ts";
 import type { Room } from "./RoomContract.ts";
@@ -30,7 +31,8 @@ import { ariaBool, closeButtonView, fillOf, Flick } from "./RoomParts.ts";
 import { bookEnd, chapterBeside, rewindFloorOf } from "./Rooms.ts";
 import { SLEEP_CHOICES, sleepLabel, sleepTag } from "./RoomSleep.ts";
 import { FASTEST, rateLabel, SLOWEST } from "./RoomUpdate.ts";
-import { voiceKeepOf } from "./SpeechView.ts";
+import { SpeechPhase } from "./SpeechModel.ts";
+import { underwayLabel, voiceKeepOf } from "./SpeechView.ts";
 import { chapterOf, entryOf, hasListeningPlace, titleOf } from "./Steps.ts";
 import { alignedOf, lengthOf, sectionBounds, timeIn } from "./Timeline.ts";
 import type { Stretch } from "./Timeline.ts";
@@ -82,6 +84,10 @@ const stretchOf = (
 ): Stretch | undefined => {
 	const chapter = chapterOf(room, contents);
 
+	if (isUnderway(room)) {
+		return undefined;
+	}
+
 	return activeKindIn(room, contents) === "audio"
 		? contents.chapters[chapter]
 		: sectionBounds(
@@ -117,6 +123,9 @@ export const hearingOf = (
 	};
 };
 
+const audioTrackIn = (room: Room): number =>
+	SpeechPhase.guards.Underway(room.speech.phase) ? room.speech.phase.track : 0;
+
 const audioUrlOf = (room: Room, audio: string): string =>
 	Option.getOrElse(voiceUrlIn(room), () =>
 		copyUrl(
@@ -142,6 +151,7 @@ export const audioView = (
 			"data-resume-time": String(room.time),
 			"data-rate": String(room.rate),
 			"data-floor": String(rewindFloorOf(room, contents, timeline)),
+			"data-track": String(audioTrackIn(room)),
 		})
 		.onMount(Listen());
 
@@ -181,13 +191,13 @@ const playButtonView = (h: H, room: Room, large: boolean) =>
 		.attrs({
 			type: "button",
 			"aria-busy": ariaBool(room.audioStatus === "loading"),
-			"aria-label": room.isPlaying ? "Pause" : "Play",
+			"aria-label": isGoing(room) ? "Pause" : "Play",
 		})
 		.on("click", () =>
-			room.isPlaying ? RoomMessage.ClickedPause() : RoomMessage.ClickedPlay()
+			isGoing(room) ? RoomMessage.ClickedPause() : RoomMessage.ClickedPlay()
 		)
 		.children(
-			room.isPlaying
+			isGoing(room)
 				? pauseIcon(h, large ? 24 : 20)
 				: playIcon(h, large ? 24 : 20)
 		);
@@ -385,14 +395,21 @@ const utilitiesView = (
 	);
 };
 
-const readoutView = (h: H, hearing: Hearing) =>
-	h.div
-		.class("audio-times tabular")
+const readoutView = (h: H, room: Room, hearing: Hearing) => {
+	const label = underwayLabel(room);
+
+	return h.div
+		.class("audio-times tabular", label !== undefined && "is-preparing")
 		.children(
-			h.span.children(clockOf(hearing.within)),
-			h.span.children(`${leftOf(hearing.leftInBook)} in book`),
-			h.span.children(`-${clockOf(hearing.leftInChapter)}`)
+			label === undefined
+				? [
+						h.span.children(clockOf(hearing.within)),
+						h.span.children(`${leftOf(hearing.leftInBook)} in book`),
+						h.span.children(`-${clockOf(hearing.leftInChapter)}`),
+					]
+				: h.span.children(label)
 		);
+};
 
 const bookLine = (hub: HubShared, room: Room): string => {
 	const entry = Option.getOrUndefined(entryOf(hub, room.work));
@@ -446,7 +463,7 @@ export const listeningView = (
 					.class("audio-scrubber-block")
 					.children(
 						scrubberView(h, "audio-range", "Chapter timeline", hearing),
-						readoutView(h, hearing)
+						readoutView(h, room, hearing)
 					),
 				transportView(h, room, contents, timeline, hearing.chapter),
 				utilitiesView(h, hub, room, false)
@@ -491,10 +508,12 @@ export const dockView = (
 		fromPlayerSheet: false,
 	});
 
-	const times =
+	const measured =
 		hearing.length > 0
 			? `${clockOf(hearing.within)} · ${leftOf(hearing.leftInChapter)}${percent}`
 			: "No aligned audio";
+
+	const times = underwayLabel(room) ?? measured;
 
 	return h.div
 		.key("dock")
@@ -613,7 +632,7 @@ export const playerSheetView = (
 					.class("audio-scrubber-block")
 					.children(
 						scrubberView(h, "sheet-range", "Chapter timeline", hearing),
-						readoutView(h, hearing)
+						readoutView(h, room, hearing)
 					),
 				transportView(h, room, contents, timeline, hearing.chapter),
 				utilitiesView(h, hub, room, true)

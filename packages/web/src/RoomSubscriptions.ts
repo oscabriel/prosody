@@ -1,4 +1,4 @@
-import { Clock, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
+import { Clock, Duration, Effect, Option, Queue, Stream } from "effect";
 import { Subscription } from "effect/ui";
 import { HtmlSubscription } from "effect/ui/html";
 
@@ -11,6 +11,7 @@ import { RoomMessage } from "./RoomContract.ts";
 import type { Room } from "./RoomContract.ts";
 import { hasListeningPlace, kindIn } from "./Steps.ts";
 import { isJumpingItself, isScrollingItself, isVisible } from "./Text.ts";
+import { wakeLock } from "./WakeLock.ts";
 
 const SLEEP_TICK = Duration.seconds(20);
 
@@ -482,69 +483,6 @@ const lifecycle: Stream.Stream<RoomMessage> = inBrowser(() => {
 
 	return Stream.merge(seen, Stream.merge(left, back));
 });
-
-class WakeLockRefused extends Schema.TaggedError<WakeLockRefused>()(
-	"WakeLockRefused",
-	{}
-) {}
-
-interface Held {
-	lock: WakeLockSentinel | undefined;
-	released: boolean;
-}
-
-const requestLock = (lock: Held): Effect.Effect<void> =>
-	Effect.tryPromise({
-		try: async () => {
-			if (lock.released || document.visibilityState !== "visible") {
-				return;
-			}
-
-			const sentinel = await navigator.wakeLock.request("screen");
-
-			if (lock.released) {
-				await sentinel.release();
-			} else {
-				lock.lock = sentinel;
-			}
-		},
-		catch: () => new WakeLockRefused(),
-	}).pipe(Effect.ignore);
-
-const releaseLock = (lock: Held): Effect.Effect<void> =>
-	Effect.tryPromise({
-		try: async () => {
-			const sentinel = lock.lock;
-
-			lock.released = true;
-			lock.lock = undefined;
-			await sentinel?.release();
-		},
-		catch: () => new WakeLockRefused(),
-	}).pipe(Effect.ignore);
-
-const wakeLock: Stream.Stream<RoomMessage> = inBrowser(() =>
-	Stream.unwrap(
-		Effect.acquireRelease(
-			Effect.sync((): Held => ({ lock: undefined, released: false })).pipe(
-				Effect.tap(requestLock)
-			),
-			releaseLock
-		).pipe(
-			Effect.map((lock) =>
-				Stream.fromEventListener(document, "visibilitychange").pipe(
-					Stream.filter(
-						() =>
-							document.visibilityState === "visible" &&
-							(lock.lock === undefined || lock.lock.released)
-					),
-					Stream.mapEffect(() => requestLock(lock)),
-					Stream.drain
-				)
-			)
-		)
-	)
-);
 
 const sleepClock: Stream.Stream<RoomMessage> = Stream.tick(SLEEP_TICK).pipe(
 	Stream.mapEffect(() => Clock.currentTimeMillis),

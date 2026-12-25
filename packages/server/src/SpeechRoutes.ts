@@ -1,7 +1,9 @@
 import { PersonalWorkId } from "@prosody/domain/Import/Import.id";
 import {
+	PassageFile,
 	SpeechFile,
 	speechFolder,
+	speechMakingFolder,
 	SpeechVersion,
 	SpeechWorkId,
 } from "@prosody/domain/Reading/Speech";
@@ -87,13 +89,17 @@ export class SpeechRoutes extends Context.Service<
 				onSome: (personal) => ownership.owns(reader, personal),
 			});
 
-		const statusRoute = (method: string, about: SpeechRequest) => {
+		const statusRoute = (
+			method: string,
+			about: SpeechRequest,
+			from: Option.Option<string>
+		) => {
 			if (method === "GET") {
-				return answered(press.status(about));
+				return answered(press.status(about, from));
 			}
 
 			if (method === "POST") {
-				return answered(press.start(about));
+				return answered(press.start(about, from));
 			}
 
 			return method === "DELETE"
@@ -107,21 +113,32 @@ export class SpeechRoutes extends Context.Service<
 			rest: ReadonlyArray<string>
 		) {
 			const version = Schema.decodeUnknownOption(SpeechVersion)(rest[0]);
-			const file = Schema.decodeUnknownOption(SpeechFile)(rest[1]);
+			const whole = Schema.decodeUnknownOption(SpeechFile)(rest[1]);
+			const passage = Schema.decodeUnknownOption(PassageFile)(rest[1]);
+			const file = Option.orElse(whole, () => passage);
 
 			if (rest.length !== 2 || Option.isNone(version) || Option.isNone(file)) {
 				return notFound;
 			}
 
+			const folder = Option.isSome(whole)
+				? `${speechFolder(about.reader, about.work)}/${version.value}`
+				: speechMakingFolder(version.value);
+
+			const isOffered = ({ state, version: finished, making }: SpeechStatus) =>
+				Option.isSome(whole)
+					? state === "ready" && finished === version.value
+					: making?.version === version.value;
+
 			if (method !== "GET" && method !== "HEAD") {
 				return methodNotAllowed("GET, HEAD");
 			}
 
-			return yield* answeredWith(press.status(about), (status) =>
-				status.state === "ready" && status.version === version.value
+			return yield* answeredWith(press.status(about, Option.none()), (status) =>
+				isOffered(status)
 					? Effect.map(
 							serveFileAt(
-								`${root}/${speechFolder(about.reader, about.work)}/${version.value}/${file.value}`,
+								`${root}/${folder}/${file.value}`,
 								file.value,
 								privately["cache-control"]
 							),
@@ -133,7 +150,12 @@ export class SpeechRoutes extends Context.Service<
 
 		const fetch = Effect.gen(function* () {
 			const request = yield* HttpServerRequest.HttpServerRequest;
-			const { pathname } = new URL(request.url, "http://localhost");
+
+			const { pathname, searchParams } = new URL(
+				request.url,
+				"http://localhost"
+			);
+
 			const current = yield* sessions.authenticate(request.headers);
 
 			if (Option.isNone(current)) {
@@ -159,7 +181,14 @@ export class SpeechRoutes extends Context.Service<
 			}
 
 			return rest.length === 0
-				? yield* statusRoute(request.method, about)
+				? yield* statusRoute(
+						request.method,
+						about,
+						Option.filter(
+							Option.fromNullOr(searchParams.get("from")),
+							(from) => from !== ""
+						)
+					)
 				: yield* fileRoute(request.method, about, rest);
 		}).pipe(
 			Effect.catchTag("AuthStoreError", () => Effect.succeed(storeUnavailable)),

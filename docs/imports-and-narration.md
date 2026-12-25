@@ -102,7 +102,9 @@ Use one preview and save flow for a link, a selection, a full article or a file.
 
 ### 6. Start listening before the whole work is ready
 
-Start at the selected sentence, then generate ahead in bounded passages. Prioritize requests from active readers fairly. Resume background generation when demand falls. Publish only complete, immutable passages, each with a local timeline and a range of sentence IDs. Keep pending sentences distinct from intentionally silent text. [Seeking currently skips unheard sentences](../packages/web/src/Timeline.ts), which would take a reader to the wrong passage if reused for pending audio.
+Built as described in [ADR 0067](adr/0067-narration-is-made-in-passages.md), except for voice choice, pronunciation overrides and automatic narration. Locked screens, sleep timers and lost connections still need a pass on real phones.
+
+Start at the selected sentence, then generate ahead in bounded passages. Prioritize requests from active readers fairly. Resume background generation when demand falls. Publish only complete, immutable passages, each with a local timeline and a range of sentence IDs. Keep pending sentences distinct from intentionally silent text. [Seeking skips unheard sentences](../packages/web/src/Timeline.ts), which would take a reader to the wrong passage if reused for pending audio.
 
 Keep the existing single-file player for completed works. Prototype a passage queue in the same room with local seek times and a sentence cursor. Show what is ready. Seeking into an unmade passage should reprioritize it and keep the reader there. Report progress from the whole text and omit totals until measured. Exercise gaps, backgrounding, lock-screen controls, sleep timer and loss of connection on real devices.
 

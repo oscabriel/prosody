@@ -7,6 +7,7 @@ import {
 	VoiceFailed,
 } from "@prosody/aligner/SpeechVoice";
 import { Timeline } from "@prosody/domain/Reading/Copy";
+import { SpeechPassage } from "@prosody/domain/Reading/Speech";
 import {
 	Deferred,
 	Effect,
@@ -21,6 +22,8 @@ import {
 import { SpeechEngine } from "../src/SpeechEngine.ts";
 
 const TimelineJson = Schema.fromJsonString(Timeline);
+
+const PassageJson = Schema.fromJsonString(SpeechPassage);
 
 const PLENTY = 10 * 1024 * 1024;
 
@@ -53,11 +56,26 @@ const reading = (text: string) => {
 		: Stream.make(tone(0.75));
 };
 
+const loudest = (samples: Float32Array) => {
+	let peak = 0;
+
+	for (const sample of samples) {
+		peak = Math.max(peak, Math.abs(sample));
+	}
+
+	return peak;
+};
+
 const freshFolder = Effect.flatMap(FileSystem.FileSystem, (fs) =>
 	fs.makeTempDirectoryScoped({ prefix: "prosody-speech-" })
 );
 
-const quietly = () => Effect.void;
+const alone = {
+	wanted: Effect.succeedNone,
+	progress: () => Effect.void,
+	mayGoOn: Effect.succeed(true),
+	maxBytes: PLENTY,
+};
 
 layer(BunServices.layer)("SpeechEngine", (test) => {
 	test.effect(
@@ -70,10 +88,11 @@ layer(BunServices.layer)("SpeechEngine", (test) => {
 				const directory = yield* freshFolder;
 				const done = yield* Ref.make<ReadonlyArray<number>>([]);
 
-				yield* fs.writeFileString(`${directory}/voice.m4a`, "stale");
-				yield* fs.writeFileString(`${directory}/voice.partial.m4a`, "stale");
+				yield* fs.writeFileString(`${directory}/7.m4a`, "stale");
+				yield* fs.writeFileString(`${directory}/7.json`, "stale");
 
-				yield* engine.render({
+				const isDone = yield* engine.render({
+					...alone,
 					sentences: [
 						{ key: "one.xhtml#ps-1", text: "short" },
 						{ key: "one.xhtml#ps-2", text: "***" },
@@ -83,21 +102,26 @@ layer(BunServices.layer)("SpeechEngine", (test) => {
 					],
 					directory,
 					progress: (count) => Ref.update(done, (all) => [...all, count]),
-					maxBytes: PLENTY,
 				});
 
-				assert.deepStrictEqual(yield* Ref.get(done), [1, 2, 3, 4, 5]);
+				assert.isTrue(isDone);
+				assert.deepStrictEqual(yield* Ref.get(done), [1, 2, 3, 4, 5, 5, 5]);
 				assert.sameMembers(yield* fs.readDirectory(directory), [
-					"voice.m4a",
-					"timeline.json",
+					"plan.json",
+					"0.m4a",
+					"0.json",
+					"1.m4a",
+					"1.json",
+					"whole",
 				]);
 
-				const timeline = yield* Schema.decodeEffect(TimelineJson)(
-					yield* fs.readFileString(`${directory}/timeline.json`)
+				const first = yield* Schema.decodeEffect(PassageJson)(
+					yield* fs.readFileString(`${directory}/0.json`)
 				);
 
+				assert.closeTo(first.seconds, 3.55, 0.001);
 				assert.deepStrictEqual(
-					timeline.map(({ sentence, state, start, end }) => [
+					first.timeline.map(({ sentence, state, start, end }) => [
 						String(sentence),
 						state,
 						start,
@@ -107,20 +131,94 @@ layer(BunServices.layer)("SpeechEngine", (test) => {
 						["one.xhtml#ps-1", "aligned", 0, 0.75],
 						["one.xhtml#ps-2", "unaligned", undefined, undefined],
 						["one.xhtml#ps-3", "aligned", 1.05, 2.65],
-						["two.xhtml#ps-1", "aligned", 3.55, 4.3],
-						["two.xhtml#ps-2", "unaligned", undefined, undefined],
 					]
 				);
 
-				const probed = yield* audio.probe(`${directory}/voice.m4a`);
+				const timeline = yield* Schema.decodeEffect(TimelineJson)(
+					yield* fs.readFileString(`${directory}/whole/timeline.json`)
+				);
+
+				assert.deepStrictEqual(
+					timeline.map(({ state }) => state),
+					["aligned", "unaligned", "aligned", "aligned", "unaligned"]
+				);
+
+				const whole = `${directory}/whole/voice.m4a`;
+				const probed = yield* audio.probe(whole);
 
 				assert.strictEqual(probed.codec, "aac");
 				assert.strictEqual(probed.profile, "LC");
-				assert.closeTo(probed.seconds, 4.3, 0.05);
+
+				for (const { start, end } of timeline) {
+					if (start === undefined || end === undefined) {
+						continue;
+					}
+
+					assert.isAbove(
+						loudest(yield* audio.clip(whole, start + 0.01, start + 0.05)),
+						0.3
+					);
+					assert.isAbove(
+						loudest(yield* audio.clip(whole, end - 0.05, end - 0.01)),
+						0.3
+					);
+					assert.isBelow(
+						loudest(yield* audio.clip(whole, end + 0.05, end + 0.09)),
+						0.02
+					);
+				}
 			})
 	);
 
-	test.effect("leaves nothing behind when it is interrupted", () =>
+	test.effect("starts where it is wanted and never makes a passage twice", () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const directory = yield* freshFolder;
+			const spoken = yield* Ref.make<ReadonlyArray<string>>([]);
+			const wanted = yield* Ref.make("c#ps-1");
+
+			const engine = yield* engineWith((text) =>
+				Stream.unwrap(
+					Effect.as(
+						Ref.update(spoken, (all) => [...all, text]),
+						Stream.make(tone(0.75))
+					)
+				)
+			);
+
+			const job = {
+				...alone,
+				directory,
+				sentences: ["a", "b", "c", "d"].map((name) => ({
+					key: `${name}#ps-1`,
+					text: `Section ${name}`,
+				})),
+				wanted: Effect.asSome(Ref.get(wanted)),
+			};
+
+			assert.isFalse(
+				yield* engine.render({ ...job, mayGoOn: Effect.succeed(false) })
+			);
+			assert.deepStrictEqual(yield* Ref.get(spoken), ["Section c"]);
+			assert.sameMembers(yield* fs.readDirectory(directory), [
+				"plan.json",
+				"2.m4a",
+				"2.json",
+			]);
+
+			yield* Ref.set(wanted, "b#ps-1");
+
+			assert.isTrue(yield* engine.render(job));
+			assert.deepStrictEqual(yield* Ref.get(spoken), [
+				"Section c",
+				"Section b",
+				"Section d",
+				"Section a",
+			]);
+		})
+	);
+
+	test.effect("keeps only whole passages when it is interrupted", () =>
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
 			const directory = yield* freshFolder;
@@ -136,29 +234,31 @@ layer(BunServices.layer)("SpeechEngine", (test) => {
 
 			const running = yield* Effect.forkChild(
 				engine.render({
+					...alone,
 					sentences: [
 						{ key: "a#ps-1", text: "short" },
-						{ key: "a#ps-2", text: "stuck" },
+						{ key: "b#ps-1", text: "stuck" },
 					],
 					directory,
-					progress: quietly,
-					maxBytes: PLENTY,
 				})
 			);
 
 			yield* Deferred.await(reached);
 			yield* Fiber.interrupt(running);
 
-			assert.deepStrictEqual(yield* fs.readDirectory(directory), []);
+			assert.sameMembers(yield* fs.readDirectory(directory), [
+				"plan.json",
+				"0.m4a",
+				"0.json",
+			]);
 
 			yield* engine.render({
+				...alone,
 				sentences: [{ key: "a#ps-1", text: "short" }],
 				directory,
-				progress: quietly,
-				maxBytes: PLENTY,
 			});
 
-			assert.lengthOf(yield* fs.readDirectory(directory), 2);
+			assert.isTrue(yield* fs.exists(`${directory}/whole/voice.m4a`));
 		})
 	);
 
@@ -194,7 +294,7 @@ layer(BunServices.layer)("SpeechEngine", (test) => {
 	];
 
 	for (const { name, texts, reason, maxBytes, sameKey } of refusals) {
-		test.effect(`refuses ${name} and keeps no files`, () =>
+		test.effect(`refuses ${name} and finishes nothing`, () =>
 			Effect.gen(function* () {
 				const fs = yield* FileSystem.FileSystem;
 				const directory = yield* freshFolder;
@@ -207,18 +307,18 @@ layer(BunServices.layer)("SpeechEngine", (test) => {
 
 				const refused = yield* Effect.flip(
 					engine.render({
+						...alone,
 						sentences: texts.map((text, index) => ({
 							key: `a#ps-${sameKey === true ? 1 : index + 1}`,
 							text,
 						})),
 						directory,
-						progress: quietly,
 						maxBytes: maxBytes ?? PLENTY,
 					})
 				);
 
 				assert.match(refused.reason, reason);
-				assert.deepStrictEqual(yield* fs.readDirectory(directory), []);
+				assert.isFalse(yield* fs.exists(`${directory}/whole`));
 			})
 		);
 	}

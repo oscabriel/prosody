@@ -678,6 +678,10 @@
 	color: var(--ink-soft);
 }
 
+.audio-times.is-preparing {
+	justify-content: center;
+}
+
 .audio-transport {
 	display: flex;
 	align-items: center;

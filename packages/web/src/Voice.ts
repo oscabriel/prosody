@@ -5,6 +5,7 @@ import { Option, Schema } from "effect";
 
 import { Book } from "./Model.ts";
 import { speechFileUrl } from "./OnDevice.ts";
+import { isUnderway, passageUrlIn } from "./Passages.ts";
 import type { Room } from "./RoomContract.ts";
 import { SpeechPhase } from "./SpeechModel.ts";
 
@@ -15,6 +16,9 @@ export const voiceIn = (room: Room): Option.Option<SpeechVersion> =>
 		? Option.some(room.speech.phase.version)
 		: Option.none();
 
+export const isVoiceOpen = (room: Room): boolean =>
+	Option.isSome(voiceIn(room)) || isUnderway(room);
+
 const isPlainText = (contents: Contents): boolean =>
 	contents.audio === null &&
 	contents.sections.length > 0 &&
@@ -23,8 +27,7 @@ const isPlainText = (contents: Contents): boolean =>
 export const mayHaveSpeech = (room: Room): boolean =>
 	isSpeakable(room.work) &&
 	Book.match(room.book, {
-		Open: ({ contents }) =>
-			isPlainText(contents) || Option.isSome(voiceIn(room)),
+		Open: ({ contents }) => isPlainText(contents) || isVoiceOpen(room),
 		Opening: () => false,
 		Unmade: () => false,
 		Failed: () => false,
@@ -32,7 +35,7 @@ export const mayHaveSpeech = (room: Room): boolean =>
 
 export const hasRecording = (room: Room): boolean =>
 	isSpeakable(room.work) &&
-	Option.isNone(voiceIn(room)) &&
+	!isVoiceOpen(room) &&
 	Book.match(room.book, {
 		Open: ({ contents }) =>
 			contents.audio !== null &&
@@ -45,11 +48,11 @@ export const hasRecording = (room: Room): boolean =>
 
 export const offersSpeech = (room: Room): boolean =>
 	mayHaveSpeech(room) &&
-	Option.isNone(voiceIn(room)) &&
+	!isVoiceOpen(room) &&
 	!SpeechPhase.guards.Unavailable(room.speech.phase);
 
 export const hasSpeechCue = (room: Room): boolean =>
-	Option.isSome(voiceIn(room)) &&
+	isVoiceOpen(room) &&
 	room.speech.cue === "ready" &&
 	Option.isNone(room.returnChapter);
 
@@ -59,8 +62,10 @@ export const isVoiceKept = (room: Room): boolean =>
 	);
 
 export const voiceUrlIn = (room: Room): Option.Option<string> =>
-	Option.map(
-		voiceIn(room),
-		(version) =>
-			`${speechFileUrl(room.work, version, SPEECH_AUDIO)}${room.speech.isSourceKept ? "?kept" : ""}`
-	);
+	isUnderway(room)
+		? Option.some(passageUrlIn(room) ?? "")
+		: Option.map(
+				voiceIn(room),
+				(version) =>
+					`${speechFileUrl(room.work, version, SPEECH_AUDIO)}${room.speech.isSourceKept ? "?kept" : ""}`
+			);

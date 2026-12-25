@@ -124,6 +124,8 @@ const layersFor = (
 					: Effect.fail(
 							new SpeechMissed({ reason: "Unknown.", isRefused: true })
 						),
+			plan: () => Effect.die("No plan is read here."),
+			passage: () => Effect.die("No passage is read here."),
 		})
 	);
 
@@ -196,7 +198,7 @@ const withKeeping = Effect.provide(layersFor(keeping));
 
 describe("narration in an open room", () => {
 	it.effect(
-		"asks on a tap, follows every three seconds, then plays and stops following",
+		"asks on a tap, looks again at once and every second, then plays and stops following",
 		() =>
 			Effect.gen(function* () {
 				const play = yield* openRoom;
@@ -211,16 +213,20 @@ describe("narration in an open room", () => {
 
 				assert.deepStrictEqual(making.calls, ["status", "ask"]);
 
-				making.current = running(2);
-				yield* TestClock.adjust("2900 millis");
+				yield* TestClock.adjust("300 millis");
 
-				assert.strictEqual(asksIn(making, "status"), 1);
+				assert.strictEqual(asksIn(making, "status"), 2);
+
+				making.current = running(2);
+				yield* TestClock.adjust("900 millis");
+
+				assert.strictEqual(asksIn(making, "status"), 2);
 
 				yield* TestClock.adjust("100 millis");
 				yield* play.expect(Locator.text("Preparing narration · 50%")).toExist();
 
 				making.current = ready;
-				yield* TestClock.adjust("3 seconds");
+				yield* TestClock.adjust("1 second");
 				yield* play
 					.expect(Locator.text("Preparing narration · 50%"))
 					.toBeAbsent();

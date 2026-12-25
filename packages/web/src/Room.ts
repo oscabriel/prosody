@@ -60,6 +60,7 @@ import {
 	pagesView,
 } from "./Pages.ts";
 import { Paginate } from "./Paginate.ts";
+import { isGoing, isUnderway } from "./Passages.ts";
 import { leavingRoom } from "./Player.ts";
 import { progressOf } from "./Progress.ts";
 import { watchView } from "./Prosody.ts";
@@ -768,7 +769,9 @@ const tocView = (h: H, room: Room, contents: Contents, timeline: Timeline) => {
 						tocRowView(h, {
 							index,
 							title: titleOf(contents, index, activeKindIn(room, contents)),
-							meta: tocMetaOf(contents, timeline, index, kind),
+							meta: isUnderway(room)
+								? ""
+								: tocMetaOf(contents, timeline, index, kind),
 							marks: marksOf(index),
 							isCurrent: index === current,
 						})
@@ -1489,7 +1492,7 @@ export const RoomPage = Html.component({
 		hub: {
 			owner: HubKey,
 			report: (model: RoomPageModel) => ({
-				isListening: model.room.isPlaying,
+				isListening: isGoing(model.room),
 				toastOver: beneathToast(
 					model.room,
 					hasSpeechCue(model.room) ||

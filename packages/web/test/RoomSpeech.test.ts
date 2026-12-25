@@ -1,133 +1,51 @@
 import { assert, describe, it } from "@effect/vitest";
-import { WorkId } from "@prosody/domain/Library/Work.id";
 import type { Contents, Timeline } from "@prosody/domain/Reading/Copy";
-import { Sentence } from "@prosody/domain/Reading/Sentence";
-import type { PlaceAt } from "@prosody/domain/Reading/Sentence";
-import { SpeechVersion } from "@prosody/domain/Reading/Speech";
-import type { SpeechStatus } from "@prosody/domain/Reading/Speech";
-import { Option, Predicate } from "effect";
-import type { Command } from "effect/ui";
+import type { PlaceAt, Sentence } from "@prosody/domain/Reading/Sentence";
+import type {
+	SpeechStatus,
+	SpeechVersion,
+} from "@prosody/domain/Reading/Speech";
+import { Option } from "effect";
 
-import { hubShared } from "../src/Hub.ts";
-import { HubRequest } from "../src/HubContract.ts";
-import type { HubModel, HubShared } from "../src/HubContract.ts";
+import type { HubShared } from "../src/HubContract.ts";
 import { AuthState, Book, ConfirmAction, Section } from "../src/Model.ts";
 import { RoomMessage } from "../src/RoomContract.ts";
 import type { Room } from "../src/RoomContract.ts";
-import { speechSubscriptions, tendSpeech } from "../src/RoomSpeech.ts";
-import { hubChanged, updateRoom } from "../src/RoomUpdate.ts";
+import { tendSpeech } from "../src/RoomSpeech.ts";
 import { SpeechPhase } from "../src/SpeechModel.ts";
 import type { OpenText } from "../src/SpeechModel.ts";
 import { preparingOf, voiceKeepOf } from "../src/SpeechView.ts";
-import { andThen, isCommand, playsOnTap, requestsIn } from "../src/Steps.ts";
-import type { Commands, RoomCommand, Step } from "../src/Steps.ts";
+import { playsOnTap } from "../src/Steps.ts";
+import type { Step } from "../src/Steps.ts";
 import { voiceUrlIn } from "../src/Voice.ts";
+import { ALICE, openRoomFixture } from "./Fixtures.ts";
 import {
-	ALICE,
-	audioContents,
-	hubModelAs,
-	openRoomFixture,
-	routeAt,
-} from "./Fixtures.ts";
-import { adminAda } from "./Readers.ts";
-
-const ESSAY = WorkId.make("w-p0123456789ab");
-
-const FIRST = SpeechVersion.make("1111111111111111");
-
-const SECOND = SpeechVersion.make("2222222222222222");
-
-const at = (path: string, span: string) => Sentence.make(`${path}#${span}`);
-
-const ONE = at("ch1.xhtml", "ps-1");
-
-const TWO = at("ch1.xhtml", "ps-2");
-
-const THREE = at("ch2.xhtml", "ps-1");
-
-const essay: Contents = audioContents({
-	audio: null,
-	synced: false,
-	sections: [
-		{ path: "ch1.xhtml", title: "One", sentences: 2 },
-		{ path: "ch2.xhtml", title: "Two", sentences: 1 },
-	],
-});
-
-const spoken: Timeline = [
-	{ sentence: ONE, state: "aligned", start: 0, end: 4 },
-	{ sentence: TWO, state: "aligned", start: 4.5, end: 9 },
-	{ sentence: THREE, state: "aligned", start: 10, end: 15 },
-];
-
-const hubAt = (overrides: Partial<HubModel> = {}): HubShared =>
-	hubShared(
-		hubModelAs(adminAda, {
-			route: routeAt(`/read/${ESSAY}`),
-			...overrides,
-		})
-	);
-
-const online = hubAt();
-
-const offline = hubAt({ isOnline: false });
-
-const keptText = hubAt({
-	copies: { [ESSAY]: { title: "Essay", author: "Ada", bytes: 10 } },
-});
-
-const reading = (room: Partial<Room> = {}): Room =>
-	openRoomFixture(ESSAY, {
-		contents: essay,
-		room: { knowsPlace: true, sentence: Option.some(ONE), ...room },
-	});
-
-const stepIn = (hub: HubShared, room: Room, message: RoomMessage): Step =>
-	andThen(updateRoom(hub, room, message), (next) =>
-		tendSpeech({ was: hub, hub, before: room }, next)
-	);
-
-const hubStep = (was: HubShared, hub: HubShared, room: Room): Step =>
-	andThen(hubChanged(was, hub, room), (next) =>
-		tendSpeech({ was, hub, before: room }, next)
-	);
-
-const namesOf = (orders: Commands): ReadonlyArray<string> =>
-	orders.map((order) => (isCommand(order) ? order.name : order._tag));
-
-type Issued = Exclude<RoomCommand, Command.Interrupt>;
-
-const isIssued = (order: Commands[number]): order is Issued =>
-	isCommand(order) && Predicate.hasProperty(order, "args");
-
-const commandNamed = (orders: Commands, name: string): Issued | undefined =>
-	orders.filter(isIssued).find((command) => command.name === name);
-
-const toastsIn = (orders: Commands) =>
-	requestsIn(orders)
-		.filter(HubRequest.guards.RequestedToast)
-		.map(({ message }) => message);
-
-const announcedIn = (orders: Commands) =>
-	requestsIn(orders)
-		.filter(HubRequest.guards.RequestedAnnouncement)
-		.map(({ text }) => text);
-
-const status = (change: Partial<SpeechStatus>): SpeechStatus => ({
-	state: "none",
-	done: 0,
-	total: 0,
-	version: null,
-	reason: null,
-	...change,
-});
-
-const answer = (
-	room: Room,
-	change: Partial<SpeechStatus>,
-	turn = room.speech.turn
-): RoomMessage =>
-	RoomMessage.ReceivedSpeech({ work: room.work, turn, status: status(change) });
+	announcedIn,
+	answer,
+	askedAt,
+	checkedIn,
+	commandNamed,
+	ESSAY,
+	essay,
+	FIRST,
+	hubAt,
+	hubStep,
+	keptText,
+	keysOf,
+	namesOf,
+	offline,
+	ONE,
+	online,
+	press,
+	reading,
+	SECOND,
+	settledIn,
+	spoken,
+	stepIn,
+	textIn,
+	toastsIn,
+	TWO,
+} from "./SpeechRoom.ts";
 
 const missed = (
 	room: Room,
@@ -141,20 +59,12 @@ const missed = (
 		isRefused,
 	});
 
-const textIn = (room: Room): OpenText => ({
-	contents: Book.guards.Open(room.book) ? room.book.contents : essay,
-	sections: Object.fromEntries(
-		Object.entries(room.sections).flatMap(([path, section]) =>
-			Section.guards.Fetched(section) ? [[path, section.html]] : []
-		)
-	),
-});
-
 interface Arrival {
 	readonly text?: OpenText;
 	readonly version?: SpeechVersion;
 	readonly timeline?: Timeline;
 	readonly keptVersion?: SpeechVersion;
+	readonly isPartlyKept?: boolean;
 	readonly seen?: string;
 	readonly isHidden?: boolean;
 	readonly turn?: number;
@@ -168,23 +78,10 @@ const arrived = (room: Room, arrival: Arrival = {}): RoomMessage =>
 		text: arrival.text ?? textIn(room),
 		timeline: arrival.timeline ?? spoken,
 		keptVersion: Option.fromUndefinedOr(arrival.keptVersion),
+		isPartlyKept: arrival.isPartlyKept ?? false,
 		seen: Option.fromUndefinedOr(arrival.seen),
 		isHidden: arrival.isHidden ?? false,
 	});
-
-const press = (id: string) => RoomMessage.PressedSentence({ id, at: 3000 });
-
-const checkedIn = (hub: HubShared, room: Room): Room =>
-	stepIn(hub, room, RoomMessage.Seated())[0];
-
-const settledIn = (hub: HubShared, room: Room): Room => {
-	const checking = checkedIn(hub, room);
-
-	return stepIn(hub, checking, answer(checking, { state: "none" }))[0];
-};
-
-const askedAt = (id: string, room = reading()): Room =>
-	stepIn(online, settledIn(online, room), press(id))[0];
 
 const fetchingFrom = (hub: HubShared, room: Room): Room =>
 	stepIn(hub, room, answer(room, { state: "ready", version: FIRST }))[0];
@@ -198,11 +95,6 @@ const passive = (
 
 	return stepIn(hub, fetching, arrived(fetching, arrival));
 };
-
-const keysOf = (hub: HubShared, room: Room): ReadonlyArray<string> =>
-	speechSubscriptions(hub, room).flatMap((subscription) =>
-		subscription === false ? [] : [subscription.name]
-	);
 
 const audioOf = (room: Room): string | null | undefined =>
 	Book.guards.Open(room.book) ? room.book.contents.audio : undefined;
@@ -1192,6 +1084,9 @@ describe("narration left behind by a published audiobook", () => {
 	});
 });
 
+const cut = (held: number) =>
+	RoomMessage.InterruptedSaveSpeech({ work: ESSAY, version: FIRST, held });
+
 describe("keeping narration on this device", () => {
 	const keep = RoomMessage.ClickedKeepCopy();
 
@@ -1205,7 +1100,10 @@ describe("keeping narration on this device", () => {
 
 		const [following] = hubStep(online, keptText, room);
 
-		assert.deepStrictEqual(keysOf(keptText, following), ["speechKeep"]);
+		assert.deepStrictEqual(keysOf(keptText, following), [
+			"speechKeepWakeLock",
+			"speechKeep",
+		]);
 	});
 
 	it("adds narration to a text that was already kept", () => {
@@ -1217,7 +1115,10 @@ describe("keeping narration on this device", () => {
 
 		assert.notInclude(namesOf(orders), "RequestedCopy");
 		assert.strictEqual(voiceKeepOf(room), "keeping");
-		assert.deepStrictEqual(keysOf(keptText, room), ["speechKeep"]);
+		assert.deepStrictEqual(keysOf(keptText, room), [
+			"speechKeepWakeLock",
+			"speechKeep",
+		]);
 	});
 
 	it("moves to the kept audio only once playback pauses", () => {
@@ -1288,6 +1189,47 @@ describe("keeping narration on this device", () => {
 
 		assert.deepInclude(room.speech.keeping, { reason: "the device is full" });
 		assert.strictEqual(voiceKeepOf(stepIn(keptText, room, keep)[0]), "keeping");
+	});
+
+	it("waits for the connection when it drops, then carries on", () => {
+		const [voiced] = passive(reading(), {}, keptText);
+		const [keeping] = stepIn(keptText, voiced, keep);
+		const [room, orders] = stepIn(keptText, keeping, cut(2));
+
+		assert.include(namesOf(orders), "LostConnection");
+		assert.strictEqual(voiceKeepOf(room), "keeping");
+		assert.deepStrictEqual(keysOf({ ...keptText, isOnline: false }, room), []);
+		assert.include(keysOf(keptText, room), "speechKeep");
+	});
+
+	it("gives up only when the connection keeps dropping without progress", () => {
+		const [voiced] = passive(reading(), {}, keptText);
+		const [keeping] = stepIn(keptText, voiced, keep);
+
+		const after = (...helds: ReadonlyArray<number>) => {
+			let room = keeping;
+
+			for (const held of helds) {
+				[room] = stepIn(keptText, room, cut(held));
+			}
+
+			return room;
+		};
+
+		assert.strictEqual(voiceKeepOf(after(1, 2, 3, 4, 5, 6)), "keeping");
+		assert.deepInclude(after(1, 1, 1, 1, 1).speech.keeping, {
+			reason: "the connection keeps dropping",
+		});
+	});
+
+	it("carries on with narration it had begun when the book opens again", () => {
+		const [begun] = passive(reading(), { isPartlyKept: true }, keptText);
+		const [untouched] = passive(reading(), {}, keptText);
+		const [textless] = passive(reading(), { isPartlyKept: true }, online);
+
+		assert.strictEqual(voiceKeepOf(begun), "keeping");
+		assert.strictEqual(voiceKeepOf(untouched), "missing");
+		assert.strictEqual(voiceKeepOf(textless), "missing");
 	});
 
 	it("goes back to the server audio when the kept copy is removed", () => {

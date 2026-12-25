@@ -62,7 +62,7 @@ export const speechUrl = (work: string): string => `/speech/${work}`;
 export const speechFileUrl = (
 	work: string,
 	version: string,
-	file: "voice.m4a" | "timeline.json"
+	file: string
 ): string => `${speechUrl(work)}/${version}/${file}`;
 
 export const speechCacheOf = (
@@ -118,10 +118,16 @@ export const speechPathOf = (pathname: string): SpeechPath | undefined => {
 export const workOfCache = (name: string): string | undefined =>
 	name.startsWith("copy-") ? name.slice("copy-".length) : undefined;
 
-export const recordOf = (work: string, reader?: string): string =>
+const noteOf = (file: string, work: string, reader?: string): string =>
 	isPrivateWorkId(work)
-		? `/private/${work}/kept.json?reader=${encodeURIComponent(reader ?? "")}`
-		: `/copies/${work}/kept.json`;
+		? `/private/${work}/${file}?reader=${encodeURIComponent(reader ?? "")}`
+		: `/copies/${work}/${file}`;
+
+export const recordOf = (work: string, reader?: string): string =>
+	noteOf("kept.json", work, reader);
+
+export const markerOf = (work: string, reader?: string): string =>
+	noteOf("keeping.json", work, reader);
 
 export const FRESH = "fresh";
 

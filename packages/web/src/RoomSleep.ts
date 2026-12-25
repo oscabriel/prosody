@@ -1,6 +1,7 @@
 import { Option } from "effect";
 
 import { Book } from "./Model.ts";
+import { isGoing } from "./Passages.ts";
 import { Pause } from "./Player.ts";
 import type { Room } from "./RoomContract.ts";
 import { chapterOf, toast } from "./Steps.ts";
@@ -66,7 +67,7 @@ export const fallAsleep = (room: Room): Step => {
 
 	const rested = awake(room);
 
-	return room.isPlaying
+	return isGoing(room)
 		? [rested, [toast("Paused by the sleep timer"), Pause.make()]]
 		: [rested, []];
 };

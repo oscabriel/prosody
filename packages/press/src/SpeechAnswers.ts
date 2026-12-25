@@ -11,13 +11,17 @@ export const SPEECH_PREFIX = "/speech/";
 const answered = (status: SpeechStatus) =>
 	HttpServerResponse.jsonUnsafe(status, { status: 200 });
 
+const FROM = "from";
+
+const MOST_LETTERS = 512;
+
 const refused = (status: number, error: string) =>
 	Effect.succeed(HttpServerResponse.jsonUnsafe({ error }, { status }));
 
 export const answerSpeech = Effect.gen(function* () {
 	const speech = yield* GeneratedSpeech;
 	const request = yield* HttpServerRequest.HttpServerRequest;
-	const { pathname } = new URL(request.url, "http://localhost");
+	const { pathname, searchParams } = new URL(request.url, "http://localhost");
 
 	const [readerRaw = "", workRaw = "", ...rest] = pathname
 		.slice(SPEECH_PREFIX.length)
@@ -36,13 +40,21 @@ export const answerSpeech = Effect.gen(function* () {
 	}
 
 	const about = { reader: reader.value, work: work.value };
+	const from = (searchParams.get(FROM) ?? "").slice(0, MOST_LETTERS);
+	const heard = from === "" ? Effect.void : speech.want(about, from);
 
 	if (request.method === "GET") {
+		yield* heard;
+
 		return answered(yield* speech.status(about));
 	}
 
 	if (request.method === "POST") {
-		return answered(yield* speech.start(about));
+		const started = yield* speech.start(about);
+
+		yield* heard;
+
+		return answered(started);
 	}
 
 	if (request.method === "DELETE") {
