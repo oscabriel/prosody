@@ -243,7 +243,9 @@ const keepText = (cache: Cache, work: string) =>
 			);
 		});
 
-		const { assets, cover, sections: listed, pictures } = contents.value;
+		const { assets, cover, sections: listed } = contents.value;
+		const originals = contents.value.originals ?? [];
+		const pictures = [...contents.value.pictures, ...originals];
 
 		const timeline =
 			kindOf(contents.value) === "synced"

@@ -14,7 +14,14 @@ export class Undrawable extends Schema.TaggedError<Undrawable>()("Undrawable", {
 	reason: Schema.String,
 }) {}
 
-const SIZE = 1600;
+export interface Print {
+	readonly size: number;
+	readonly quality: number;
+}
+
+const FULL_PRINT: Print = { size: 1600, quality: 80 };
+
+export const PROOF_PRINT: Print = { size: 1200, quality: 70 };
 
 const ENTITIES = new Map([
 	["amp", "&"],
@@ -52,8 +59,11 @@ export class Pages extends Context.Service<
 	{
 		readonly draw: (
 			pdf: string,
-			folder: string
+			folder: string,
+			print?: Print
 		) => Effect.Effect<Array.NonEmptyReadonlyArray<string>, Undrawable>;
+		readonly count: (pdf: string) => Effect.Effect<number, Undrawable>;
+		readonly layout: (pdf: string) => Effect.Effect<string, Undrawable>;
 		readonly headings: (pdf: string) => Effect.Effect<ReadonlyArray<Heading>>;
 	}
 >()("@prosody/press/Pages", {
@@ -62,16 +72,16 @@ export class Pages extends Context.Service<
 		const fs = yield* FileSystem.FileSystem;
 
 		const draw = Effect.fn("Pages.draw")(
-			function* (pdf: string, folder: string) {
+			function* (pdf: string, folder: string, print: Print = FULL_PRINT) {
 				yield* fs.makeDirectory(folder, { recursive: true });
 
 				const exitCode = yield* spawner.exitCode(
 					ChildProcess.make("pdftoppm", [
 						"-scale-to",
-						String(SIZE),
+						String(print.size),
 						"-jpeg",
 						"-jpegopt",
-						"quality=80",
+						`quality=${print.quality}`,
 						pdf,
 						`${folder}/page`,
 					])
@@ -116,7 +126,36 @@ export class Pages extends Context.Service<
 			Effect.orElseSucceed((): ReadonlyArray<Heading> => [])
 		);
 
-		return { draw, headings };
+		const count = Effect.fn("Pages.count")(
+			function* (pdf: string) {
+				const about = yield* spawner.string(
+					ChildProcess.make("pdfinfo", [pdf])
+				);
+
+				const pages = Number(
+					/^Pages:\s+(?<pages>\d+)$/mu.exec(about)?.groups?.pages ?? "0"
+				);
+
+				return pages > 0
+					? pages
+					: yield* new Undrawable({ reason: "it is locked or damaged" });
+			},
+			Effect.catchTag("PlatformError", ({ message }) =>
+				Effect.fail(new Undrawable({ reason: message }))
+			)
+		);
+
+		const layout = Effect.fn("Pages.layout")(
+			(pdf: string) =>
+				spawner.string(
+					ChildProcess.make("pdftotext", ["-bbox-layout", "-q", pdf, "-"])
+				),
+			Effect.catchTag("PlatformError", ({ message }) =>
+				Effect.fail(new Undrawable({ reason: message }))
+			)
+		);
+
+		return { draw, headings, count, layout };
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make);

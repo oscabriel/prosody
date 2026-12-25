@@ -127,6 +127,43 @@ const pagedPair = (room: Partial<Room> = {}) =>
 			.expectMount(Scrub())
 	);
 
+const pdfContents: Contents = {
+	...textContents,
+	originals: ["page-1.jpg", "page-2.jpg"],
+};
+
+const inPdf = (room: Partial<Room> = {}): Room =>
+	inText({
+		book: Book.Open({ contents: pdfContents, timeline: [] }),
+		openPanel: Option.some("original"),
+		...room,
+	});
+
+const pdfScene = (room: Partial<Room> = {}) =>
+	Effect.map(sceneOf(online, inPdf(room)), (s) =>
+		s
+			.expectMount(ConfirmBackdrop())
+			.expectMount(Paginate({ playsOnTap: false }))
+			.expectMount(Read({ html: CH1, paged: true, playsOnTap: false }))
+			.expectMount(Flick())
+	);
+
+describe("the original pages of a PDF", () => {
+	it.effect("shows a page and turns to the next one", () =>
+		Effect.gen(function* () {
+			const s = yield* pdfScene({ originalPage: 1 });
+
+			s.expect(HtmlLocator.role("img", { name: "Page 1 of the original PDF" }))
+				.toExist()
+				.expect(HtmlLocator.role("button", { name: "Previous page" }))
+				.toBeDisabled()
+				.click(HtmlLocator.role("button", { name: "Next page" }))
+				.expect(HtmlLocator.role("img", { name: "Page 2 of the original PDF" }))
+				.toExist();
+		})
+	);
+});
+
 describe("the paged canvas of a pair", () => {
 	it.effect("is the page's main landmark, paginated and with a player", () =>
 		Effect.gen(function* () {

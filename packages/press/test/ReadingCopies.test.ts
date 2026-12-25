@@ -158,6 +158,8 @@ const benchIn = Effect.gen(function* () {
 			Pages.of({
 				draw: () => Effect.fail(new Undrawable({ reason: "none" })),
 				headings: () => Effect.succeed([]),
+				count: () => Effect.fail(new Undrawable({ reason: "none" })),
+				layout: () => Effect.fail(new Undrawable({ reason: "none" })),
 			})
 		)
 	);

@@ -79,6 +79,8 @@ Keep one timeline entry per marked sentence in reading order. Mark intentionally
 
 ### 4. Keep PDF pages and add a text view
 
+Private uploads of PDFs that already contain text are built, with a way back to the original page ([ADR 0069](adr/0069-a-pdf-reads-as-text.md)). Scans, and **Read as text** for PDFs in the shared library, are not.
+
 Support private PDF uploads and existing pages editions. Keep the [original page reader](../packages/press/src/Pages.ts), zoom, outlines and page-only places. Offer **Read as text** when the press has usable text. Give the reader a way back to the source page for a chart, equation or questionable paragraph.
 
 1. Extract blocks, lines and word coordinates with [Poppler](https://manpages.debian.org/trixie/poppler-utils/pdftotext.1.en.html) from the existing image. Match crop and rotation to the displayed image and store coordinates relative to it. Reconstruct paragraphs, remove repeated margin text conservatively, join split words and preserve the originating page range for each sentence.

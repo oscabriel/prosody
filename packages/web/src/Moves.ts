@@ -8,6 +8,7 @@ import { Book, ConfirmAction } from "./Model.ts";
 import type { Copying, DeviceCopy } from "./Model.ts";
 import { dayOf, standingOf } from "./Nightstand.ts";
 import { sizeIn } from "./OnDevice.ts";
+import { originalMenuView } from "./Original.ts";
 import { RoomMessage } from "./RoomContract.ts";
 import type { Room } from "./RoomContract.ts";
 import { panelId } from "./RoomPanels.ts";
@@ -402,6 +403,7 @@ export const bookMenuView = (h: H, hub: HubShared, room: Room) =>
 					h.p.class("menu-label").children("On this device"),
 					keepView(h, hub, room)
 				),
+			Book.guards.Open(room.book) && originalMenuView(h, room.book.contents),
 			speechMenuView(h, hub, room),
 			syncedView(h, hub, room),
 			copiedView(h, hub, room),

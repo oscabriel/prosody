@@ -57,6 +57,8 @@ import {
 	changedImportLink,
 	changedImportSource,
 	changedImportText,
+	chosePdf,
+	removedPdf,
 	changedImportTitle,
 	chosePastingInstead,
 	closedAddImport,
@@ -747,6 +749,9 @@ const sourceView = (h: H, source: string | null) =>
 				.children(sourceNameOf(source)),
 	});
 
+const pagesOf = ({ pages }: ImportPreview): string =>
+	pages === undefined ? "" : `${countOfNoun(pages, "page")} · `;
+
 const addImportPreviewView = (h: H, adding: AddImportDraft) =>
 	Option.match(adding.staged, {
 		onNone: () => [],
@@ -772,7 +777,7 @@ const addImportPreviewView = (h: H, adding: AddImportDraft) =>
 				h.p
 					.class("import-preview-stats tabular")
 					.children(
-						`${countOfNoun(preview.sentences, "sentence")} · ${imagesOf(preview)}Private to you`
+						`${countOfNoun(preview.sentences, "sentence")} · ${pagesOf(preview)}${imagesOf(preview)}Private to you`
 					),
 				(preview.missingImages ?? 0) > 0 &&
 					h.p
@@ -922,7 +927,8 @@ const addImportTextView = (h: H, adding: AddImportDraft) =>
 					.class("sr-only")
 					.attrs({
 						type: "file",
-						accept: ".txt,.md,.markdown,text/plain,text/markdown",
+						accept:
+							".txt,.md,.markdown,.pdf,text/plain,text/markdown,application/pdf",
 					})
 					.onMount(ReadImportFile())
 			)
@@ -993,6 +999,61 @@ const addImportTextView = (h: H, adding: AddImportDraft) =>
 		)
 	);
 
+const addImportPdfView = (h: H, adding: AddImportDraft, file: File) =>
+	h.form
+		.class("import-form")
+		.attrs({ novalidate: "", "aria-label": "Save a PDF" })
+		.on("submit", ShelfPageMessage.RequestedPreviewImport())
+		.children(
+			h.div.class("import-form-row import-pdf").children(
+				h.span
+					.class("import-pdf-name")
+					.attr("dir", "auto")
+					.children(`${file.name} · ${sizeIn(file.size)}`),
+				h.button
+					.attr("type", "button")
+					.class("btn btn-secondary btn-sm")
+					.disabled(adding.isStaging)
+					.on("click", ShelfPageMessage.RemovedPdf())
+					.children("Remove")
+			),
+			h.label.class("import-field").children(
+				h.span.class("import-label").children("Title (optional)"),
+				h.input
+					.class("input input-compact")
+					.attrs({ type: "text", placeholder: "Taken from the first heading" })
+					.value(adding.title)
+					.on("input", ({ value }) =>
+						ShelfPageMessage.ChangedImportTitle({ value })
+					)
+			),
+			h.p
+				.class("import-hint")
+				.children(
+					"Prosody takes the text out so you can read and listen to it, and keeps a picture of each page. Charts, tables and equations may only make sense on the original pages."
+				),
+			Option.getOrUndefined(
+				Option.map(adding.problem, (reason) =>
+					h.p.class("import-error").attr("role", "alert").children(reason)
+				)
+			),
+			h.div.class("dialog-actions").children(
+				h.button
+					.attr("type", "button")
+					.class("btn btn-secondary")
+					.on("click", ShelfPageMessage.ClosedAddImport())
+					.children("Cancel"),
+				h.button
+					.attrs({
+						type: "submit",
+						"aria-busy": adding.isStaging ? "true" : "false",
+					})
+					.class("btn btn-primary")
+					.disabled(adding.isStaging)
+					.children(adding.isStaging ? "Reading the PDF…" : "Preview")
+			)
+		);
+
 const addImportDialogView = (h: H, adding: AddImportDraft) =>
 	adding.isOpen &&
 	h.dialog
@@ -1025,7 +1086,10 @@ const addImportDialogView = (h: H, adding: AddImportDraft) =>
 							importModeView(h, adding),
 							adding.mode === "link"
 								? addImportLinkView(h, adding)
-								: addImportTextView(h, adding),
+								: Option.match(adding.pdf, {
+										onNone: () => addImportTextView(h, adding),
+										onSome: (file) => addImportPdfView(h, adding, file),
+									}),
 						]
 			)
 		);
@@ -1156,6 +1220,8 @@ export const ShelfPage = ShelfPageDef.make({
 		ChangedImportByline: changedImportByline,
 		ChangedImportSource: changedImportSource,
 		LoadedImportFile: loadedImportFile,
+		ChosePdf: chosePdf,
+		RemovedPdf: removedPdf,
 		FailedImportFile: failedImportFile,
 		RequestedPreviewImport: requestedPreviewImport,
 		AllocatedRetryKey: allocatedRetryKey,

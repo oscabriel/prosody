@@ -71,6 +71,9 @@ export const Room = Schema.Struct({
 	openPanel: Schema.Option(RoomPanel).pipe(
 		Schema.withConstructorDefault(Effect.succeedNone)
 	),
+	originalPage: Schema.Int.pipe(
+		Schema.withConstructorDefault(Effect.succeed(1))
+	),
 	returnToPlayerSheet: Schema.Boolean.pipe(
 		Schema.withConstructorDefault(Effect.succeed(false))
 	),
@@ -214,6 +217,7 @@ export const RoomMessage = UiSchema.TaggedEnum({
 	...CopyMessages,
 	...SpeechMessages,
 	Seated: {},
+	ShowedOriginal: { page: Schema.Int },
 	SwitchedUnsyncedMode: { mode: UnsyncedMode },
 	LeftAudio: { time: Schema.Finite, at: Schema.Int },
 	ClickedSwitchToSynced: {},

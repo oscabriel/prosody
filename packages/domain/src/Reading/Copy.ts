@@ -39,6 +39,7 @@ export const Contents = Schema.Struct({
 	pictures: Schema.Array(Schema.String).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed([]))
 	),
+	originals: Schema.optionalKey(Schema.Array(Schema.String)),
 	headings: Schema.Array(Heading).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed([]))
 	),

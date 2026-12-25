@@ -23,6 +23,14 @@ export const UploadImportInput = Schema.Struct({
 
 export type UploadImportInput = typeof UploadImportInput.Type;
 
+export const UploadPdfInput = Schema.Struct({
+	file: Schema.instanceOf(File),
+	title: Schema.String,
+	retryKey: Schema.String,
+});
+
+export type UploadPdfInput = typeof UploadPdfInput.Type;
+
 export const CaptureArticleInput = Schema.Struct({
 	url: Schema.String,
 	retryKey: Schema.String,
@@ -48,6 +56,8 @@ const UPLOAD_TIMEOUT = Duration.seconds(30);
 
 const CAPTURE_TIMEOUT = Duration.seconds(60);
 
+const PDF_TIMEOUT = Duration.minutes(5);
+
 const OFFLINE_MESSAGE =
 	"Could not reach Prosody. Check your connection and try again.";
 
@@ -61,6 +71,9 @@ export class ImportApi extends Context.Service<
 	{
 		readonly upload: (
 			input: UploadImportInput
+		) => Effect.Effect<StagedImport, ImportApiError>;
+		readonly uploadPdf: (
+			input: UploadPdfInput
 		) => Effect.Effect<StagedImport, ImportApiError>;
 		readonly capture: (
 			input: CaptureArticleInput
@@ -130,6 +143,31 @@ export class ImportApi extends Context.Service<
 			)
 		);
 
+		const uploadPdf = Effect.fn("ImportApi.uploadPdf")(
+			({ file, title, retryKey }: UploadPdfInput) =>
+				Effect.tryPromise({
+					try: async () => new Uint8Array(await file.arrayBuffer()),
+					catch: () =>
+						new ImportApiError({
+							reason: "Could not read the selected file",
+							status: 0,
+						}),
+				}).pipe(
+					Effect.flatMap((bytes) =>
+						staging(
+							HttpClientRequest.post("/imports/pdf").pipe(
+								HttpClientRequest.setHeaders({
+									"idempotency-key": retryKey,
+									"x-prosody-title": encodeURIComponent(title),
+								}),
+								HttpClientRequest.bodyUint8Array(bytes, "application/pdf")
+							),
+							PDF_TIMEOUT
+						)
+					)
+				)
+		);
+
 		const capture = Effect.fn("ImportApi.capture")(
 			(input: CaptureArticleInput) =>
 				staging(
@@ -187,7 +225,7 @@ export class ImportApi extends Context.Service<
 			return parsed.items;
 		}).pipe(Effect.withSpan("ImportApi.metadata"));
 
-		return { upload, capture, metadata };
+		return { upload, uploadPdf, capture, metadata };
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make);
@@ -203,6 +241,20 @@ export class StageImport extends Command.Service<StageImport>()("StageImport", {
 			const api = yield* ImportApi;
 
 			return (input) => api.upload(input);
+		})
+	);
+}
+
+export class StagePdf extends Command.Service<StagePdf>()("StagePdf", {
+	args: UploadPdfInput.fields,
+	success: StagedImport,
+	error: ImportApiError,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const api = yield* ImportApi;
+
+			return (input) => api.uploadPdf(input);
 		})
 	);
 }
@@ -265,6 +317,7 @@ export class AllocateRetryKey extends Command.Service<AllocateRetryKey>()(
 export const ImportCommands = Layer.mergeAll(
 	AllocateRetryKey.layer,
 	StageImport.layer,
+	StagePdf.layer,
 	StageArticle.layer,
 	FetchImportMeta.layer
 );

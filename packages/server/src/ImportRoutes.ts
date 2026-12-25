@@ -6,6 +6,7 @@ import {
 import {
 	ImportDisplayMeta,
 	MAX_IMPORT_BYTES,
+	MAX_PDF_BYTES,
 	MAX_SOURCE_LENGTH,
 } from "@prosody/domain/Import/ImportMeta";
 import type { StageImportRequest } from "@prosody/domain/Import/ImportMeta";
@@ -24,6 +25,7 @@ import {
 	Stream,
 } from "effect";
 import { Digest } from "effect/crypto";
+import { Base64 } from "effect/encoding";
 import type { HttpPlatform } from "effect/http";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 
@@ -205,6 +207,13 @@ export class ImportOwnership extends Context.Service<
 	static readonly layer = Layer.effect(this, this.make);
 }
 
+const titleIn = ({
+	headers,
+}: HttpServerRequest.HttpServerRequest): string | null =>
+	Option.getOrNull(
+		Option.liftThrowable(decodeURIComponent)(headers["x-prosody-title"] ?? "")
+	);
+
 class BodyTooLarge extends Schema.TaggedError<BodyTooLarge>()("BodyTooLarge", {
 	limit: Schema.Int,
 }) {}
@@ -343,6 +352,38 @@ export class ImportRoutes extends Context.Service<
 					Effect.succeed(
 						refused(413, `Upload exceeds ${MAX_IMPORT_BYTES} byte limit`)
 					),
+				HttpServerError: () =>
+					Effect.succeed(refused(400, "Could not read upload body")),
+			})
+		);
+
+		const pdf = Effect.fn("ImportRoutes.pdf")(
+			function* (
+				request: HttpServerRequest.HttpServerRequest,
+				reader: ReaderId
+			) {
+				if (request.method !== "POST") {
+					return methodNotAllowed("POST");
+				}
+
+				const bytes = yield* bodyOf(request, MAX_PDF_BYTES);
+
+				return yield* stage({
+					reader,
+					format: "pdf",
+					kind: "document",
+					text: "",
+					title: titleIn(request),
+					byline: null,
+					language: null,
+					source: null,
+					retryKey: request.headers["idempotency-key"] ?? null,
+					file: Base64.encode(bytes),
+				});
+			},
+			Effect.catchTags({
+				BodyTooLarge: () =>
+					Effect.succeed(refused(413, "This PDF is larger than 20 MB.")),
 				HttpServerError: () =>
 					Effect.succeed(refused(400, "Could not read upload body")),
 			})
@@ -512,7 +553,9 @@ export class ImportRoutes extends Context.Service<
 
 		const fetch = Effect.gen(function* () {
 			const request = yield* HttpServerRequest.HttpServerRequest;
+
 			const { pathname } = new URL(request.url, "http://localhost");
+
 			const current = yield* sessions.authenticate(request.headers);
 
 			if (Option.isNone(current)) {
@@ -523,6 +566,10 @@ export class ImportRoutes extends Context.Service<
 
 			if (pathname === "/imports/upload") {
 				return yield* upload(request, reader);
+			}
+
+			if (pathname === "/imports/pdf") {
+				return yield* pdf(request, reader);
 			}
 
 			if (pathname === "/imports/article") {

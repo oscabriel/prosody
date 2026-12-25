@@ -1594,3 +1594,43 @@ html:has(.reader-canvas.is-paginated) {
 		transform: none;
 	}
 }
+
+.original-sheet {
+	position: fixed;
+	inset: 0;
+	z-index: calc(var(--z-drawer) + 1);
+	display: flex;
+	flex-direction: column;
+	padding: env(safe-area-inset-top) env(safe-area-inset-right)
+		env(safe-area-inset-bottom) env(safe-area-inset-left);
+	background: var(--surface-raised);
+}
+
+.original-page {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	touch-action: pan-x pan-y pinch-zoom;
+	background: var(--surface);
+}
+
+.original-page img {
+	display: block;
+	width: 100%;
+	max-width: 56rem;
+	margin-inline: auto;
+	background: #fff;
+}
+
+.original-turns {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-4);
+}
+
+.pdf-aside {
+	font-size: 0.85em;
+	color: var(--ink-soft);
+}

@@ -697,3 +697,13 @@ a.book-card-link:focus-visible {
 	font-size: var(--text-xs);
 	color: var(--danger);
 }
+
+.import-pdf {
+	align-items: center;
+	justify-content: space-between;
+}
+
+.import-pdf-name {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}

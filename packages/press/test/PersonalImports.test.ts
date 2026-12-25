@@ -15,6 +15,7 @@ import {
 import { Digest, SecureRandom } from "effect/crypto";
 import { Base64 } from "effect/encoding";
 
+import { Pages } from "../src/Pages.ts";
 import { Pending, PendingFolder } from "../src/Pending.ts";
 import {
 	ImportLimits,
@@ -40,6 +41,7 @@ const makeEnv = (limits?: Partial<PrivateStorageLimits>) =>
 
 			const base = Layer.mergeAll(
 				BunServices.layer,
+				Pages.layer.pipe(Layer.provide(BunServices.layer)),
 				Digest.layerWebCrypto,
 				SecureRandom.layerWebCrypto,
 				Layer.succeed(CopiesFolder, root),
@@ -57,6 +59,49 @@ const makeEnv = (limits?: Partial<PrivateStorageLimits>) =>
 			);
 		})
 	).pipe(Layer.provide(BunServices.layer));
+
+const PDF_LINES = [
+	"The river bends twice before it reaches the old mill.",
+	"Herons wait there in the early morning for the light.",
+];
+
+const PDF_TEXT = `BT /F1 12 Tf 72 700 Td 14 TL ${PDF_LINES.map((line) => `(${line}) Tj T*`).join(" ")} ET`;
+
+const PDF = [
+	"%PDF-1.4",
+	"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+	"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+	"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj",
+	`4 0 obj << /Length ${PDF_TEXT.length} >> stream`,
+	PDF_TEXT,
+	"endstream endobj",
+	"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
+	"trailer << /Root 1 0 R >>",
+	"%%EOF",
+].join("\n");
+
+const SHEETS = Array.from({ length: 301 }, (_, index) => index + 10);
+
+const LONG_PDF = PDF.replace(
+	"[3 0 R] /Count 1 ",
+	`[${SHEETS.map((sheet) => `${sheet} 0 R`).join(" ")}] /Count 301 `
+).replace(
+	"trailer",
+	`${SHEETS.map((sheet) => `${sheet} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj`).join("\n")}\ntrailer`
+);
+
+const pdfFrom = (reader: ReaderId, pdf: string) => ({
+	reader,
+	format: "pdf" as const,
+	kind: "document" as const,
+	text: "",
+	title: null,
+	byline: null,
+	language: null,
+	source: null,
+	retryKey: null,
+	file: Base64.encode(new TextEncoder().encode(pdf)),
+});
 
 const ESSAY = [
 	"# Notes",
@@ -566,10 +611,64 @@ layer(makeEnv())("PersonalImports in the press", (test) => {
 				yield* imports.reclaimReader(bob);
 
 				const restarted = yield* PersonalImports.make;
+
 				const late = yield* Effect.flip(restarted.stage(illustrated(bob)));
 
 				assert.strictEqual(late._tag, "ImportUnmade");
 			})
+	);
+
+	test.effect(
+		"takes the text out of a PDF and keeps a picture of each page",
+		() =>
+			Effect.gen(function* () {
+				const imports = yield* PersonalImports;
+				const fs = yield* FileSystem.FileSystem;
+				const root = yield* CopiesFolder;
+
+				const staged = yield* imports.stage(pdfFrom(alice, PDF));
+
+				assert.strictEqual(staged.preview.pages, 1);
+				assert.include(staged.preview.excerpt, "The river bends twice");
+
+				yield* imports.prepare({ ...staged, reader: alice, attempt: 1 });
+
+				const copy = `${root}/${PRIVATE_ROOT}/copies/${alice}/${staged.work}`;
+
+				const contents = yield* Schema.decodeEffect(
+					Schema.fromJsonString(Contents)
+				)(yield* fs.readFileString(`${copy}/contents.json`));
+
+				assert.lengthOf(contents.originals ?? [], 1);
+				assert.lengthOf(contents.pictures, 0);
+				assert.isTrue(
+					yield* fs.exists(`${copy}/pictures/${contents.originals?.[0]}`)
+				);
+			})
+	);
+
+	test.effect("explains a file it cannot read as a PDF", () =>
+		Effect.gen(function* () {
+			const imports = yield* PersonalImports;
+
+			const notPdf = yield* Effect.flip(
+				imports.stage(pdfFrom(alice, "just words"))
+			);
+
+			const damaged = yield* Effect.flip(
+				imports.stage(pdfFrom(alice, "%PDF-1.4 cut short"))
+			);
+
+			const long = yield* Effect.flip(imports.stage(pdfFrom(alice, LONG_PDF)));
+
+			assert.deepInclude(long, {
+				reason: "This PDF has 301 pages. Prosody can take up to 300.",
+			});
+			assert.deepInclude(notPdf, { reason: "That file is not a PDF." });
+			assert.deepInclude(damaged, {
+				reason: "Prosody could not open this PDF. It may be locked or damaged.",
+			});
+		})
 	);
 
 	test.effect("refuses a save that differs from its preview", () =>

@@ -5,7 +5,7 @@ section: Set up
 order: 6
 ---
 
-Prosody discovers shared library books by scanning (walking) your library directory: place a file in the right folder and it appears on everyone's shelf. Individual readers can also save articles, plain text and Markdown privately using **Add to Prosody** on the shelf.
+Prosody discovers shared library books by scanning (walking) your library directory: place a file in the right folder and it appears on everyone's shelf. Individual readers can also save articles, PDFs, plain text and Markdown privately using **Add to Prosody** on the shelf.
 
 ## Folder layout
 
@@ -90,7 +90,17 @@ Choose **Watch author** on an author's page to hear about their new books. Proso
 
 Choose **Add to Prosody** on the shelf. Under **Link**, paste a public article address and choose **Preview**. Check the excerpt and source, then choose **Save to shelf**. Prosody saves a snapshot, so you can still read it if the page changes or disappears. The preview shows how many images Prosody could download. A damaged image may still fail to display. If an image cannot be downloaded, Prosody keeps any caption or description it can read.
 
-The host opens the link without your browser cookies. If the preview fails, choose **Paste the text instead**. If it opens but misses part of the article, choose **Back to edit**, then **Text or file**. You can also start with **Text or file** to paste plain text or Markdown, or pick a `.txt` or `.md` file.
+The host opens the link without your browser cookies. If the preview fails, choose **Paste the text instead**. If it opens but misses part of the article, choose **Back to edit**, then **Text or file**. You can also start with **Text or file** to paste plain text or Markdown, or pick a `.txt`, `.md` or `.pdf` file.
+
+### PDFs
+
+Prosody takes the text out of a PDF so you can change the text size, search it and listen to it. It also keeps a picture of every page. Tables, charts and equations may be jumbled or missing in the text, so choose **Show the original page** in the book menu (**···**) to see the page you are on.
+
+A PDF can be up to 20 MB and 300 pages. It needs to contain text already. Prosody cannot read scans yet, and it cannot open a PDF locked with a password.
+
+This is only for PDFs you add privately. A PDF in the shared library still opens one page at a time.
+
+### How personal imports work
 
 - **Share from another app.** On Android, Prosody appears in the share menu once it is installed. On an iPhone or iPad, a shortcut can share links the same way. See [Sharing to Prosody](/docs/phone-and-offline#sharing-to-prosody).
 - **Preview before saving.** Prosody shows the inferred title, optional byline and source, an excerpt and the sentence count before adding the item to your shelf.

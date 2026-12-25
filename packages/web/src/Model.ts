@@ -242,6 +242,7 @@ export const RoomPanel = Schema.Literals([
 	"sleep",
 	"jump",
 	"search",
+	"original",
 ]);
 
 export type RoomPanel = typeof RoomPanel.Type;

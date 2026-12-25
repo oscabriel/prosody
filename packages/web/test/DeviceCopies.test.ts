@@ -40,6 +40,7 @@ interface Host {
 	audio: Blob;
 	etag: string;
 	failsAt: number | null;
+	originals: ReadonlyArray<string>;
 	status: number | null;
 }
 
@@ -66,6 +67,7 @@ const device = Effect.acquireRelease(
 			audio: bytesOf(1),
 			etag: 'W/"one"',
 			failsAt: null,
+			originals: [],
 			status: null,
 		};
 
@@ -79,7 +81,11 @@ const device = Effect.acquireRelease(
 				if (range === null) {
 					return new Response(
 						path.includes("contents.json")
-							? JSON.stringify({ audio: "book.m4b", pages: [] })
+							? JSON.stringify({
+									audio: "book.m4b",
+									pages: [],
+									originals: host.originals,
+								})
 							: "words"
 					);
 				}
@@ -193,6 +199,24 @@ describe("keeping a copy on this device", () => {
 				yield* unfinishedCopyFor(Option.none()),
 				Option.none()
 			);
+		})
+	);
+
+	it.effect("keeps the original pages of a PDF with its text", () =>
+		Effect.gen(function* () {
+			const { host } = yield* device;
+
+			host.originals = ["page-1.jpg", "page-2.jpg"];
+			yield* kept;
+
+			const second = yield* Effect.promise(
+				async () =>
+					await caches.match(copyUrl(ALICE, "pictures/page-2.jpg"), {
+						cacheName: cacheOf(ALICE),
+					})
+			);
+
+			assert.isDefined(second);
 		})
 	);
 

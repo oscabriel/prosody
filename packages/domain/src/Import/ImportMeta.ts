@@ -10,9 +10,13 @@ import {
 
 export const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 
-export const MAX_READER_PRIVATE_BYTES = 50 * 1024 * 1024;
+export const MAX_PDF_BYTES = 20 * 1024 * 1024;
 
-export const MAX_HOST_PRIVATE_BYTES = 1024 * 1024 * 1024;
+export const MAX_PDF_PAGES = 300;
+
+export const MAX_READER_PRIVATE_BYTES = 500 * 1024 * 1024;
+
+export const MAX_HOST_PRIVATE_BYTES = 5 * 1024 * 1024 * 1024;
 
 export const MAX_IMPORT_IMAGES = 24;
 
@@ -43,6 +47,7 @@ export const ImportPreview = Schema.Struct({
 	sentences: Schema.Int,
 	images: Schema.optionalKey(Schema.Int),
 	missingImages: Schema.optionalKey(Schema.Int),
+	pages: Schema.optionalKey(Schema.Int),
 });
 
 export type ImportPreview = typeof ImportPreview.Type;
@@ -78,6 +83,7 @@ export const StageImportRequest = Schema.Struct({
 	retryKey: Schema.NullOr(Schema.String),
 	images: Schema.optionalKey(Schema.Array(ImportImage)),
 	missingImages: Schema.optionalKey(Schema.Int),
+	file: Schema.optionalKey(Schema.String),
 });
 
 export type StageImportRequest = typeof StageImportRequest.Type;

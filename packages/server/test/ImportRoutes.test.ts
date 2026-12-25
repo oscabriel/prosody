@@ -4,6 +4,7 @@ import { importOf, PersonalWorkId } from "@prosody/domain/Import/Import.id";
 import {
 	ImportDisplayMeta,
 	MAX_IMPORT_BYTES,
+	MAX_PDF_BYTES,
 } from "@prosody/domain/Import/ImportMeta";
 import type {
 	StagedImport,
@@ -445,6 +446,44 @@ layer(Stand)("private import routes", (test) => {
 
 				assert.strictEqual(tooLarge.status, 413);
 			})
+	);
+
+	test.effect("sends a PDF to the press for the signed-in reader", () =>
+		Effect.gen(function* () {
+			stagedCalls.length = 0;
+
+			yield* ask("/imports/pdf", {
+				method: "POST",
+				headers: {
+					authorization: "Bearer bob",
+					"content-type": "application/pdf",
+					"idempotency-key": "retry-pdf",
+					"x-prosody-title": "Caf%C3%A9%20notes",
+				},
+				body: "%PDF-1.4",
+			});
+
+			const [sent] = stagedCalls;
+
+			assert.deepInclude(sent, {
+				reader: bob,
+				format: "pdf",
+				title: "Café notes",
+				retryKey: "retry-pdf",
+				file: "JVBERi0xLjQ=",
+			});
+
+			const tooLarge = yield* ask("/imports/pdf", {
+				method: "POST",
+				headers: {
+					authorization: "Bearer bob",
+					"content-length": String(MAX_PDF_BYTES + 1),
+				},
+				body: "x",
+			});
+
+			assert.strictEqual(tooLarge.status, 413);
+		})
 	);
 
 	test.effect(

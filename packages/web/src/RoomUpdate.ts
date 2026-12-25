@@ -24,6 +24,7 @@ import { announceNow } from "./LockScreen.ts";
 import { AuthState, Book, ConfirmAction, Section } from "./Model.ts";
 import type { Move, RoomKey } from "./Model.ts";
 import { moveRequestsOf, Stamp } from "./Nightstand.ts";
+import { FindOriginal } from "./Original.ts";
 import {
 	changeSpeech,
 	fetchedPassage,
@@ -145,6 +146,19 @@ import { isVoiceOpen } from "./Voice.ts";
 export const SLOWEST = 0.75;
 
 export const FASTEST = 2.5;
+
+const openOriginal = (room: Room): Step =>
+	andThen(opened(room, "original", false), (next) => [
+		next,
+		[
+			FindOriginal.make({
+				id: Option.match(room.sentence, {
+					onNone: () => "",
+					onSome: (sentence) => sentence.slice(sentence.indexOf("#") + 1),
+				}),
+			}),
+		],
+	]);
 
 const NUDGE = 0.1;
 
@@ -1036,12 +1050,17 @@ const answeredBy = (hub: HubShared, room: Room, message: RoomMessage): Step =>
 			room,
 			[HubRequest.RequestedRemoveCopy({ work: room.work })],
 		],
+		ShowedOriginal: ({ page }): Step => [{ ...room, originalPage: page }, []],
 		OpenedPanel: ({ panel, fromPlayerSheet }) =>
-			panel === "search"
-				? openSearch(room, fromPlayerSheet)
-				: andThen(opened(room, panel, fromPlayerSheet), (next) =>
+			Match.value(panel).pipe(
+				Match.when("search", () => openSearch(room, fromPlayerSheet)),
+				Match.when("original", () => openOriginal(room)),
+				Match.orElse((other) =>
+					andThen(opened(room, other, fromPlayerSheet), (next) =>
 						measured(hub, next)
-					),
+					)
+				)
+			),
 		SetSpeed: ({ rate }) => setSpeed(room, rate),
 		SetSleepTimer: ({ minutes, endOfChapter }) =>
 			setSleep(room, minutes, endOfChapter),

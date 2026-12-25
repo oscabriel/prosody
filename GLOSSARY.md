@@ -121,7 +121,7 @@ The set of files the press builds for a work in the reading room (`packages/pres
 _Avoid_: Cache, transcode, derivative
 
 **Contents**:
-The `Contents` schema (`packages/domain/src/Reading/Copy.ts`), written to `contents.json` in each reading copy. It lists the copy's `audio` file, text `sections`, audio `chapters`, `cover`, rendered page `pictures`, and PDF `headings`.
+The `Contents` schema (`packages/domain/src/Reading/Copy.ts`), written to `contents.json` in each reading copy. It lists the copy's `audio` file, text `sections`, audio `chapters`, `cover`, rendered page `pictures`, PDF `headings`, and the `originals` of a PDF saved as a personal import.
 _Avoid_: Manifest, index
 
 **Section**:
@@ -274,6 +274,10 @@ _Avoid_: Upload (for the saved item), private book
 
 **Article snapshot**:
 A personal import made from a public link. The reader previews the extracted article before saving it. Prosody reads the saved copy even if the publisher later changes or removes the page.
+
+**Original page**:
+The picture of a page from a PDF that a reader added privately, listed in `originals` in its `Contents`. The room opens the PDF as text and shows its original page on request. A work's pages edition has page `pictures` instead and opens on them.
+_Avoid_: Scan, facsimile
 
 **Importer**:
 The `Importer` external system (`packages/domain/src/Import/Importer.external.ts`) through which the model asks the press to prepare a staged personal import into a private reading copy or reclaim removed files, backed by `packages/press/src/PersonalImports.ts`.

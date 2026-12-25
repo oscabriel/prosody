@@ -57,6 +57,7 @@ While downloading, the book menu displays progress and a **Stop** button, and th
 | Synced book or audio alone | Roughly the size of its `.m4b` file |
 | Text alone (EPUB) | A few megabytes |
 | Printed pages (PDF) | Depends on page count (each page is stored as a 1600 px JPEG) |
+| PDF you added privately | Often under 200 KB a page, including its text and page pictures |
 
 To free space, open the book menu, click **Remove** and confirm. Removing a kept copy deletes only the browser cache on that device. Your reading place and the copy on your host stay untouched.
 

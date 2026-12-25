@@ -33,7 +33,12 @@ export const workOfImport = (id: ImportId): PersonalWorkId =>
 
 export const readingOfImport = (id: ImportId): ReadingId => ReadingId.make(id);
 
-export const ImportFormat = Schema.Literals(["text", "markdown", "html"]);
+export const ImportFormat = Schema.Literals([
+	"text",
+	"markdown",
+	"html",
+	"pdf",
+]);
 
 export type ImportFormat = typeof ImportFormat.Type;
 

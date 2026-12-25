@@ -13,7 +13,8 @@ const WITHIN =
 
 export const panelId = (panel: RoomPanel): string => `room-panel-${panel}`;
 
-export const openerId = (panel: RoomPanel): string => `room-open-${panel}`;
+export const openerId = (panel: RoomPanel): string =>
+	`room-open-${panel === "original" ? "menu" : panel}`;
 
 export const sheetOpenerId = (panel: RoomPanel): string =>
 	`sheet-open-${panel}`;

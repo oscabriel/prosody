@@ -49,6 +49,7 @@ import { AuthState, Book, ConfirmAction, Section } from "./Model.ts";
 import type { RoomPanel } from "./Model.ts";
 import { bookMenuView } from "./Moves.ts";
 import { standingOf } from "./Nightstand.ts";
+import { originalView } from "./Original.ts";
 import {
 	edgeHintsView,
 	edgeTurnsView,
@@ -962,11 +963,12 @@ const panelView = (
 		Match.when("sleep", () => sleepView(h, room, isCentered)),
 		Match.when("jump", () => jumpView(h, room, contents)),
 		Match.when("search", () => searchView(h, room, contents, hub.isOnline)),
+		Match.when("original", () => originalView(h, room, contents)),
 		Match.exhaustive
 	);
 };
 
-const SHEETS = new Set<RoomPanel>(["toc", "player", "search"]);
+const SHEETS = new Set<RoomPanel>(["toc", "player", "search", "original"]);
 
 const backdropView = (h: H, panel: RoomPanel) =>
 	h.div

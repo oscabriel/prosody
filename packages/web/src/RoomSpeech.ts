@@ -285,7 +285,7 @@ const firstInView = (article: Element): string | undefined => {
 		: firstShownIn(pager);
 };
 
-const seenInstead = (): Option.Option<string> => {
+export const seenInstead = (): Option.Option<string> => {
 	if (!hasDocument()) {
 		return Option.none();
 	}

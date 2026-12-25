@@ -18,11 +18,17 @@ import { INITIAL_DESK_PAGE } from "../src/DeskUpdate.ts";
 import { appView, Hub, hubShared } from "../src/Hub.ts";
 import { AuthMode, HubKey } from "../src/HubContract.ts";
 import type { HubModel, HubShared, RoomReport } from "../src/HubContract.ts";
+import {
+	AllocateRetryKey,
+	ImportApiError,
+	StagePdf,
+} from "../src/ImportApi.ts";
 import { App } from "../src/Main.ts";
 import { AuthState, ConfirmAction } from "../src/Model.ts";
 import type { AuthSession } from "../src/Model.ts";
 import { draftOfShare, TakeShare } from "../src/Share.ts";
 import { ShelfPage, ShelfPageMessage } from "../src/Shelf.ts";
+import { ReadImportFile } from "../src/ShelfImport.ts";
 import { ConfirmBackdrop } from "../src/Ui.ts";
 import {
 	baseFlags,
@@ -617,6 +623,36 @@ describe("the shelf", () => {
 				.toExist()
 				.expect(HtmlLocator.label("Article link"))
 				.toHaveValue("https://example.com/essay");
+		})
+	);
+
+	it.effect("previews a chosen PDF and lets go of it again", () =>
+		Effect.gen(function* () {
+			const s = yield* HtmlScene.make(ShelfPage, {});
+			const file = new File(["%PDF-1.4"], "rivers.pdf");
+
+			const draft = Option.getOrThrow(draftOfShare("#text=A+note"));
+
+			s.shared(HubKey, shelvedHub())
+				.resolve(TakeShare, ShelfPageMessage.ReceivedShare({ draft }))
+				.expectMount(ConfirmBackdrop())
+				.mounted(ReadImportFile(), ShelfPageMessage.ChosePdf({ file }))
+				.expect(Locator.text("rivers.pdf · 1\u00A0MB"))
+				.toExist()
+				.submit(HtmlLocator.role("form", { name: "Save a PDF" }))
+				.resolve(AllocateRetryKey, "key-1")
+				.expect(HtmlLocator.role("button", { name: "Reading the PDF…" }))
+				.toExist()
+				.fail(
+					StagePdf,
+					new ImportApiError({ reason: "It may be a scan.", status: 400 })
+				)
+				.expect(HtmlLocator.role("alert"))
+				.toHaveText("It may be a scan.")
+				.click(HtmlLocator.role("button", { name: "Remove" }))
+				.expectMount(ReadImportFile())
+				.expect(Locator.text("rivers.pdf · 1\u00A0MB"))
+				.toBeAbsent();
 		})
 	);
 

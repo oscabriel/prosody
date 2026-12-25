@@ -1,11 +1,19 @@
-import { MAX_IMPORT_BYTES } from "@prosody/domain/Import/ImportMeta";
+import {
+	MAX_IMPORT_BYTES,
+	MAX_PDF_BYTES,
+} from "@prosody/domain/Import/ImportMeta";
 import type { StagedImport } from "@prosody/domain/Import/ImportMeta";
 import { Clock, Effect, Match, Option, Queue, Stream } from "effect";
 import { Command, Component, Mount } from "effect/ui";
 
 import { focusSelector } from "./Dom.ts";
 import { HubKey, HubRequest } from "./HubContract.ts";
-import { AllocateRetryKey, StageArticle, StageImport } from "./ImportApi.ts";
+import {
+	AllocateRetryKey,
+	StageArticle,
+	StageImport,
+	StagePdf,
+} from "./ImportApi.ts";
 import type { ImportApiError } from "./ImportApi.ts";
 import { SaveImport, SaveImportOutcome } from "./Prosody.ts";
 import {
@@ -43,6 +51,9 @@ const cleanOptional = (value: string): string | null => {
 const formatForFilename = (name: string): "markdown" | "text" =>
 	/\.(?:md|markdown|mdown|mkd)$/iu.test(name) ? "markdown" : "text";
 
+const isPdf = ({ name, type }: File): boolean =>
+	type === "application/pdf" || /\.pdf$/iu.test(name);
+
 const titleFromFilename = (name: string): string =>
 	name
 		.replace(/\.[^.]+$/u, "")
@@ -64,6 +75,20 @@ export const ReadImportFile = Mount.makeStream(
 						const file = node.files?.[0];
 
 						if (file === undefined) {
+							return;
+						}
+
+						if (isPdf(file)) {
+							Queue.offerUnsafe(
+								queue,
+								file.size > MAX_PDF_BYTES
+									? ShelfPageMessage.FailedImportFile({
+											reason: "This PDF is larger than 20 MB.",
+										})
+									: ShelfPageMessage.ChosePdf({ file })
+							);
+							node.value = "";
+
 							return;
 						}
 
@@ -257,6 +282,22 @@ export const loadedImportFile = ShelfPageDef.update(
 	}
 );
 
+export const chosePdf = ShelfPageDef.update("ChosePdf", ($, { file }) =>
+	$.evolve({
+		adding: invalidatePreview({
+			...$.model.adding,
+			pdf: Option.some(file),
+			kind: "document",
+		}),
+	})
+);
+
+export const removedPdf = ShelfPageDef.update("RemovedPdf", ($) =>
+	$.evolve({
+		adding: invalidatePreview({ ...$.model.adding, pdf: Option.none() }),
+	})
+);
+
 export const failedImportFile = ShelfPageDef.update(
 	"FailedImportFile",
 	($, { reason }) =>
@@ -276,6 +317,17 @@ const stageDraftCommand = (draft: AddImportDraft, retryKey: string) => {
 	if (draft.mode === "link") {
 		return Command.match(
 			StageArticle.make({ url: linkOf(draft.link), retryKey }),
+			outcome
+		);
+	}
+
+	if (Option.isSome(draft.pdf)) {
+		return Command.match(
+			StagePdf.make({
+				file: draft.pdf.value,
+				title: draft.title.trim(),
+				retryKey,
+			}),
 			outcome
 		);
 	}
@@ -306,7 +358,11 @@ export const requestedPreviewImport = ShelfPageDef.update(
 
 		const isLink = adding.mode === "link";
 
-		if ((isLink ? adding.link : adding.text).trim() === "") {
+		const isBlank = isLink
+			? adding.link.trim() === ""
+			: Option.isNone(adding.pdf) && adding.text.trim() === "";
+
+		if (isBlank) {
 			return $.evolve({
 				adding: {
 					...adding,

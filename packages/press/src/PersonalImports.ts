@@ -2,6 +2,7 @@ import { fromArticle } from "@prosody/aligner/Article";
 import { fromMarkdown } from "@prosody/aligner/Markdown";
 import { markDocument } from "@prosody/aligner/MarkedSections";
 import type { MarkedSections } from "@prosody/aligner/MarkedSections";
+import { fromPdf } from "@prosody/aligner/Pdf";
 import { fromPlainText } from "@prosody/aligner/PlainText";
 import {
 	ImportFormat,
@@ -21,6 +22,8 @@ import {
 	MAX_IMPORT_IMAGE_BYTES,
 	MAX_IMPORT_IMAGES,
 	MAX_IMPORT_IMAGES_BYTES,
+	MAX_PDF_BYTES,
+	MAX_PDF_PAGES,
 	MAX_READER_PRIVATE_BYTES,
 	MAX_SOURCE_LENGTH,
 } from "@prosody/domain/Import/ImportMeta";
@@ -49,6 +52,7 @@ import {
 import { Digest, SecureRandom } from "effect/crypto";
 import { Base64 } from "effect/encoding";
 
+import { Pages, PROOF_PRINT } from "./Pages.ts";
 import { CopiesFolder } from "./ReadingCopies.ts";
 
 export const PRIVATE_ROOT = ".private";
@@ -270,6 +274,7 @@ const buildDocument = (
 		Match.when("html", () => fromArticle(text, { ...options, files })),
 		Match.when("markdown", () => fromMarkdown(text, options)),
 		Match.when("text", () => fromPlainText(text, options)),
+		Match.when("pdf", () => fromPdf(text, options)),
 		Match.exhaustive
 	);
 };
@@ -277,6 +282,7 @@ const buildDocument = (
 const EXTENSION: Readonly<Record<ImportFormat, string>> = {
 	html: "html",
 	markdown: "md",
+	pdf: "pdf",
 	text: "txt",
 };
 
@@ -352,6 +358,7 @@ export class PersonalImports extends Context.Service<
 		const random = yield* SecureRandom.SecureRandom;
 		const copiesRoot = yield* CopiesFolder;
 		const limits = yield* ImportLimits;
+		const pages = yield* Pages;
 
 		const turns = yield* RcMap.make({
 			lookup: (_key: string) => Semaphore.make(1),
@@ -617,6 +624,7 @@ export class PersonalImports extends Context.Service<
 			sourceBytes: Uint8Array,
 			images: ReadonlyMap<string, Uint8Array>,
 			marked: MarkedSections,
+			prints: ReadonlyMap<string, Uint8Array>,
 			updatedAt: number
 		): Effect.fn.Return<Publication, ImportUnmade> {
 			const { work, format, kind, createdAt } = record;
@@ -630,7 +638,7 @@ export class PersonalImports extends Context.Service<
 
 			const revision = `rev-${(yield* sha256Hex(encoder.encode(revisionInput))).slice(0, 16)}`;
 
-			const originals = new Map([
+			const sources = new Map([
 				[`source.${EXTENSION[format]}`, sourceBytes],
 				...images,
 				[
@@ -661,6 +669,12 @@ export class PersonalImports extends Context.Service<
 				}
 			}
 
+			const originals = [...prints.keys()];
+
+			for (const [name, print] of prints) {
+				copy.set(`pictures/${name}`, print);
+			}
+
 			copy.set(
 				"sentences.json",
 				encoder.encode(
@@ -680,6 +694,7 @@ export class PersonalImports extends Context.Service<
 						chapters: [],
 						cover: null,
 						pictures: [],
+						originals,
 						headings: [],
 						assets: [...marked.assets],
 						synced: true,
@@ -709,11 +724,11 @@ export class PersonalImports extends Context.Service<
 				);
 
 			const unsized = (yield* metaOf(0)).byteLength - 1;
-			const bytes = withOwnDigits(bytesOf(originals) + bytesOf(copy) + unsized);
+			const bytes = withOwnDigits(bytesOf(sources) + bytesOf(copy) + unsized);
 
 			copy.set("meta.json", yield* metaOf(bytes));
 
-			return { revision, originals, copy, bytes };
+			return { revision, originals: sources, copy, bytes };
 		});
 
 		const stagedImagesIn = Effect.fnUntraced(function* (
@@ -740,6 +755,120 @@ export class PersonalImports extends Context.Service<
 			}
 
 			return files;
+		});
+
+		const withPdf = <A>(
+			bytes: Uint8Array,
+			use: (pdf: string, folder: string) => Effect.Effect<A, ImportUnmade>
+		): Effect.Effect<A, ImportUnmade> =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const folder = yield* fs
+						.makeTempDirectoryScoped({ prefix: "prosody-pdf-" })
+						.pipe(
+							Effect.mapError(
+								({ message }) => new ImportUnmade({ reason: message })
+							)
+						);
+
+					const pdf = path.join(folder, "source.pdf");
+
+					yield* writeFile(pdf, bytes);
+
+					return yield* use(pdf, folder);
+				})
+			);
+
+		const textOf = Effect.fnUntraced(function* (
+			format: ImportFormat,
+			bytes: Uint8Array
+		): Effect.fn.Return<
+			{ readonly text: string; readonly count: number },
+			ImportUnmade
+		> {
+			if (format !== "pdf") {
+				const text = new TextDecoder("utf-8", {
+					fatal: true,
+					ignoreBOM: true,
+				}).decode(bytes);
+
+				return { text, count: 0 };
+			}
+
+			return yield* withPdf(bytes, (pdf) =>
+				Effect.gen(function* () {
+					const count = yield* pages.count(pdf);
+
+					if (count > MAX_PDF_PAGES) {
+						return yield* unmade(
+							`This PDF has ${count} pages. Prosody can take up to ${MAX_PDF_PAGES}.`
+						);
+					}
+
+					return { text: yield* pages.layout(pdf), count };
+				}).pipe(
+					Effect.catchTag("Undrawable", () =>
+						unmade(
+							"Prosody could not open this PDF. It may be locked or damaged."
+						)
+					)
+				)
+			);
+		});
+
+		const printsOf = Effect.fnUntraced(function* (
+			format: ImportFormat,
+			bytes: Uint8Array
+		): Effect.fn.Return<ReadonlyMap<string, Uint8Array>, ImportUnmade> {
+			if (format !== "pdf") {
+				return new Map();
+			}
+
+			return yield* withPdf(bytes, (pdf, folder) =>
+				Effect.gen(function* () {
+					const drawn = path.join(folder, "pages");
+					const prints = new Map<string, Uint8Array>();
+
+					for (const name of yield* pages.draw(pdf, drawn, PROOF_PRINT)) {
+						prints.set(name, yield* fs.readFile(path.join(drawn, name)));
+					}
+
+					return prints;
+				}).pipe(
+					Effect.catchTags({
+						Undrawable: ({ reason }) => unmade(reason),
+						PlatformError: ({ message }) => unmade(message),
+					})
+				)
+			);
+		});
+
+		const payloadOf = Effect.fnUntraced(function* (
+			request: StageImportRequest
+		): Effect.fn.Return<Uint8Array, InvalidImport> {
+			if (request.format !== "pdf") {
+				return encoder.encode(request.text);
+			}
+
+			const bytes = yield* Effect.fromResult(
+				Base64.decode(request.file ?? "")
+			).pipe(
+				Effect.mapError(
+					(cause) =>
+						new InvalidImport({
+							reason: "Prosody could not read this PDF upload.",
+							cause,
+						})
+				)
+			);
+
+			const isPdf = new TextDecoder("latin1")
+				.decode(bytes.subarray(0, 1024))
+				.includes("%PDF-");
+
+			return isPdf || bytes.byteLength === 0
+				? bytes
+				: yield* new InvalidImport({ reason: "That file is not a PDF." });
 		});
 
 		const randomWorkId = Effect.gen(function* () {
@@ -855,7 +984,11 @@ export class PersonalImports extends Context.Service<
 			const source = cleanField(request.source, MAX_SOURCE_LENGTH);
 			const images = yield* imagesOf(request.images ?? []);
 
-			const document = buildDocument(format, request.text, images, {
+			const { text, count } = yield* textOf(format, payload).pipe(
+				Effect.mapError(({ reason }) => new InvalidImport({ reason }))
+			);
+
+			const document = buildDocument(format, text, images, {
 				title,
 				byline,
 				language,
@@ -866,7 +999,10 @@ export class PersonalImports extends Context.Service<
 
 			if (marked.sentences.length === 0) {
 				return yield* new InvalidImport({
-					reason: "its text has no sentences to read",
+					reason:
+						format === "pdf"
+							? "Prosody found no text in this PDF. It may be a scan."
+							: "its text has no sentences to read",
 				});
 			}
 
@@ -876,7 +1012,7 @@ export class PersonalImports extends Context.Service<
 			const resolvedTitle =
 				title ?? document.title ?? marked.sections[0]?.title ?? "Untitled";
 
-			const preview: ImportPreview = {
+			const about = {
 				title: resolvedTitle.slice(0, MAX_TITLE),
 				byline,
 				source,
@@ -892,6 +1028,9 @@ export class PersonalImports extends Context.Service<
 				images: marked.assets.length,
 				missingImages: Math.max(0, request.missingImages ?? 0),
 			};
+
+			const preview: ImportPreview =
+				count > 0 ? { ...about, pages: count } : about;
 
 			const upload = {
 				uploadId,
@@ -919,6 +1058,7 @@ export class PersonalImports extends Context.Service<
 				payload,
 				images,
 				marked,
+				new Map(),
 				now
 			);
 
@@ -972,7 +1112,10 @@ export class PersonalImports extends Context.Service<
 		const stage = Effect.fn("PersonalImports.stage")(function* (
 			request: StageImportRequest
 		): Effect.fn.Return<StagedImport, StageImportError> {
-			const payload = encoder.encode(request.text);
+			const payload = yield* payloadOf(request);
+
+			const limit =
+				request.format === "pdf" ? MAX_PDF_BYTES : limits.maxImportBytes;
 
 			if (payload.byteLength === 0) {
 				return yield* new InvalidImport({
@@ -980,9 +1123,9 @@ export class PersonalImports extends Context.Service<
 				});
 			}
 
-			if (payload.byteLength > limits.maxImportBytes) {
+			if (payload.byteLength > limit) {
 				return yield* new ImportTooLarge({
-					limit: limits.maxImportBytes,
+					limit,
 					bytes: payload.byteLength,
 				});
 			}
@@ -1050,10 +1193,7 @@ export class PersonalImports extends Context.Service<
 				return yield* unmade("staged source failed digest verification");
 			}
 
-			const sourceText = new TextDecoder("utf-8", {
-				fatal: true,
-				ignoreBOM: true,
-			}).decode(sourceBytes);
+			const { text: sourceText } = yield* textOf(record.format, sourceBytes);
 
 			const images = yield* stagedImagesIn(stagingDir, record.images);
 
@@ -1070,6 +1210,7 @@ export class PersonalImports extends Context.Service<
 				sourceBytes,
 				images,
 				marked,
+				yield* printsOf(record.format, sourceBytes),
 				yield* Clock.currentTimeMillis
 			);
 
@@ -1096,13 +1237,18 @@ export class PersonalImports extends Context.Service<
 			}
 
 			yield* removeQuietly(path.join(copyDir, "text"));
+			yield* removeQuietly(path.join(copyDir, "pictures"));
 
-			for (const name of [
+			const published = [
 				"text",
 				"sentences.json",
 				"meta.json",
 				"contents.json",
-			]) {
+			];
+
+			for (const name of record.format === "pdf"
+				? ["pictures", ...published]
+				: published) {
 				yield* fs
 					.rename(path.join(buildDir, name), path.join(copyDir, name))
 					.pipe(
@@ -1187,5 +1333,7 @@ export class PersonalImports extends Context.Service<
 		};
 	}),
 }) {
-	static readonly layer = Layer.effect(this, this.make);
+	static readonly layer = Layer.effect(this, this.make).pipe(
+		Layer.provide(Pages.layer)
+	);
 }
