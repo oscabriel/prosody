@@ -25,6 +25,7 @@ import { lastReadOf } from "./Nightstand.ts";
 import { sizeIn } from "./OnDevice.ts";
 import { isAdmin, isSignedIn } from "./Readers.ts";
 import { authorLookupHref, deskPath, roomHref } from "./Route.ts";
+import { receivedShare, TakeShare } from "./Share.ts";
 import {
 	booksOf,
 	chipsOf,
@@ -1129,7 +1130,7 @@ const shelfView = (h: H, hub: HubShared, model: ShelfPageModel) => {
 };
 
 export const ShelfPage = ShelfPageDef.make({
-	init: () => INITIAL_SHELF_PAGE,
+	init: ($) => $.set(INITIAL_SHELF_PAGE).run(TakeShare.make()),
 	update: {
 		ChangedShelfQuery: ($, { value }) => $.evolve({ query: value }),
 		ClearedShelfQuery: clearedShelfQuery,
@@ -1142,6 +1143,7 @@ export const ShelfPage = ShelfPageDef.make({
 		WentOnline: wentOnline,
 		ClickedWantMissing: clickedWantMissing,
 		AnsweredShelfWant: answeredShelfWant,
+		ReceivedShare: receivedShare,
 		OpenedAddImport: openedAddImport,
 		ClosedAddImport: closedAddImport,
 		SelectedImportMode: selectedImportMode,

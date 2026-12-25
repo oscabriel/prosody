@@ -21,7 +21,8 @@ import type { HubModel, HubShared, RoomReport } from "../src/HubContract.ts";
 import { App } from "../src/Main.ts";
 import { AuthState, ConfirmAction } from "../src/Model.ts";
 import type { AuthSession } from "../src/Model.ts";
-import { ShelfPage } from "../src/Shelf.ts";
+import { draftOfShare, TakeShare } from "../src/Share.ts";
+import { ShelfPage, ShelfPageMessage } from "../src/Shelf.ts";
 import { ConfirmBackdrop } from "../src/Ui.ts";
 import {
 	baseFlags,
@@ -515,6 +516,7 @@ describe("the shelf", () => {
 			const s = yield* HtmlScene.make(ShelfPage, {});
 
 			s.shared(HubKey, shelvedHub())
+				.resolve(TakeShare, Component.noop)
 				.expect(byId("shelf-search"))
 				.toHaveAttributes({
 					type: "search",
@@ -546,6 +548,7 @@ describe("the shelf", () => {
 			const s = yield* HtmlScene.make(ShelfPage, {});
 
 			s.shared(HubKey, shelvedHub({ shelfLayout: "list" }))
+				.resolve(TakeShare, Component.noop)
 				.expect(both(Locator.tag("ol"), Locator.className("book-list")))
 				.toExist()
 				.expect(Locator.className("book-grid"))
@@ -574,6 +577,7 @@ describe("the shelf", () => {
 					}),
 				})
 			)
+				.resolve(TakeShare, Component.noop)
 				.expect(byId("nightstand-heading"))
 				.toHaveText("On the nightstand")
 				.expect(HtmlLocator.role("region", { name: "On the nightstand" }))
@@ -590,10 +594,29 @@ describe("the shelf", () => {
 			const s = yield* HtmlScene.make(ShelfPage, {});
 
 			s.shared(HubKey, shelvedHub())
+				.resolve(TakeShare, Component.noop)
 				.expect(byId("nightstand-heading"))
 				.toBeAbsent()
 				.expect(byId("library-heading"))
 				.toExist();
+		})
+	);
+
+	it.effect("opens what another app shared, ready to preview", () =>
+		Effect.gen(function* () {
+			const s = yield* HtmlScene.make(ShelfPage, {});
+
+			const draft = Option.getOrThrow(
+				draftOfShare("#title=An+essay&text=https%3A%2F%2Fexample.com%2Fessay")
+			);
+
+			s.shared(HubKey, shelvedHub())
+				.resolve(TakeShare, ShelfPageMessage.ReceivedShare({ draft }))
+				.expectMount(ConfirmBackdrop())
+				.expect(HtmlLocator.role("dialog", { name: "Add to Prosody" }))
+				.toExist()
+				.expect(HtmlLocator.label("Article link"))
+				.toHaveValue("https://example.com/essay");
 		})
 	);
 
@@ -602,6 +625,7 @@ describe("the shelf", () => {
 			const s = yield* HtmlScene.make(ShelfPage, {});
 
 			s.shared(HubKey, hubShared(hubModelAs(adminAda)))
+				.resolve(TakeShare, Component.noop)
 				.expect(HtmlLocator.label("Opening the shelf"))
 				.toHaveAttributes({ "aria-busy": "true" });
 		})

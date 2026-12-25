@@ -92,6 +92,7 @@ Choose **Add to Prosody** on the shelf. Under **Link**, paste a public article a
 
 The host opens the link without your browser cookies. If the preview fails, choose **Paste the text instead**. If it opens but misses part of the article, choose **Back to edit**, then **Text or file**. You can also start with **Text or file** to paste plain text or Markdown, or pick a `.txt` or `.md` file.
 
+- **Share from another app.** On Android, Prosody appears in the share menu once it is installed. On an iPhone or iPad, a shortcut can share links the same way. See [Sharing to Prosody](/docs/phone-and-offline#sharing-to-prosody).
 - **Preview before saving.** Prosody shows the inferred title, optional byline and source, an excerpt and the sentence count before adding the item to your shelf.
 - **Private to your account.** Personal imports live outside the shared library folders and are visible only to the reader who saved them. Other accounts on the host, including admins, cannot see or open them.
 - **Same reading room.** Once prepared, a personal import opens in the reading room with typography controls, paginated or scroll layouts, in-book search, offline keeping and cross-device reading places. Filter chips on the shelf let you narrow down to **Books**, **Articles**, **Posts** or **Documents**.

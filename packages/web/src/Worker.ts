@@ -14,6 +14,7 @@ import {
 	speechPathOf,
 	speechUrl,
 } from "./OnDevice.ts";
+import { SHARE_PATH, shareHref } from "./SharePath.ts";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -115,6 +116,12 @@ const page = async (request: Request): Promise<Response> => {
 		return (await cache.match("/")) ?? (await network);
 	}
 };
+
+const share = async (request: Request): Promise<Response> =>
+	Response.redirect(
+		new URL(shareHref(await request.formData()), request.url).href,
+		303
+	);
 
 const built = async (request: Request): Promise<Response> => {
 	const kept = await caches.match(request);
@@ -370,9 +377,26 @@ const answerSpeech = (event: FetchEvent, url: URL): void => {
 	}
 };
 
+const isAppPage = ({ pathname }: URL): boolean =>
+	["/", "/desk", "/account", SHARE_PATH].includes(pathname) ||
+	pathname.startsWith("/desk/") ||
+	pathname.startsWith("/read/");
+
+const isShare = (request: Request, url: URL): boolean =>
+	request.method === "POST" &&
+	request.mode === "navigate" &&
+	url.origin === self.location.origin &&
+	url.pathname === SHARE_PATH;
+
 self.addEventListener("fetch", (event) => {
 	const { request } = event;
 	const url = new URL(request.url);
+
+	if (isShare(request, url)) {
+		event.respondWith(share(request));
+
+		return;
+	}
 
 	if (
 		request.method !== "GET" ||
@@ -382,14 +406,7 @@ self.addEventListener("fetch", (event) => {
 		return;
 	}
 
-	if (
-		request.mode === "navigate" &&
-		(url.pathname === "/" ||
-			url.pathname === "/desk" ||
-			url.pathname === "/account" ||
-			url.pathname.startsWith("/desk/") ||
-			url.pathname.startsWith("/read/"))
-	) {
+	if (request.mode === "navigate" && isAppPage(url)) {
 		event.respondWith(page(request));
 	} else if (SHELL.includes(url.pathname)) {
 		event.respondWith(built(request));

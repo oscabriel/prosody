@@ -4,7 +4,7 @@
 
 `packages/web/src/Worker.ts` handles same-origin `GET` requests with these strategies. Any request marked `?fresh` bypasses the worker.
 
-1. **App navigations** (`/`, `/desk`, `/read/*`): network-first with a 3-second start timeout (`PATIENCE = 3000`, timing headers only), caching successful responses under `"/"` and falling back to cached `"/"`.
+1. **App navigations** (`/`, `/desk`, `/add`, `/read/*`): network-first with a 3-second start timeout (`PATIENCE = 3000`, timing headers only), caching successful responses under `"/"` and falling back to cached `"/"`.
 2. **Pre-cached shell assets** (`SHELL`): cache-first.
 3. **Kept audio** (`/copies/*?kept`): assembled from 8 MiB cached pieces to answer `Range` requests with HTTP `206` (falling back to the network only if piece 0 is missing). `packages/web/src/Listening.ts` appends `?kept` when `room.isKeptHere` is true.
 4. **Other copy files** (`/copies/*` excluding `/audio/`): network-first, falling back to `caches.match`. Wait for the network to answer or fail for `contents.json` and text sections. The 3-second timeout on other assets would risk pairing a previous edition with the current narration if applied to text.

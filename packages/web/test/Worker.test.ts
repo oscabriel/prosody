@@ -91,6 +91,40 @@ describe("the service worker", () => {
 		}
 	});
 
+	it("hands a share to the app without sending it to the host", async () => {
+		const { restore } = installMemoryCaches();
+		const host = vi.fn<() => Promise<Response>>();
+
+		try {
+			vi.stubGlobal("fetch", host);
+
+			const { read } = await worker();
+			const body = new FormData();
+
+			body.set("title", "An essay");
+			body.set("text", "https://example.org/essay?a=1&b=2");
+
+			const asked = new Request(`${origin}/add`, { method: "POST", body });
+
+			Object.defineProperty(asked, "mode", { value: "navigate" });
+
+			const answer = await read(asked);
+			const sent = new URL(answer.headers.get("location") ?? "");
+
+			assert.strictEqual(answer.status, 303);
+			assert.strictEqual(sent.pathname, "/add");
+			assert.strictEqual(sent.search, "");
+			assert.strictEqual(
+				new URLSearchParams(sent.hash.slice(1)).get("text"),
+				"https://example.org/essay?a=1&b=2"
+			);
+			assert.strictEqual(host.mock.calls.length, 0);
+		} finally {
+			vi.unstubAllGlobals();
+			restore();
+		}
+	});
+
 	it("waits for the current text even when a previous edition is kept", async () => {
 		const { storage, restore } = installMemoryCaches();
 

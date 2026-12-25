@@ -29,17 +29,21 @@ import { syncWorkerReader } from "./PrivateDevice.ts";
 import { DomainCommands, ReaderClient } from "./Prosody.ts";
 import { goingBack } from "./RoomSubscriptions.ts";
 import { AppRoute, roomHref } from "./Route.ts";
+import { isShareWaiting, receiveShare } from "./Share.ts";
 
 if (import.meta.env.PROD) {
 	void navigator.serviceWorker.register("/worker.js");
 }
 
 const resumeLastRoom = Effect.gen(function* () {
+	const isSharing = yield* isShareWaiting;
 	const lastRoom = yield* savedLastRoom;
 	const reader = yield* savedReader;
 
 	const target = lastRoom.pipe(
-		Option.filter(() => location.pathname === "/" && isStandalone()),
+		Option.filter(
+			() => !isSharing && location.pathname === "/" && isStandalone()
+		),
 		Option.flatMap(Schema.decodeUnknownOption(WorkId)),
 		Option.filter((work) => !isPersonalWork(work) || Option.isSome(reader))
 	);
@@ -49,7 +53,7 @@ const resumeLastRoom = Effect.gen(function* () {
 	}
 });
 
-Effect.runSync(resumeLastRoom);
+Effect.runSync(Effect.andThen(receiveShare, resumeLastRoom));
 
 const flags = Effect.gen(function* () {
 	const random = yield* SecureRandom.SecureRandom;

@@ -278,7 +278,8 @@ A same-origin GET marked `?fresh` bypasses the worker, including requests for pr
 
 | Request | Strategy |
 |---|---|
-| Navigation to `/`, `/desk`, `/desk/author`, `/desk/author/<id>`, `/account`, `/read/<work>` | Network first with a 3-second timeout, then cached `/` |
+| Navigation to `/`, `/desk`, `/desk/author`, `/desk/author/<id>`, `/account`, `/add`, `/read/<work>` | Network first with a 3-second timeout, then cached `/` |
+| `POST` navigation to `/add` | Answered on the device with a redirect to `/add#…`, so what was shared stays off the host until the reader previews it ([ADR 0068](adr/0068-shares-arrive-through-the-worker.md)) |
 | URLs in `SHELL` | Cache first, then network |
 | `/copies/<work>/...` (excluding `/audio/`) | Wait for the host to answer or fail for the manifest and text. Other assets fall back to a cache entry after three seconds. |
 | `/copies/<work>/audio/...?kept` | Served from cached 8 MiB pieces (synthesising `200`/`206`/`416` byte ranges) |
@@ -327,6 +328,7 @@ Signed-in readers add public articles, plain text or Markdown through **Add to P
 
 - **Preview a link**. The host receives the link at `/imports/article`. [`PublicWeb`](../packages/server/src/PublicWeb.ts) checks each destination and connects to a validated address. [`Articles`](../packages/server/src/Articles.ts) extracts the body and downloads supported images. The press stages the snapshot for preview. Saving, opening and keeping it use that snapshot without fetching the page again ([ADR 0065](adr/0065-keep-a-private-article-snapshot.md)).
 - **Compose, preview and save:** Pasting text or picking a `.txt` / `.md` file (`ReadImportFile`) posts to `/imports/upload` (`StageImport`) with a draft-scoped retry key and displays the inferred title, byline, source, excerpt and sentence count before sending `SaveImport`.
+- **Share from another app:** [`Share.ts`](../packages/web/src/Share.ts) keeps what arrives at `/add` in session storage until the shelf opens, then fills in the draft (`TakeShare`). The reader still presses **Preview** and **Save to shelf** ([ADR 0068](adr/0068-shares-arrive-through-the-worker.md)).
 - **Shelf and room:** `Hub` watches `Imports` alongside `Shelf` and batch-loads display metadata from `/imports/meta` (`FetchImportMeta`). `booksOf` joins ready and preparing personal imports with shared books and exposes `Books`, `Articles`, `Posts` and `Documents` filter chips once personal imports exist. Personal imports stay off the nightstand until opened, open through `/private/<work>/...`, and offer **Remove from shelf…** (`RemoveImport`) in the room's book menu rather than shared admin remake controls.
 
 ## The site

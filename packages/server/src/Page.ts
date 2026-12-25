@@ -21,7 +21,7 @@ export const PageImage = Effect.gen(function* () {
 const FOREVER = "public, max-age=31536000, immutable";
 
 const ROUTED =
-	/^\/(?:read\/.*|desk(?:\/author(?:\/[^/]+)?)?|account|login|setup|invite\/[^/]+)?$/u;
+	/^\/(?:read\/.*|desk(?:\/author(?:\/[^/]+)?)?|account|add|login|setup|invite\/[^/]+)?$/u;
 
 const ASSET = /^\/assets\/[\w.-]+$/u;
 

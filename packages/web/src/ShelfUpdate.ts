@@ -103,6 +103,7 @@ export const ShelfPageMessage = UiSchema.TaggedEnum({
 		title: Schema.String,
 		outcome: WantBookOutcome,
 	},
+	ReceivedShare: { draft: AddImportDraft },
 	OpenedAddImport: {},
 	ClosedAddImport: {},
 	SelectedImportMode: { mode: ImportMode },

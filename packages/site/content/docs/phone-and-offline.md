@@ -14,6 +14,19 @@ There is no app store listing. Open your Prosody address in the browser, sign in
 - **iPhone or iPad (Safari).** Tap Share, then **Add to Home Screen**.
 - **Android (Chrome).** Open the browser menu, then tap **Add to Home screen** or **Install app**.
 
+## Sharing to Prosody
+
+On Android, install Prosody from Chrome and open it once. It then appears in the share menu of other apps. Share a link or some text, choose **Prosody**, and **Add to Prosody** opens with it filled in. Choose **Preview**, check it, then choose **Save to shelf**. Files cannot be shared this way yet.
+
+iPhones and iPads do not offer web apps in the share menu. You can make a shortcut in Apple's Shortcuts app to share links instead:
+
+1. Create a shortcut, open its info (**i**) panel, turn on **Show in Share Sheet** and set it to receive **URLs**.
+2. Add **URL Encode** and choose **Shortcut Input**.
+3. Add **URL**, enter `https://prosody.example.com/add#url=` with your own Prosody address, and insert **URL Encoded Text** straight after it.
+4. Add **Open URLs**.
+
+The shortcut opens Prosody in your browser rather than the installed app, so sign in there once. What you save appears in both.
+
 ## Lock-screen playback
 
 While audio plays, Prosody sends the cover, title, author, current chapter and position to your lock screen and media controls. You can play, pause, scrub, switch chapters, skip back 15 seconds and skip forward 30 seconds without unlocking your phone.
