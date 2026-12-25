@@ -54,6 +54,7 @@ export interface ShelfBook {
 	readonly keeping: Option.Option<Keeping>;
 	readonly missing: Option.Option<WantedKind>;
 	readonly isPersonal: boolean;
+	readonly hasCover: boolean;
 	readonly importKind: Option.Option<ImportKind>;
 }
 
@@ -193,6 +194,7 @@ const personalBooksOf = (
 					keeping: keepingOf(model.copying, entry.work),
 					missing: Option.none(),
 					isPersonal: true,
+					hasCover: meta?.hasCover ?? false,
 					importKind: Option.some(entry.kind),
 				};
 			}),
@@ -234,6 +236,7 @@ export const booksOf = (model: ShelfSource): ReadonlyArray<ShelfBook> => {
 						keeping: Option.none(),
 						missing: Option.none(),
 						isPersonal: isPersonalWork(id),
+						hasCover: !isPersonalWork(id),
 						importKind: Option.none(),
 					},
 				];
@@ -258,6 +261,7 @@ export const booksOf = (model: ShelfSource): ReadonlyArray<ShelfBook> => {
 					keeping: keepingOf(model.copying, id),
 					missing: missingEditionOf(entry),
 					isPersonal: false,
+					hasCover: true,
 					importKind: Option.none(),
 				};
 			});

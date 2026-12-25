@@ -326,6 +326,7 @@ const stageDraftCommand = (draft: AddImportDraft, retryKey: string) => {
 			StagePdf.make({
 				file: draft.pdf.value,
 				title: draft.title.trim(),
+				byline: draft.byline.trim(),
 				retryKey,
 			}),
 			outcome

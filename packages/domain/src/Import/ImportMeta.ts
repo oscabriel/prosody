@@ -65,6 +65,7 @@ export const ImportDisplayMeta = Schema.Struct({
 	sections: Schema.Int,
 	sentences: Schema.Int,
 	bytes: Schema.Int,
+	hasCover: Schema.optionalKey(Schema.Boolean),
 	createdAt: Schema.Int,
 	updatedAt: Schema.Int,
 });

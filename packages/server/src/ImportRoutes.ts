@@ -207,11 +207,12 @@ export class ImportOwnership extends Context.Service<
 	static readonly layer = Layer.effect(this, this.make);
 }
 
-const titleIn = ({
-	headers,
-}: HttpServerRequest.HttpServerRequest): string | null =>
+const encodedIn = (
+	{ headers }: HttpServerRequest.HttpServerRequest,
+	name: string
+): string | null =>
 	Option.getOrNull(
-		Option.liftThrowable(decodeURIComponent)(headers["x-prosody-title"] ?? "")
+		Option.liftThrowable(decodeURIComponent)(headers[name] ?? "")
 	);
 
 class BodyTooLarge extends Schema.TaggedError<BodyTooLarge>()("BodyTooLarge", {
@@ -373,8 +374,8 @@ export class ImportRoutes extends Context.Service<
 					format: "pdf",
 					kind: "document",
 					text: "",
-					title: titleIn(request),
-					byline: null,
+					title: encodedIn(request, "x-prosody-title"),
+					byline: encodedIn(request, "x-prosody-byline"),
 					language: null,
 					source: null,
 					retryKey: request.headers["idempotency-key"] ?? null,

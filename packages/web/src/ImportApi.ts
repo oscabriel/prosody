@@ -26,6 +26,7 @@ export type UploadImportInput = typeof UploadImportInput.Type;
 export const UploadPdfInput = Schema.Struct({
 	file: Schema.instanceOf(File),
 	title: Schema.String,
+	byline: Schema.String,
 	retryKey: Schema.String,
 });
 
@@ -144,7 +145,7 @@ export class ImportApi extends Context.Service<
 		);
 
 		const uploadPdf = Effect.fn("ImportApi.uploadPdf")(
-			({ file, title, retryKey }: UploadPdfInput) =>
+			({ file, title, byline, retryKey }: UploadPdfInput) =>
 				Effect.tryPromise({
 					try: async () => new Uint8Array(await file.arrayBuffer()),
 					catch: () =>
@@ -159,6 +160,7 @@ export class ImportApi extends Context.Service<
 								HttpClientRequest.setHeaders({
 									"idempotency-key": retryKey,
 									"x-prosody-title": encodeURIComponent(title),
+									"x-prosody-byline": encodeURIComponent(byline),
 								}),
 								HttpClientRequest.bodyUint8Array(bytes, "application/pdf")
 							),

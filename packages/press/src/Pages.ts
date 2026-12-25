@@ -19,6 +19,32 @@ export interface Print {
 	readonly quality: number;
 }
 
+export interface PdfAbout {
+	readonly count: number;
+	readonly author: string | null;
+}
+
+const NOBODY =
+	/^(?:admin(?:istrator)?|anonymous|author|n\/a|none|owner|root|unknown|user)?$/iu;
+
+export const aboutOf = (info: string): PdfAbout => {
+	const lines = info.split(/\r?\n/u);
+
+	const valueOf = (name: string) =>
+		lines
+			.findLast((line) => line.startsWith(`${name}:`))
+			?.slice(name.length + 1)
+			.trim() ?? "";
+
+	const author = valueOf("Author");
+	const count = Number(valueOf("Pages"));
+
+	return {
+		count: Number.isInteger(count) ? count : 0,
+		author: NOBODY.test(author) ? null : author,
+	};
+};
+
 const FULL_PRINT: Print = { size: 1600, quality: 80 };
 
 export const PROOF_PRINT: Print = { size: 1200, quality: 70 };
@@ -62,7 +88,7 @@ export class Pages extends Context.Service<
 			folder: string,
 			print?: Print
 		) => Effect.Effect<Array.NonEmptyReadonlyArray<string>, Undrawable>;
-		readonly count: (pdf: string) => Effect.Effect<number, Undrawable>;
+		readonly about: (pdf: string) => Effect.Effect<PdfAbout, Undrawable>;
 		readonly layout: (pdf: string) => Effect.Effect<string, Undrawable>;
 		readonly headings: (pdf: string) => Effect.Effect<ReadonlyArray<Heading>>;
 	}
@@ -126,18 +152,14 @@ export class Pages extends Context.Service<
 			Effect.orElseSucceed((): ReadonlyArray<Heading> => [])
 		);
 
-		const count = Effect.fn("Pages.count")(
+		const about = Effect.fn("Pages.about")(
 			function* (pdf: string) {
-				const about = yield* spawner.string(
-					ChildProcess.make("pdfinfo", [pdf])
+				const found = aboutOf(
+					yield* spawner.string(ChildProcess.make("pdfinfo", [pdf]))
 				);
 
-				const pages = Number(
-					/^Pages:\s+(?<pages>\d+)$/mu.exec(about)?.groups?.pages ?? "0"
-				);
-
-				return pages > 0
-					? pages
+				return found.count > 0
+					? found
 					: yield* new Undrawable({ reason: "it is locked or damaged" });
 			},
 			Effect.catchTag("PlatformError", ({ message }) =>
@@ -155,7 +177,7 @@ export class Pages extends Context.Service<
 			)
 		);
 
-		return { draw, headings, count, layout };
+		return { draw, headings, about, layout };
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make);

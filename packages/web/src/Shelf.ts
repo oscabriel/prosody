@@ -157,7 +157,7 @@ const coverChipsView = (h: H, book: ShelfBook) => {
 };
 
 const hasCover = (book: ShelfBook): boolean =>
-	!book.isPersonal && (book.opens || isKept(book));
+	book.hasCover && (book.opens || isKept(book));
 
 interface Asking {
 	readonly canWant: boolean;
@@ -1025,6 +1025,16 @@ const addImportPdfView = (h: H, adding: AddImportDraft, file: File) =>
 					.value(adding.title)
 					.on("input", ({ value }) =>
 						ShelfPageMessage.ChangedImportTitle({ value })
+					)
+			),
+			h.label.class("import-field").children(
+				h.span.class("import-label").children("Author (optional)"),
+				h.input
+					.class("input input-compact")
+					.attrs({ type: "text", placeholder: "Taken from the file, if named" })
+					.value(adding.byline)
+					.on("input", ({ value }) =>
+						ShelfPageMessage.ChangedImportByline({ value })
 					)
 			),
 			h.p

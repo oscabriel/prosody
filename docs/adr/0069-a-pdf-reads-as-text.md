@@ -15,6 +15,8 @@ A reader can add a PDF of up to 20 MB and 300 pages under **Text or file** in **
 
 Each heading and paragraph carries its starting page in `data-original-page`. Text that runs onto a later page carries that page on a `<span>`. When the reader saves the import, the press draws every page as a 1,200 px JPEG and lists the pictures in `originals` in `contents.json`. **Show the original page** in the book menu opens the page of the sentence on screen ([`Original.ts`](../../packages/web/src/Original.ts)).
 
+The first page is also the cover. The author comes from the file's own details unless the reader types one. Prosody ignores placeholders such as "Administrator", and does not guess an author from the page.
+
 A PDF with no text is refused with a message that it may be a scan. Prosody does not read text from pictures yet.
 
 A PDF import takes far more space than an article, so each reader can now store 500 MB and all readers together 5 GB.

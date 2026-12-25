@@ -33,7 +33,7 @@ import type {
 	StageImportRequest,
 } from "@prosody/domain/Import/ImportMeta";
 import { ReaderId } from "@prosody/domain/Reader.id";
-import { Contents } from "@prosody/domain/Reading/Copy";
+import { Contents, COVER } from "@prosody/domain/Reading/Copy";
 import { imageHeaderOf } from "@prosody/server/ImageHeader";
 import {
 	Clock,
@@ -52,6 +52,7 @@ import {
 import { Digest, SecureRandom } from "effect/crypto";
 import { Base64 } from "effect/encoding";
 
+import { Covers } from "./Covers.ts";
 import { Pages, PROOF_PRINT } from "./Pages.ts";
 import { CopiesFolder } from "./ReadingCopies.ts";
 
@@ -279,6 +280,13 @@ const buildDocument = (
 	);
 };
 
+interface Drawn {
+	readonly prints: ReadonlyMap<string, Uint8Array>;
+	readonly cover: Uint8Array | null;
+}
+
+const UNDRAWN: Drawn = { prints: new Map(), cover: null };
+
 const EXTENSION: Readonly<Record<ImportFormat, string>> = {
 	html: "html",
 	markdown: "md",
@@ -359,6 +367,7 @@ export class PersonalImports extends Context.Service<
 		const copiesRoot = yield* CopiesFolder;
 		const limits = yield* ImportLimits;
 		const pages = yield* Pages;
+		const covers = yield* Covers;
 
 		const turns = yield* RcMap.make({
 			lookup: (_key: string) => Semaphore.make(1),
@@ -624,7 +633,7 @@ export class PersonalImports extends Context.Service<
 			sourceBytes: Uint8Array,
 			images: ReadonlyMap<string, Uint8Array>,
 			marked: MarkedSections,
-			prints: ReadonlyMap<string, Uint8Array>,
+			{ prints, cover }: Drawn,
 			updatedAt: number
 		): Effect.fn.Return<Publication, ImportUnmade> {
 			const { work, format, kind, createdAt } = record;
@@ -675,6 +684,10 @@ export class PersonalImports extends Context.Service<
 				copy.set(`pictures/${name}`, print);
 			}
 
+			if (cover !== null) {
+				copy.set(COVER, cover);
+			}
+
 			copy.set(
 				"sentences.json",
 				encoder.encode(
@@ -692,7 +705,7 @@ export class PersonalImports extends Context.Service<
 						audio: null,
 						sections: [...marked.sections],
 						chapters: [],
-						cover: null,
+						cover: cover === null ? null : COVER,
 						pictures: [],
 						originals,
 						headings: [],
@@ -717,6 +730,7 @@ export class PersonalImports extends Context.Service<
 						sections: marked.sections.length,
 						sentences: marked.sentences.length,
 						bytes,
+						hasCover: cover !== null,
 						createdAt,
 						updatedAt,
 					}),
@@ -783,7 +797,11 @@ export class PersonalImports extends Context.Service<
 			format: ImportFormat,
 			bytes: Uint8Array
 		): Effect.fn.Return<
-			{ readonly text: string; readonly count: number },
+			{
+				readonly text: string;
+				readonly count: number;
+				readonly author: string | null;
+			},
 			ImportUnmade
 		> {
 			if (format !== "pdf") {
@@ -792,12 +810,12 @@ export class PersonalImports extends Context.Service<
 					ignoreBOM: true,
 				}).decode(bytes);
 
-				return { text, count: 0 };
+				return { text, count: 0, author: null };
 			}
 
 			return yield* withPdf(bytes, (pdf) =>
 				Effect.gen(function* () {
-					const count = yield* pages.count(pdf);
+					const { count, author } = yield* pages.about(pdf);
 
 					if (count > MAX_PDF_PAGES) {
 						return yield* unmade(
@@ -805,7 +823,7 @@ export class PersonalImports extends Context.Service<
 						);
 					}
 
-					return { text: yield* pages.layout(pdf), count };
+					return { text: yield* pages.layout(pdf), count, author };
 				}).pipe(
 					Effect.catchTag("Undrawable", () =>
 						unmade(
@@ -819,21 +837,28 @@ export class PersonalImports extends Context.Service<
 		const printsOf = Effect.fnUntraced(function* (
 			format: ImportFormat,
 			bytes: Uint8Array
-		): Effect.fn.Return<ReadonlyMap<string, Uint8Array>, ImportUnmade> {
+		): Effect.fn.Return<Drawn, ImportUnmade> {
 			if (format !== "pdf") {
-				return new Map();
+				return UNDRAWN;
 			}
 
 			return yield* withPdf(bytes, (pdf, folder) =>
 				Effect.gen(function* () {
 					const drawn = path.join(folder, "pages");
 					const prints = new Map<string, Uint8Array>();
+					const names = yield* pages.draw(pdf, drawn, PROOF_PRINT);
 
-					for (const name of yield* pages.draw(pdf, drawn, PROOF_PRINT)) {
+					for (const name of names) {
 						prints.set(name, yield* fs.readFile(path.join(drawn, name)));
 					}
 
-					return prints;
+					const made = yield* covers.make(path.join(drawn, names[0]), folder);
+
+					const cover = Option.isNone(made)
+						? null
+						: yield* fs.readFile(path.join(folder, made.value));
+
+					return { prints, cover };
 				}).pipe(
 					Effect.catchTags({
 						Undrawable: ({ reason }) => unmade(reason),
@@ -917,7 +942,8 @@ export class PersonalImports extends Context.Service<
 			const contentChanged =
 				held.digest !== payloadDigest ||
 				(requestedTitle !== null && requestedTitle !== held.preview.title) ||
-				requestedByline !== held.preview.byline ||
+				(requestedByline !== held.preview.byline &&
+					(requestedByline !== null || request.format !== "pdf")) ||
 				requestedSource !== held.preview.source;
 
 			if (
@@ -979,14 +1005,16 @@ export class PersonalImports extends Context.Service<
 			}
 
 			const title = cleanField(request.title, MAX_TITLE);
-			const byline = cleanField(request.byline, MAX_META_FIELD);
+			const requestedByline = cleanField(request.byline, MAX_META_FIELD);
 			const language = cleanField(request.language, 32);
 			const source = cleanField(request.source, MAX_SOURCE_LENGTH);
 			const images = yield* imagesOf(request.images ?? []);
 
-			const { text, count } = yield* textOf(format, payload).pipe(
+			const { text, count, author } = yield* textOf(format, payload).pipe(
 				Effect.mapError(({ reason }) => new InvalidImport({ reason }))
 			);
+
+			const byline = requestedByline ?? cleanField(author, MAX_META_FIELD);
 
 			const document = buildDocument(format, text, images, {
 				title,
@@ -1058,7 +1086,7 @@ export class PersonalImports extends Context.Service<
 				payload,
 				images,
 				marked,
-				new Map(),
+				UNDRAWN,
 				now
 			);
 
@@ -1246,9 +1274,10 @@ export class PersonalImports extends Context.Service<
 				"contents.json",
 			];
 
-			for (const name of record.format === "pdf"
-				? ["pictures", ...published]
-				: published) {
+			const drawn = record.format === "pdf" ? ["pictures"] : [];
+			const covered = copy.has(COVER) ? [COVER] : [];
+
+			for (const name of [...drawn, ...covered, ...published]) {
 				yield* fs
 					.rename(path.join(buildDir, name), path.join(copyDir, name))
 					.pipe(
@@ -1334,6 +1363,6 @@ export class PersonalImports extends Context.Service<
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make).pipe(
-		Layer.provide(Pages.layer)
+		Layer.provide([Pages.layer, Covers.layer])
 	);
 }

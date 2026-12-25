@@ -459,6 +459,7 @@ layer(Stand)("private import routes", (test) => {
 					"content-type": "application/pdf",
 					"idempotency-key": "retry-pdf",
 					"x-prosody-title": "Caf%C3%A9%20notes",
+					"x-prosody-byline": "Zo%C3%AB",
 				},
 				body: "%PDF-1.4",
 			});
@@ -469,6 +470,7 @@ layer(Stand)("private import routes", (test) => {
 				reader: bob,
 				format: "pdf",
 				title: "Café notes",
+				byline: "Zoë",
 				retryKey: "retry-pdf",
 				file: "JVBERi0xLjQ=",
 			});

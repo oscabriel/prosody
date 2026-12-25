@@ -93,7 +93,9 @@ const summaryView = (h: H, hub: HubShared, room: Room) => {
 		coverView(h, {
 			work: room.work,
 			title: entry?.title ?? "",
-			hasCopy: !isPersonalWork(room.work) && Book.guards.Open(room.book),
+			hasCopy:
+				Book.guards.Open(room.book) &&
+				(!isPersonalWork(room.work) || room.book.contents.cover !== null),
 			badges: [],
 		}),
 		h.div.class("book-summary-meta").children(

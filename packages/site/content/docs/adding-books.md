@@ -94,7 +94,7 @@ The host opens the link without your browser cookies. If the preview fails, choo
 
 ### PDFs
 
-Prosody takes the text out of a PDF so you can change the text size, search it and listen to it. It also keeps a picture of every page. Tables, charts and equations may be jumbled or missing in the text, so choose **Show the original page** in the book menu (**···**) to see the page you are on.
+Prosody takes the text out of a PDF so you can change the text size, search it and listen to it. It also keeps a picture of every page and uses the first as the cover. If the file does not name its author, you can type one before you preview. Tables, charts and equations may be jumbled or missing in the text, so choose **Show the original page** in the book menu (**···**) to see the page you are on.
 
 A PDF can be up to 20 MB and 300 pages. It needs to contain text already. Prosody cannot read scans yet, and it cannot open a PDF locked with a password.
 

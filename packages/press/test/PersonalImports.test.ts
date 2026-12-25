@@ -15,7 +15,8 @@ import {
 import { Digest, SecureRandom } from "effect/crypto";
 import { Base64 } from "effect/encoding";
 
-import { Pages } from "../src/Pages.ts";
+import { Covers } from "../src/Covers.ts";
+import { aboutOf, Pages } from "../src/Pages.ts";
 import { Pending, PendingFolder } from "../src/Pending.ts";
 import {
 	ImportLimits,
@@ -41,7 +42,9 @@ const makeEnv = (limits?: Partial<PrivateStorageLimits>) =>
 
 			const base = Layer.mergeAll(
 				BunServices.layer,
-				Pages.layer.pipe(Layer.provide(BunServices.layer)),
+				Layer.mergeAll(Pages.layer, Covers.layer).pipe(
+					Layer.provide(BunServices.layer)
+				),
 				Digest.layerWebCrypto,
 				SecureRandom.layerWebCrypto,
 				Layer.succeed(CopiesFolder, root),
@@ -76,7 +79,8 @@ const PDF = [
 	PDF_TEXT,
 	"endstream endobj",
 	"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
-	"trailer << /Root 1 0 R >>",
+	"6 0 obj << /Author <FEFF0041006400610020005200ED006F0073> >> endobj",
+	"trailer << /Root 1 0 R /Info 6 0 R >>",
 	"%%EOF",
 ].join("\n");
 
@@ -629,6 +633,7 @@ layer(makeEnv())("PersonalImports in the press", (test) => {
 				const staged = yield* imports.stage(pdfFrom(alice, PDF));
 
 				assert.strictEqual(staged.preview.pages, 1);
+				assert.strictEqual(staged.preview.byline, "Ada Ríos");
 				assert.include(staged.preview.excerpt, "The river bends twice");
 
 				yield* imports.prepare({ ...staged, reader: alice, attempt: 1 });
@@ -640,12 +645,40 @@ layer(makeEnv())("PersonalImports in the press", (test) => {
 				)(yield* fs.readFileString(`${copy}/contents.json`));
 
 				assert.lengthOf(contents.originals ?? [], 1);
-				assert.lengthOf(contents.pictures, 0);
+				assert.strictEqual(contents.cover, "cover.jpg");
+				assert.isTrue(yield* fs.exists(`${copy}/cover.jpg`));
 				assert.isTrue(
 					yield* fs.exists(`${copy}/pictures/${contents.originals?.[0]}`)
 				);
 			})
 	);
+
+	test.effect("credits a typed author, and allows a retry without one", () =>
+		Effect.gen(function* () {
+			const imports = yield* PersonalImports;
+
+			const typed = yield* imports.stage({
+				...pdfFrom(alice, PDF),
+				byline: "Someone Else",
+			});
+
+			const request = { ...pdfFrom(alice, PDF), retryKey: "pdf-again" };
+			const first = yield* imports.stage(request);
+			const second = yield* imports.stage(request);
+
+			assert.strictEqual(typed.preview.byline, "Someone Else");
+			assert.strictEqual(second.uploadId, first.uploadId);
+		})
+	);
+
+	test("credits nobody when the file names only a placeholder", () => {
+		assert.deepStrictEqual(aboutOf("Author:   Administrator\nPages:   3"), {
+			count: 3,
+			author: null,
+		});
+		assert.strictEqual(aboutOf("Title: x\nPages: 1\nPages:   301").count, 301);
+		assert.isNull(aboutOf("Author:\nPages:   3").author);
+	});
 
 	test.effect("explains a file it cannot read as a PDF", () =>
 		Effect.gen(function* () {

@@ -324,6 +324,7 @@ describe("personal imports on the shelf", () => {
 		assert.strictEqual(books.length, 3);
 		assert.isDefined(essay);
 		assert.isTrue(essay.isPersonal);
+		assert.isFalse(essay.hasCover);
 		assert.strictEqual(essay.title, "On Walking Far");
 		assert.strictEqual(essay.author, "Clara Reed");
 		assert.strictEqual(essay.state, "ready");
